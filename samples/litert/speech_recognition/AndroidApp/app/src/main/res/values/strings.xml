@@ -62,4 +62,31 @@
     <string name="tpu">TPU</string>
     <string name="model">Model</string>
     <string name="transcription_stats">%1$.1f s of audio in %2$.2f s (%3$.0f× real time)</string>
+
+    <!-- The streaming model (nemotron-3.5-asr-streaming-0.6b). -->
+    <string name="example_audio">Example</string>
+    <string name="example_selected">Example: a voicemail read by a synthetic voice
+        (Kokoro-82M)</string>
+    <string name="example_script">What the example says: \"Hi, this is Emily Carter calling from
+        Lakeside Dental. I\'m calling to confirm your cleaning appointment this Thursday at two
+        thirty in the afternoon. If that time no longer works for you, please call us back at five
+        five five, oh one four seven, so we can find a new time. Again, that\'s five five five, oh
+        one four seven. Thank you, and have a great day.\"</string>
+    <string name="language">Language</string>
+    <string name="listening">Listening…</string>
+    <string name="downloading">Downloading %1$s: %2$d of %3$d MB</string>
+    <string name="streaming_stats">Chunk time on this phone (%1$s), measured in this app from the
+        mel input to the decoded tokens: last %2$.1f ms, median %3$.1f ms, 90th percentile %4$.1f
+        ms over %5$d chunks. A chunk is 320 ms of new audio.</string>
+    <string name="streaming_file_stats">%1$.1f s of audio in %2$.2f s (%3$.1f× real time),
+        %4$d chunks</string>
+    <string name="streaming_npu_qualcomm_only">This model\'s NPU form is compiled on the phone for
+        Qualcomm Snapdragon NPUs only. Pick CPU or GPU.</string>
+    <string name="streaming_npu_runtime_missing">This build of the app has no Qualcomm NPU runtime
+        libraries, so the NPU cannot run this model. Pick CPU or GPU.</string>
+    <string name="streaming_backend_failed">The %1$s did not take the model: %2$s. Pick another
+        backend.</string>
+    <string name="pick_audio_first">Pick an audio file or the example first.</string>
+    <string name="microphone_failed">The microphone could not be opened: %s</string>
+    <string name="download_failed">Download failed: %s Pick the model again to resume.</string>
 </resources>
