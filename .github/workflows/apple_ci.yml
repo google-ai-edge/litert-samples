@@ -1,0 +1,125 @@
+name: Apple Swift, iOS & macOS CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: "Detect Changed Apple Targets"
+    runs-on: ubuntu-latest
+    outputs:
+      swift_tts_ios: ${{ steps.filter.outputs.swift_tts_ios }}
+      macos_lm: ${{ steps.filter.outputs.macos_lm }}
+      swift_litert: ${{ steps.filter.outputs.swift_litert }}
+      benchmark_ios: ${{ steps.filter.outputs.benchmark_ios }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        with:
+          filters: |
+            swift_tts_ios:
+              - 'samples/litert/text_to_speech/ios/**'
+              - '.github/workflows/apple_ci.yml'
+            macos_lm:
+              - 'samples/litert_lm/*/macos/**'
+              - '.github/workflows/apple_ci.yml'
+            swift_litert:
+              - 'samples/litert/image_segmentation/swift_litert/**'
+              - '.github/workflows/apple_ci.yml'
+            benchmark_ios:
+              - 'benchmark/ios/**'
+              - '.github/workflows/apple_ci.yml'
+
+  swift-and-macos:
+    name: "SwiftPM & macOS App Checks"
+    needs: changes
+    if: >-
+      github.event_name != 'pull_request' ||
+      needs.changes.outputs.swift_tts_ios == 'true' ||
+      needs.changes.outputs.macos_lm == 'true'
+    runs-on: macos-latest
+    env:
+      RUN_SWIFT_TTS: ${{ github.event_name != 'pull_request' || needs.changes.outputs.swift_tts_ios == 'true' }}
+      RUN_MACOS_LM: ${{ github.event_name != 'pull_request' || needs.changes.outputs.macos_lm == 'true' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run MatchaCore SwiftPM tests
+        if: env.RUN_SWIFT_TTS == 'true'
+        run: |
+          cd samples/litert/text_to_speech/ios
+          swift test
+
+      - name: Install XcodeGen
+        if: env.RUN_MACOS_LM == 'true'
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Build and test click_or_code macOS
+        if: env.RUN_MACOS_LM == 'true'
+        run: |
+          cd samples/litert_lm/click_or_code/macos
+          xcodegen generate
+          xcodebuild test -project ClickOrCode.xcodeproj -scheme ClickOrCode -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Build picture_questions macOS
+        if: env.RUN_MACOS_LM == 'true'
+        run: |
+          cd samples/litert_lm/picture_questions/macos
+          xcodegen generate
+          xcodebuild build -project PictureQuestions.xcodeproj -scheme PictureQuestions -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -quiet
+
+  ios-checks:
+    name: "iOS Swift & Benchmark Checks"
+    needs: changes
+    if: >-
+      github.event_name != 'pull_request' ||
+      needs.changes.outputs.swift_litert == 'true' ||
+      needs.changes.outputs.benchmark_ios == 'true'
+    runs-on: macos-latest
+    env:
+      RUN_SWIFT_LITERT: ${{ github.event_name != 'pull_request' || needs.changes.outputs.swift_litert == 'true' }}
+      RUN_BENCHMARK_IOS: ${{ github.event_name != 'pull_request' || needs.changes.outputs.benchmark_ios == 'true' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build swift_litert image_segmentation (iOS Simulator)
+        if: env.RUN_SWIFT_LITERT == 'true'
+        run: |
+          cd samples/litert/image_segmentation/swift_litert
+          curl -fsSL -o selfie_multiclass_256x256.tflite \
+            https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite
+          xcodebuild build -project ImageSegmentation.xcodeproj -scheme ImageSegmentation -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO -quiet
+
+      - name: Syntax-check benchmark/ios AppDelegate & shell runner
+        if: env.RUN_BENCHMARK_IOS == 'true'
+        run: |
+          bash -n benchmark/ios/run_ios.sh
+          clang++ -fsyntax-only -ObjC++ -fobjc-arc \
+            -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -I benchmark/ios/Sources \
+            benchmark/ios/Sources/AppDelegate.mm
