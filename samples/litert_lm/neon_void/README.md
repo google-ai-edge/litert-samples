@@ -1,10 +1,10 @@
 # NEON VOID
 
-A neon arena roguelite shooter whose enemies are designed live, during play,
-by an on-device AI director running **Gemma 4** in the browser via
-[LiteRT-LM](https://www.npmjs.com/package/@litert-lm/core) (`@litert-lm/core`)
-on WebGPU. Everything runs 100% client-side as a static webpage — no server
-required.
+An arena roguelike space shooter whose enemies are designed live during play
+by on-device **Gemma 4** (E4B or 26B A4B) running on
+[LiteRT-LM Web](https://www.npmjs.com/package/@litert-lm/core)
+(`@litert-lm/core`). Everything runs 100% client-side as a static webpage —
+no server required.
 
 Every few waves the director is asked for a new enemy: a class (tiny to
 boss), a design brief (movement, attack, gimmick), and sometimes a body plan.

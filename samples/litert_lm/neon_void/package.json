@@ -1,7 +1,7 @@
 {
   "name": "neon-void",
   "version": "1.0.0",
-  "description": "NEON VOID — a neon arena roguelite shooter whose enemies are designed live by on-device Gemma 4 via LiteRT-LM",
+  "description": "NEON VOID — an arena roguelike space shooter whose enemies are designed live during play by on-device Gemma 4 running on LiteRT-LM Web",
   "license": "Apache-2.0",
   "type": "module",
   "private": true,
