@@ -45,7 +45,7 @@ GPU needs nothing added. flutter_edge_ai's own plugin manifest declares the Open
 ```yaml
 hooks:
   user_defines:
-    flutter_edge_ai_litertlm:
+    litertlm_dart:
       qualcomm_npu: true
 ```
 
@@ -55,7 +55,7 @@ The same `qualcomm_npu: true` flag bundles the Qualcomm stack into Linux arm64 b
 
 ## Google Tensor and MediaTek NPUs on Android are opt-in
 
-Google Tensor takes its own flag in the same `flutter_edge_ai_litertlm` block, `google_tensor_npu: true` (`flutter_edge_ai_litertlm` 1.15.0): the build bundles the Tensor dispatch, built from LiteRT's source, and the runtime it drives, `libedgetpu_litert.so`, is part of the Pixel system image. A `…_Google_Tensor_G5.litertlm` or `…_Google_Tensor_G6.litertlm` bundle runs on a Pixel with that Tensor generation and Android 16 or later, not a BP2A build.
+Google Tensor takes its own flag in the same `litertlm_dart` block, `google_tensor_npu: true` (`flutter_edge_ai_litertlm` 1.15.0): the build bundles the Tensor dispatch, built from LiteRT's source, and the runtime it drives, `libedgetpu_litert.so`, is part of the Pixel system image. A `…_Google_Tensor_G5.litertlm` or `…_Google_Tensor_G6.litertlm` bundle runs on a Pixel with that Tensor generation and Android 16 or later, not a BP2A build.
 
 MediaTek takes `mediatek_npu: true` (1.17.0): the build fetches Google's `litert-npu-runtime-mediatek` AAR from Google Maven (`mediatek_npu_aar:` names a downloaded copy for offline builds) and bundles its dispatch, about 330 KB; the NeuroPilot runtime is part of the phone. A bundle compiled for a MediaTek SoC runs on a phone with that SoC and Android 12 or later whose vendor exposes NeuroPilot to apps. Google publishes Gemma 3, Qwen3 and EmbeddingGemma 2 bundles for MediaTek, but no Gemma 4.
 
@@ -98,15 +98,13 @@ The iOS Simulator cannot run GPU inference; use the CPU there, or a real device.
 
 macOS is supported on Apple Silicon (`arm64`) only; there is no native library for Intel Macs. Add two keys to both `macos/Runner/DebugProfile.entitlements` and `macos/Runner/Release.entitlements`: `com.apple.security.cs.disable-library-validation` and `com.apple.security.network.client`, each set to true.
 
-`network.client` lets the sandboxed app download the model. `disable-library-validation` matters once Hardened Runtime is on, which notarization requires: the build phase signs LiteRT-LM and its companion libraries ad hoc, and library validation refuses code that is not signed by Apple or by the app's own team. Add both keys to both files — the debug and release builds read different ones.
+`network.client` lets the sandboxed app download the model. `disable-library-validation` matters once Hardened Runtime is on, which notarization requires. Add both keys to both files — the debug and release builds read different ones.
 
 Do not copy the iOS `com.apple.developer.kernel.*` keys into these files; they are iOS entitlements. Without a signing team the build fails with `"Runner" has entitlements that require signing with a development certificate`, and a team-signed build silently drops them. A `.litertlm` model loads on macOS without them.
 
-## macOS build phase for LiteRT-LM companion libraries
+## macOS needs no LiteRT-LM build phase
 
-`.litertlm` on macOS also needs a build phase that copies the LiteRT-LM companion libraries into the app, because the package deliberately keeps them out of Native Assets and nothing else puts them in the bundle. The upstream Apple companion libraries, such as `libGemmaModelConstraintProvider.dylib` and the Metal accelerator, were linked without `-Wl,-headerpad_max_install_names`, so the Native Assets bundling path cannot rewrite their install name. The phase wraps them into `.framework` bundles inside `Contents/Frameworks/` and re-signs them.
-
-With CocoaPods, the `post_install` block from the package README replaces the one in `macos/Podfile`, keeping any lines of the app's own inside it, and adds a Run Script phase named `[flutter_gemma] Setup LiteRT-LM macOS` to the Runner target only; the next build runs `pod install` itself, and the phase locates and runs a staging script that `flutter_edge_ai_litertlm` installs from its build hook. The `flutter_gemma` phase, cache and stamp names are compatibility identifiers the current package still uses, so they must not be renamed. A Swift Package Manager app has no `macos/Podfile`: either turn SPM off for the app in `pubspec.yaml` (`flutter: config: enable-swift-package-manager: false`) and run `flutter pub get`, which writes the Podfile, then replace its `post_install` block, or add the same Run Script phase by hand in Xcode. An app that already has a `macos/Podfile`, because another plugin needs CocoaPods, keeps SPM on and only replaces its `post_install` block. A green build proves nothing: without the phase the first model load fails with `Library not loaded: @rpath/libGemmaModelConstraintProvider.dylib`, on every backend, CPU included; since `flutter_edge_ai_litertlm` 1.17.0 that error contains `flutter_edge_ai_litertlm: LiteRT-LM did not load on macOS` and names the fix. Speech-to-text and text-to-speech need the same setup and fail to load the same way without it.
+Since `flutter_edge_ai_litertlm` 1.22.0 (litertlm_dart 0.20.0, `native-v0.20.0`) the build hook bundles `LiteRtLm` and `StreamProxy` through Native Assets, and that is all there is: the tool-call constraints and the Metal accelerator are built into `libLiteRtLm`. A macOS Podfile whose `post_install` adds the `[flutter_gemma] Setup LiteRT-LM macOS` Run Script phase from an older release keeps building, because the hook replaces the staging script that phase runs with a no-op; remove the block from `macos/Podfile` and the phase from the Runner target's build phases. The older inline phase of the same name, which copies `libGemmaModelConstraintProvider.dylib` itself and exits 1 without it, fails the build and must be removed.
 
 ## Desktop architecture: LiteRT-LM via dart:ffi without a JVM
 

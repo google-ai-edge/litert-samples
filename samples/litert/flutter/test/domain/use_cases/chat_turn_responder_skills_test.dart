@@ -37,14 +37,14 @@ import '../../fakes/fake_knowledge.dart';
 const _time = Skill(
   name: 'current-time',
   description: 'The time.',
-  instructions: 'Call the `run_intent` tool with intent `current_time`.',
+  instructions: 'Call the `runIntent` tool with intent `current_time`.',
   type: SkillType.intent,
 );
 
 const _device = Skill(
   name: 'device-info',
   description: 'Which models and backends run.',
-  instructions: 'Call the `run_intent` tool with intent `device_info`.',
+  instructions: 'Call the `runIntent` tool with intent `device_info`.',
   type: SkillType.intent,
 );
 
@@ -334,28 +334,31 @@ void main() {
       expect(conversation.prompts.single, contains('Excerpts'));
     });
 
-    test('no loaded skill names the intent: the question retrieves like any '
-        'other, and the excerpts leave the chat\'s skills first', () async {
-      // device-info deleted: only current-time is left.
-      await conversation.open(kVoiceChatProfile, skills: const [_time]);
-      await ask('Which accelerator is running right now?');
-      // Only a run-time skill: neither rule applies.
-      await conversation.open(kVoiceChatProfile, skills: const [_recipes]);
-      await ask('What time is it?');
+    test(
+      'no loaded skill names the intent: the question retrieves like any '
+      'other, and the excerpt instruction still names the chat\'s skills',
+      () async {
+        // device-info deleted: only current-time is left.
+        await conversation.open(kVoiceChatProfile, skills: const [_time]);
+        await ask('Which accelerator is running right now?');
+        // Only a run-time skill: neither rule applies.
+        await conversation.open(kVoiceChatProfile, skills: const [_recipes]);
+        await ask('What time is it?');
 
-      expect(retriever.questions, [
-        'Which accelerator is running right now?',
-        'What time is it?',
-      ]);
-      expect(
-        side.whereType<ChatRetrieval>().map((e) => e.retrieval.outcome),
-        everyElement(RetrievalOutcome.used),
-      );
-      expect(
-        conversation.prompts.last,
-        contains(PromptBuilder.excerptSkills(const ['recipe-finder'])),
-      );
-    });
+        expect(retriever.questions, [
+          'Which accelerator is running right now?',
+          'What time is it?',
+        ]);
+        expect(
+          side.whereType<ChatRetrieval>().map((e) => e.retrieval.outcome),
+          everyElement(RetrievalOutcome.used),
+        );
+        expect(
+          conversation.prompts.last,
+          contains(PromptBuilder.excerptSkills(const ['recipe-finder'])),
+        );
+      },
+    );
 
     test('a chat model with tools off: the installed skills still gate it, '
         'so the question skips retrieval (the docs would answer a device '
@@ -680,8 +683,8 @@ void main() {
     test('any loaded skill that names the intent turns it on, in any of the '
         'forms a SKILL.md names it', () async {
       for (final instructions in const [
-        'Call the `run_intent` tool with intent `current_time`.',
-        'Call the `run_intent` tool with:\n- intent: current_time',
+        'Call the `runIntent` tool with intent `current_time`.',
+        'Call the `runIntent` tool with:\n- intent: current_time',
       ]) {
         await conversation.open(
           kVoiceChatProfile,

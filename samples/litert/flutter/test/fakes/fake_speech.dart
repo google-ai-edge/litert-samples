@@ -24,7 +24,7 @@ import 'package:litert_edge_demos/data/services/speech/tts_service.dart';
 import 'package:litert_edge_demos/domain/models/model_id.dart';
 
 /// A recognizer that returns [text]; can block on [gate] or throw [error].
-class FakeRecognizer implements SpeechRecognizer {
+class FakeRecognizer extends SpeechRecognizer {
   FakeRecognizer([this.text = 'What is the capital of France?']);
 
   String text;
@@ -62,7 +62,7 @@ class FakeRecognizer implements SpeechRecognizer {
 /// call. From call [gateFrom] (1-based) on it blocks on [gate]; a clause
 /// containing [throwOn] throws; one containing [emptyOn] returns zero bytes
 /// (Inflect does that for a non-speech clause).
-class RecordingSynth implements SpeechSynthesizer {
+class RecordingSynth extends SpeechSynthesizer {
   RecordingSynth({this.sampleRate = 24000});
 
   @override

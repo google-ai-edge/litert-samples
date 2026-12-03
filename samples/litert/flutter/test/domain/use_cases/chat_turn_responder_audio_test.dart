@@ -39,7 +39,7 @@ import '../../fakes/fake_knowledge.dart';
 const _time = Skill(
   name: 'current-time',
   description: 'The time.',
-  instructions: 'Call the `run_intent` tool with intent `current_time`.',
+  instructions: 'Call the `runIntent` tool with intent `current_time`.',
   type: SkillType.intent,
 );
 

@@ -253,7 +253,8 @@ void main() {
     );
     const rewound =
         '[FfiInferenceModel] rewound the conversation after a stopped turn';
-    expect(logged.where((l) => l == rewound), hasLength(1));
+    // litertlm_dart 0.20.0 says "…after a stopped turn or a full context".
+    expect(logged.where((l) => l.startsWith(rewound)), hasLength(1));
     expect(followed.metrics?.contextReset, isFalse);
     debugPrint(
       'AUDIO_REWIND ttft=${followed.metrics?.timeToFirstToken?.inMilliseconds}ms '

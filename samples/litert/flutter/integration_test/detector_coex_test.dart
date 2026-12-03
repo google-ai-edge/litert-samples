@@ -185,7 +185,7 @@ void main() {
           gemmaBackend,
           reason: 'requested $gemmaBackend, loaded ${model.activeBackend}',
         );
-        final session = await model.createSession(maxOutputTokens: 64);
+        final session = await model.openSession(maxOutputTokens: 64);
         var n = 0;
         final watch = Stopwatch()..start();
         Duration? first;

@@ -34,7 +34,6 @@ void main() {
     expect(mirror.turns.single.assistant, 'A runtime.');
     expect(mirror.turns.single.turn, 1);
     expect(mirror.turns.single.replayable, isTrue);
-    expect(mirror.audioInLive, isFalse, reason: 'a text turn');
   });
 
   test('an audio turn: the placeholder until its transcript arrives; the live '
@@ -45,7 +44,6 @@ void main() {
       audio: true,
     );
     mirror.reply(slot, 'Paris.');
-    expect(mirror.audioInLive, isTrue);
     expect(mirror.turns.single.audio, isTrue);
     expect(mirror.setUser(7, 'What is the capital of France?'), isTrue);
     expect(mirror.turns.single.user, 'What is the capital of France?');
@@ -80,7 +78,6 @@ void main() {
       final typed = mirror.begin(user: 'And Spain?', turn: 3);
       mirror.reply(typed, 'Madrid.');
       mirror.replayed(mirror.turns);
-      expect(mirror.audioInLive, isFalse, reason: 'replayed as text');
       expect(mirror.wordlessInLive, [2]);
       expect(mirror.setUser(3, 'And Spain?'), isTrue);
       expect(mirror.replayOutdated, isFalse, reason: 'not a placeholder');
@@ -123,7 +120,6 @@ void main() {
     final old = mirror.begin(user: 'Hi', turn: 1, audio: true);
     mirror.clear();
     expect(mirror.isEmpty, isTrue);
-    expect(mirror.audioInLive, isFalse);
     mirror.begin(user: 'Hello', turn: 2);
     mirror.reply(old, 'late reply of the old chat');
     expect(mirror.turns.single.user, 'Hello');

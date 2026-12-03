@@ -84,7 +84,7 @@ For JS skills the model does not choose which script runs. run_js always runs th
 
 Two-stage discovery is Gallery's trick for keeping context small. The system prompt lists only each selected skill's name and description, one "- name: description" line per selected skill, built by SkillRegistry.discoveryString(). The full SKILL.md instructions are pulled on demand: the model calls loadSkill(skillName), and the agent loop returns that skill's full instructions from the registry as the tool response. This keeps context small when many skills are selected.
 
-The agent gives the model four built-in tools, exported together as agentTools in the order the model sees them, to pass to createChat(tools: agentTools):
+The agent gives the model four built-in tools, exported together as agentTools in the order the model sees them, to pass to openChat(tools: agentTools):
 
 - loadSkill(skillName) loads a skill and returns its full instructions. Its description tells the model to call it first with a skill name from the available skills list, then follow the returned instructions.
 - runSkill(skillName, data) runs a JS skill's script in a sandboxed webview; data is a JSON string, or an empty string if the user provided none. It is Gallery's runJs without scriptName.
@@ -155,7 +155,7 @@ Passing imageBytes to a session built without supportImage: true fails the retur
 
 Since flutter_edge_ai_agent 0.2.10, ask also takes the recording itself, for a model with an audio encoder (Gemma 4 E2B or E4B as `.litertlm`): the spoken question goes to the model as audio, with no speech-to-text. Load the model with getActiveModel(supportAudio: true), which loads the audio encoder, build the session with AgentSession.fromModel(model, registry: registry, supportAudio: true), then call session.ask('', audioBytes: wav). The text may be empty or add to the recording, and an image can go with it.
 
-A `.litertlm` model decodes an audio file, so audioBytes is a WAV (16 kHz mono 16-bit PCM in a RIFF container), not bare PCM samples. A session built without supportAudio: true, or empty bytes, fail the returned stream with an ArgumentError before anything reaches the chat history. Audio input is native-only. After a stopped turn (a cancelled subscription) a `.litertlm` chat keeps the recordings of earlier turns with flutter_edge_ai_litertlm 1.15.0 and later, which rewinds the conversation in place. With 1.14.0 and earlier, and on the NPU, it is rebuilt from the turns' text, so those recordings are gone from its context.
+A `.litertlm` model decodes an audio file, so audioBytes is a WAV (16 kHz mono 16-bit PCM in a RIFF container), not bare PCM samples. A session built without supportAudio: true, or empty bytes, fail the returned stream with an ArgumentError before anything reaches the chat history. Audio input is native-only. After a stopped turn (a cancelled subscription) a `.litertlm` chat keeps the recordings of earlier turns with flutter_edge_ai_litertlm 1.15.0 and later, which rewinds the conversation in place. On the NPU since 1.22 (litertlm_dart 0.20.0) it is rebuilt from the full messages, recordings included. With 1.14.0 and earlier, and on the NPU before 1.22, it was rebuilt from the turns' text, so those recordings were gone from its context.
 
 ## Bundled starter skills
 

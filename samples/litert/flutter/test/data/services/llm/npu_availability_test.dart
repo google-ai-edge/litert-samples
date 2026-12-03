@@ -287,7 +287,7 @@ void main() {
         'whatever is listed', () {
       const missing =
           r'LiteRtDispatch.dll is not beside the executable (C:\app). Every '
-          'Windows x64 build with flutter_edge_ai_litertlm puts the Intel NPU '
+          'Windows x64 build with litertlm_dart puts the Intel NPU '
           'stack there; ship all the DLLs the build put next to the '
           'executable with the app';
       expect(
@@ -395,7 +395,7 @@ void main() {
           const LiteRtLmNpuTarget(vendor: 'Acme', soc: 'X1'),
           'android_arm64',
         ),
-        'compiled for the Acme X1 NPU, and flutter_edge_ai_litertlm runs '
+        'compiled for the Acme X1 NPU, and litertlm_dart runs '
         'Qualcomm, Google Tensor, MediaTek and Intel NPU builds only',
       );
     });

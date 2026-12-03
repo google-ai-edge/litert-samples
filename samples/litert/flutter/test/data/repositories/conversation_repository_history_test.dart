@@ -248,89 +248,18 @@ void main() {
     expect(stoppedSession.closed, isFalse);
     expect(stoppedSession.queries, hasLength(queries + 1));
     expect(stoppedSession.queries.last.text, 'And Germany?');
-    expect(model.chat!.fullHistory.where((m) => m.hasAudio), hasLength(2));
+    expect(repo.liveChat!.fullHistory.where((m) => m.hasAudio), hasLength(2));
     expect(log.where((l) => l.contains('the text history')), isEmpty);
     expect(next.events.whereType<AssistantContextReset>(), isEmpty);
     expect((next.events.last as AssistantDone).metrics.contextReset, isFalse);
   });
 
-  group('a stop with an audio turn in the live chat on the NPU', () {
-    setUp(onNpu);
-
-    test(
-      'the next turn rebuilds the chat from the text history '
-      '(clearHistory): a new native conversation on the same chat whose '
-      'first message replays the turns as text — the transcript, or the '
-      'placeholder — and no recording survives in the chat\'s history',
-      () async {
-        await answer(
-          PromptBuilderLike.spoken,
-          audioWav: wav,
-          historyText: kSpokenQuestionPlaceholder,
-          turn: 1,
-          reply: 'Paris.',
-        );
-        repo.setHistoryText(1, 'What is the capital of France?');
-        await stopped(
-          PromptBuilderLike.spoken,
-          audioWav: wav,
-          historyText: kSpokenQuestionPlaceholder,
-          turn: 2,
-        );
-        expect(
-          model.chat!.fullHistory.where((m) => m.hasAudio),
-          hasLength(2),
-          reason: 'until the rebuild the chat keeps both recordings',
-        );
-        final chats = model.chatsCreated;
-        final stoppedSession = session();
-
-        final next = await answer('And Germany?', historyText: 'And Germany?');
-
-        expect(model.chatsCreated, chats, reason: 'the same chat, cleared');
-        expect(stoppedSession.closed, isTrue);
-        expect(session(), isNot(same(stoppedSession)));
-        final queries = session().queries;
-        expect(queries, hasLength(2));
-        expect(
-          queries.first.text,
-          HistoryMirror.replayText(const [
-            HistoryTurn(
-              user: 'What is the capital of France?',
-              assistant: 'Paris.',
-            ),
-            HistoryTurn(
-              user: kSpokenQuestionPlaceholder,
-              assistant: 'Once upon',
-            ),
-          ]),
-        );
-        expect(queries.last.text, 'And Germany?');
-        expect(model.chat!.fullHistory.where((m) => m.hasAudio), isEmpty);
-        expect(
-          log.where(
-            (l) => l.startsWith(
-              '[Conversation] rebuilt the chat from the text history: 2 turns',
-            ),
-          ),
-          hasLength(1),
-        );
-        expect(next.events.whereType<AssistantContextReset>(), isEmpty);
-        expect(next.events.last, isA<AssistantDone>());
-
-        // The rebuilt chat holds no audio: a further stop leaves the rebuild to
-        // flutter_edge_ai_litertlm again.
-        await stopped('Tell me more', historyText: 'Tell me more');
-        final created = model.created.length;
-        await answer('Thanks', historyText: 'Thanks');
-        expect(model.created.length, created, reason: 'no second clear');
-      },
-    );
-
-    test('a transcript that arrives after the rebuild replayed its '
-        'placeholder reaches the model: the next turn rebuilds the chat '
-        'again with the words; one for a question still heard as audio '
-        'rebuilds nothing', () async {
+  test(
+    'a stop with an audio turn in the live chat on the NPU: litertlm_dart '
+    'rebuilds the native conversation with both recordings, so the next '
+    'turn runs on the same chat and session and the app replays nothing',
+    () async {
+      await onNpu();
       await answer(
         PromptBuilderLike.spoken,
         audioWav: wav,
@@ -338,87 +267,31 @@ void main() {
         turn: 1,
         reply: 'Paris.',
       );
+      repo.setHistoryText(1, 'What is the capital of France?');
       await stopped(
         PromptBuilderLike.spoken,
         audioWav: wav,
         historyText: kSpokenQuestionPlaceholder,
         turn: 2,
       );
-      await answer('And Spain?', historyText: 'And Spain?', reply: 'Madrid.');
-      expect(
-        session().queries.first.text,
-        contains('User: $kSpokenQuestionPlaceholder\nAssistant: Paris.'),
-        reason: 'replayed before its words arrived',
-      );
-      bool rebuilt(String l) =>
-          l.contains('rebuilt the chat from the text history');
-      expect(log.where(rebuilt), hasLength(1));
+      final chats = model.chatsCreated;
+      final stoppedSession = session();
+      final queries = stoppedSession.queries.length;
 
-      // Turn 1's words arrive late: the live chat holds only the placeholder.
-      expect(repo.setHistoryText(1, 'What is the capital of France?'), isTrue);
-      final rebuiltSession = session();
-      final next = await answer('Thanks', historyText: 'Thanks');
+      final next = await answer('And Germany?', historyText: 'And Germany?');
 
-      expect(log.where(rebuilt), hasLength(2));
-      expect(rebuiltSession.closed, isTrue, reason: 'cleared and rebuilt');
-      expect(
-        session().queries.first.text,
-        HistoryMirror.replayText(const [
-          HistoryTurn(
-            user: 'What is the capital of France?',
-            assistant: 'Paris.',
-          ),
-          HistoryTurn(user: kSpokenQuestionPlaceholder, assistant: 'Once upon'),
-          HistoryTurn(user: 'And Spain?', assistant: 'Madrid.'),
-        ]),
-      );
-      expect(session().queries.last.text, 'Thanks');
+      expect(model.chatsCreated, chats);
+      expect(session(), same(stoppedSession), reason: 'no clearHistory');
+      expect(stoppedSession.closed, isFalse);
+      expect(stoppedSession.queries, hasLength(queries + 1));
+      expect(repo.liveChat!.fullHistory.where((m) => m.hasAudio), hasLength(2));
+      expect(log.where((l) => l.contains('the text history')), isEmpty);
       expect(next.events.whereType<AssistantContextReset>(), isEmpty);
+    },
+  );
 
-      // A question the live chat holds as audio: its words change nothing.
-      await answer(
-        PromptBuilderLike.spoken,
-        audioWav: wav,
-        historyText: kSpokenQuestionPlaceholder,
-        turn: 5,
-      );
-      expect(repo.setHistoryText(5, 'Is that all?'), isTrue);
-      await answer('Bye', historyText: 'Bye');
-      expect(log.where(rebuilt), hasLength(2), reason: 'no third rebuild');
-    });
-
-    test('a turn stopped before it sends leaves the rebuild due: the next '
-        'turn that sends does it', () async {
-      await stopped(
-        PromptBuilderLike.spoken,
-        audioWav: wav,
-        historyText: kSpokenQuestionPlaceholder,
-        turn: 1,
-      );
-      bool rebuilt(String l) =>
-          l.contains('rebuilt the chat from the text history');
-      // Stopped while the budget guard counts: nothing reaches the model.
-      final gate = session().sizeGate = Completer<void>();
-      final cut = _Turn(repo.ask('Next', historyText: 'Next'));
-      await settle();
-      final stopping = repo.stop();
-      await settle();
-      gate.complete();
-      session().sizeGate = null;
-      await stopping;
-      await cut.done;
-      expect((cut.events.single as AssistantDone).metrics.stopped, isTrue);
-      expect(log.where(rebuilt), isEmpty);
-
-      await answer('Again', historyText: 'Again');
-      expect(log.where(rebuilt), hasLength(1));
-      expect(session().queries.last.text, 'Again');
-    });
-  });
-
-  test('a stopped text turn leaves the recovery to flutter_edge_ai_litertlm '
-      '(a rewind, or on the NPU a rebuild from its complete text history): '
-      'no clearHistory', () async {
+  test('a stopped text turn leaves the recovery to litertlm_dart (a rewind, '
+      'or a rebuild from the full messages): no clearHistory', () async {
     await answer('What is LiteRT?', historyText: 'What is LiteRT?');
     await stopped('Tell me more', historyText: 'Tell me more');
     final created = model.created.length;
@@ -486,104 +359,49 @@ void main() {
     expect(reset.wordlessTurns, 1, reason: 'turn 4 had no transcript yet');
   });
 
-  group('a rebuild after a stop on the NPU is not capped like a budget '
-      'reset', () {
-    setUp(onNpu);
-
-    test('six long exchanges and a barge-in: the rebuilt chat gets all seven '
-        'back, and no turn says the conversation got too long', () async {
-      // Each reply ~250 tokens (1000 characters at the fake's 4 per token):
-      // six are well over a budget reset's share (960 of the 3840-token
-      // limit) and well within what a rebuild has (the limit less the turn).
-      await answer(
-        PromptBuilderLike.spoken,
-        audioWav: wav,
-        historyText: kSpokenQuestionPlaceholder,
-        turn: 1,
-        reply: 'x' * 1000,
-      );
-      repo.setHistoryText(1, 'Q1');
-      final turns = <_Turn>[];
-      for (var i = 2; i <= 6; i++) {
-        turns.add(await answer('Q$i', historyText: 'Q$i', reply: 'x' * 1000));
+  test(
+    'a transcript that arrives after a reset replayed its placeholder '
+    'reaches the model: the next turn rebuilds the chat with the words; one '
+    'for a question the chat still holds as audio rebuilds nothing',
+    () async {
+      for (var i = 1; i <= 5; i++) {
+        await answer(
+          i == 4 ? PromptBuilderLike.spoken : 'Q$i',
+          audioWav: i == 4 ? wav : null,
+          historyText: i == 4 ? kSpokenQuestionPlaceholder : 'Q$i',
+          turn: i,
+          reply: 'x' * 1000,
+        );
       }
-      turns.add(await stopped('Q7', historyText: 'Q7')); // the barge-in
+      session().nativeInputTokens = 3700;
+      await answer('Q6', historyText: 'Q6', reply: 'Six.');
+      bool rebuilt(String l) =>
+          l.contains('rebuilt the chat from the text history');
+      expect(log.where(rebuilt), isEmpty);
 
-      final next = await answer('Q8', historyText: 'Q8');
+      expect(repo.setHistoryText(4, 'Capital of Spain?'), isTrue);
+      final replayedSession = session();
+      await answer('Q7', historyText: 'Q7', reply: 'Seven.');
 
-      for (final t in [...turns, next]) {
-        expect(t.events.whereType<AssistantContextReset>(), isEmpty);
-      }
-      expect((next.events.last as AssistantDone).metrics.contextReset, isFalse);
+      expect(log.where(rebuilt), hasLength(1));
+      expect(replayedSession.closed, isTrue, reason: 'cleared and rebuilt');
       final replay = session().queries.first.text;
       expect(replay, startsWith(HistoryMirror.replayHeader));
-      for (var i = 1; i <= 7; i++) {
-        expect(replay, contains('User: Q$i\n'), reason: 'Q$i kept');
-      }
-      expect(session().queries.last.text, 'Q8');
-      expect(
-        log.where(
-          (l) => l.startsWith(
-            '[Conversation] rebuilt the chat from the text history: 7 turns',
-          ),
-        ),
-        hasLength(1),
-      );
-      expect(log.any((l) => l.contains('older turns dropped')), isFalse);
-    });
+      expect(replay, contains('User: Capital of Spain?\n'));
+      expect(replay, isNot(contains(kSpokenQuestionPlaceholder)));
+      expect(session().queries.last.text, 'Q7');
 
-    test('a turn that does not fit beside the next question is dropped, '
-        'announced as a rebuild after a stop (not as a context overflow), '
-        'with the turns it kept', () async {
-      // Two replies of ~1400 tokens; the question after the stop carries
-      // ~1000 tokens of excerpts, so the rebuilt chat has ~2400 tokens for the
-      // text history: the stopped turn and the second exchange fit, the first
-      // does not.
       await answer(
         PromptBuilderLike.spoken,
         audioWav: wav,
         historyText: kSpokenQuestionPlaceholder,
-        turn: 1,
-        reply: 'x' * 5600,
+        turn: 8,
       );
-      repo.setHistoryText(1, 'Q1');
-      await answer('Q2', historyText: 'Q2', reply: 'x' * 5600);
-      await stopped(
-        PromptBuilderLike.spoken,
-        audioWav: wav,
-        historyText: kSpokenQuestionPlaceholder,
-        turn: 3,
-      );
-
-      final next = await answer(
-        'Excerpts: ${'y' * 4000}\n\nQuestion: Q4',
-        historyText: 'Q4',
-      );
-
-      final reset = next.events.whereType<AssistantContextReset>().single;
-      expect(reset.reason, ContextResetReason.rebuildAfterStop);
-      expect(reset.keptTurns, 2);
-      expect(reset.droppedTurns, 1, reason: 'the first exchange');
-      final metrics = (next.events.last as AssistantDone).metrics;
-      expect(metrics.contextReset, isTrue);
-      expect(metrics.contextResetReason, ContextResetReason.rebuildAfterStop);
-      final replay = session().queries.first.text;
-      expect(replay, isNot(contains('User: Q1\n')));
-      expect(replay, contains('User: Q2\n'));
-      expect(replay, contains('User: $kSpokenQuestionPlaceholder\n'));
-      expect(
-        log.where(
-          (l) =>
-              l.startsWith(
-                '[Conversation] rebuilt the chat from the text history: 2 '
-                'turns',
-              ) &&
-              l.endsWith('1 older turns dropped'),
-        ),
-        hasLength(1),
-      );
-    });
-  });
+      expect(repo.setHistoryText(8, 'Is that all?'), isTrue);
+      await answer('Bye', historyText: 'Bye');
+      expect(log.where(rebuilt), hasLength(1), reason: 'held as audio');
+    },
+  );
 }
 
 /// The agent path (an agent chat over Gemma 4 with audio): an audio turn
@@ -677,7 +495,7 @@ void _agentPath() {
           .drain<void>();
       expect((cut.last as AssistantDone).metrics.stopped, isTrue);
       expect(
-        model.chat!.fullHistory.where((m) => m.hasAudio),
+        repo.liveChat!.fullHistory.where((m) => m.hasAudio),
         hasLength(2),
         reason: 'the chat keeps both recordings',
       );
@@ -704,7 +522,7 @@ void _agentPath() {
       expect(model.created.length, sessions, reason: 'no clearHistory');
       expect(model.lastSession.queries, hasLength(queries + 1));
       expect(model.lastSession.queries.last.text, 'And Germany?');
-      expect(model.chat!.fullHistory.where((m) => m.hasAudio), hasLength(2));
+      expect(repo.liveChat!.fullHistory.where((m) => m.hasAudio), hasLength(2));
       expect(log.where((l) => l.contains('the text history')), isEmpty);
     });
 
@@ -734,12 +552,12 @@ void _agentPath() {
     });
 
     test('an audio turn, a stop mid-reply, the next turn on the NPU: the same '
-        'agent chat is rebuilt once from the text history (the replay line '
-        'first), no recording is left in its history, and the tools are '
-        'still declared', () async {
+        'agent chat and session go on (litertlm_dart rebuilt the native '
+        'conversation with the recording), nothing is replayed, and the '
+        'tools are still declared', () async {
       await repo.close();
       await build(PreferredBackend.npu);
-      final stoppedReply = await audioThenStopped();
+      await audioThenStopped();
       final chats = model.chats.length;
       final sessions = model.created.length;
       final declared = [for (final t in model.lastSession.tools) t.name];
@@ -752,29 +570,19 @@ void _agentPath() {
 
       expect(next.last, isA<AssistantDone>());
       expect(next.whereType<AssistantContextReset>(), isEmpty);
-      expect(model.chats.length, chats, reason: 'the same chat, cleared');
-      expect(model.created.length, sessions + 1, reason: 'one new session');
-      final queries = model.lastSession.queries;
+      expect(model.chats.length, chats);
+      expect(model.created.length, sessions, reason: 'no new session');
+      expect(model.lastSession.queries.last.text, 'And Germany?');
       expect(
-        queries.first.text,
-        HistoryMirror.replayText([
-          const HistoryTurn(user: 'Capital of France?', assistant: 'Paris.'),
-          HistoryTurn(
-            user: kSpokenQuestionPlaceholder,
-            assistant: stoppedReply,
-          ),
-        ]),
+        repo.liveChat!.fullHistory.where((m) => m.hasAudio),
+        hasLength(2),
+        reason: 'both recordings stay',
       );
-      expect(queries.last.text, 'And Germany?');
-      expect(model.chat!.fullHistory.where((m) => m.hasAudio), isEmpty);
       expect(
-        log.where(
-          (l) => l.startsWith('[Conversation] rebuilt the chat from the text'),
-        ),
-        hasLength(1),
+        log.where((l) => l.startsWith('[Conversation] rebuilt the chat')),
+        isEmpty,
       );
       expect([for (final t in model.lastSession.tools) t.name], declared);
-      expect(model.chat!.tools, hasLength(2));
     });
 
     test('an interrupted skill call\'s fresh chat gets every turn that fits '
@@ -816,6 +624,11 @@ void _agentPath() {
         isTrue,
       );
       expect(log.any((l) => l.contains('older turns dropped')), isFalse);
+      expect(
+        model.engineSessions,
+        hasLength(1),
+        reason: 'the interrupted chat\'s session was closed',
+      );
     });
   });
 }

@@ -69,9 +69,8 @@ const kDefineChatModel = ChatModelConfig(
   tools: true,
 );
 
-/// The sampler every chat and the warm-up use. On `.litertlm` the first
-/// session's sampler can stay in effect for later ones, so profiles never
-/// vary it.
+/// The sampler every chat and the warm-up use ([kSampler]); profiles never
+/// vary it, so every chat decodes alike.
 final class const SamplerConfig({
   required final double temperature,
   required final int topK,
@@ -219,7 +218,14 @@ const kEmbedderConfig = EmbedderConfig(
 /// encoder.
 const kEmbedderMemoryMedia = {EmbeddingModality.audio, EmbeddingModality.image};
 
-const kSampler = SamplerConfig(temperature: 0.6, topK: 40);
+/// Greedy (top-k 1). LiteRT-LM #2080 reports the GPU executor building its
+/// sampler from fixed defaults (top-k 1) whatever a conversation asked for,
+/// and the NPU executor decodes greedily in 0.20 too; this app's GPU and NPU
+/// runs before 0.20 — the device checks, the integration tests, the prompts
+/// tuned on them — were checked under that. Measured on 0.20 (Gemma 4 E2B,
+/// GPU): at the earlier 0.6 / top-k 40 a scene description named the
+/// detector's objects on 4 of 20 seeds, greedily on every one.
+const kSampler = SamplerConfig(temperature: 1.0, topK: 1);
 
 /// Whether the chat model's warm-up also sends a 1 s WAV when it is loaded
 /// with its audio encoder, so the first spoken question does not pay for the

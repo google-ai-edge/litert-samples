@@ -17,11 +17,10 @@ import 'dart:typed_data';
 import '../../../domain/models/assistant_event.dart';
 
 /// Which image the live chat can see, and why it lost the last one. LiteRT-LM
-/// keeps an image in the native conversation until the conversation is
-/// rebuilt — after a stopped turn flutter_edge_ai_litertlm rewinds it in place
-/// on the GPU and the CPU, image kept (unless it falls back to a rebuild, which
-/// it does not report), but rebuilds it from text only on the NPU — so the
-/// repository re-sends the caller's image whenever the chat cannot see it.
+/// keeps an image in the native conversation until the app clears or replaces
+/// the chat (a stopped turn keeps it: litertlm_dart rewinds the conversation
+/// or rebuilds it with its media), so the repository re-sends the caller's
+/// image whenever the chat cannot see it.
 ///
 /// Images are compared with `identical`: the caller passes the same object
 /// every turn while it stays attached, and a new object is a new image.
@@ -47,16 +46,20 @@ final class ImageContextTracker {
     return lost != null && identical(lost.image, image) ? lost.reason : null;
   }
 
-  /// After a turn that reached the model: [stopped], a stop that loses the
-  /// image (the conversation is rebuilt from text); otherwise a sent image
-  /// becomes the one in context (a normal end, or a stop rewound in place).
-  void settle({required bool stopped, required Uint8List? sentImage}) {
-    if (stopped) {
-      lose(ImageLoss.stop, sentImage: sentImage);
-    } else if (sentImage != null) {
+  /// After a turn that reached the model and stays in the conversation: a
+  /// sent image becomes the one in context.
+  void settle({required Uint8List? sentImage}) {
+    if (sentImage != null) {
       _inContext = sentImage;
       _lost = null;
     }
+  }
+
+  /// After a turn the conversation takes back (a stop before any output, a
+  /// failure): the image it sent is lost for [reason]; the one in context
+  /// from an earlier turn stays.
+  void takeBack(ImageLoss reason, {required Uint8List? sentImage}) {
+    if (sentImage != null) _lost = (image: sentImage, reason: reason);
   }
 
   /// The chat can no longer see its image ([sentImage]: the one this turn

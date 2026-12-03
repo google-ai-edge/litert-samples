@@ -210,7 +210,7 @@ DiagnosticsSnapshot _longSnapshot() {
         LoadedSkill(
           skill: parseSkillMd(
             '---\nname: device-info\ndescription: The device.\n---\nCall '
-            'the `run_intent` tool with intent `device_info`.',
+            'the `runIntent` tool with intent `device_info`.',
           ),
           path: 'device-info/SKILL.md',
         ),

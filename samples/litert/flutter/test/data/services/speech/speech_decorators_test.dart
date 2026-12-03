@@ -378,7 +378,7 @@ void main() {
 
   group('SilentSynthesizer', () {
     test('every clause is zero bytes at the model\'s rate', () async {
-      const synth = SilentSynthesizer(24000);
+      final synth = SilentSynthesizer(24000);
 
       expect(await synth.synthesize('Hello there.'), isEmpty);
       expect(await synth.synthesize(''), isEmpty);

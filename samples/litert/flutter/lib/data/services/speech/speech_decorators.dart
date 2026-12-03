@@ -26,7 +26,7 @@ import 'stt_service.dart';
 // never closes the wrapped model (SttService / TtsService own it).
 
 /// Times each transcription for the overlay. Delegates [language].
-final class InstrumentedRecognizer implements SpeechRecognizer {
+final class InstrumentedRecognizer extends SpeechRecognizer {
   InstrumentedRecognizer(this._inner, {required this._onTranscribed});
 
   final SpeechRecognizer _inner;
@@ -58,7 +58,7 @@ final class InstrumentedRecognizer implements SpeechRecognizer {
 /// Whichever recognizer is active when the turn transcribes: it waits for a
 /// recognizer switch in progress (a demo just entered) and uses the model
 /// that switch loads, never one the switch is closing.
-final class ActiveRecognizer implements SpeechRecognizer {
+final class ActiveRecognizer extends SpeechRecognizer {
   ActiveRecognizer(this._stt, {this._expected});
 
   final SttService _stt;
@@ -96,7 +96,7 @@ final class ActiveRecognizer implements SpeechRecognizer {
 /// misses of product names, `correctVoiceTranscript`) to every transcript,
 /// so the user's entry and the reply both get the corrected words.
 /// Delegates [language].
-final class CorrectingRecognizer implements SpeechRecognizer {
+final class CorrectingRecognizer extends SpeechRecognizer {
   CorrectingRecognizer(this._inner, {required this._correct});
 
   final SpeechRecognizer _inner;
@@ -123,7 +123,7 @@ final class CorrectingRecognizer implements SpeechRecognizer {
 
 /// A typed turn: "transcribes" to the typed text without touching the STT
 /// model, so typed and spoken turns share one VoiceSession path.
-final class TypedTextRecognizer implements SpeechRecognizer {
+final class TypedTextRecognizer extends SpeechRecognizer {
   TypedTextRecognizer(this._text);
 
   final String _text;
@@ -143,7 +143,7 @@ final class TypedTextRecognizer implements SpeechRecognizer {
 }
 
 /// Times each synthesized clause for the overlay.
-final class InstrumentedSynthesizer implements SpeechSynthesizer {
+final class InstrumentedSynthesizer extends SpeechSynthesizer {
   InstrumentedSynthesizer(this._inner, {required this._onSynthesized});
 
   final SpeechSynthesizer _inner;
@@ -172,7 +172,7 @@ final class InstrumentedSynthesizer implements SpeechSynthesizer {
 /// [toSpokenText] (citations, markdown, URLs removed). A clause with nothing
 /// speakable left returns zero bytes without calling the model; the
 /// assistant treats zero-byte chunks as "nothing to play".
-final class SpokenSynthesizer implements SpeechSynthesizer {
+final class SpokenSynthesizer extends SpeechSynthesizer {
   SpokenSynthesizer(this._inner);
 
   final SpeechSynthesizer _inner;
@@ -197,8 +197,8 @@ final class SpokenSynthesizer implements SpeechSynthesizer {
 
 /// "Speak replies" off: every clause is zero bytes, so nothing plays and no
 /// TTS time is spent. Keeps the TTS model's rate so the events stay honest.
-final class SilentSynthesizer implements SpeechSynthesizer {
-  const SilentSynthesizer(this.sampleRate);
+final class SilentSynthesizer extends SpeechSynthesizer {
+  SilentSynthesizer(this.sampleRate);
 
   @override
   final int sampleRate;
