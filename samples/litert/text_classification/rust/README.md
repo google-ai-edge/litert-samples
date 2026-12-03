@@ -68,8 +68,10 @@ prediction head, and count-aware label projection. The Rust host binary
 - **Clang** and **CMake** — required by `google-ai-edge-litert`'s build script
   (`bindgen` bindings and the prebuilt
   [LiteRT C++ SDK](https://ai.google.dev/edge/litert/next/cpp_sdk)).
-- **Python 3.12** (with `uv` or `venv` + `pip`) — required to run the one-time
-  model conversion script in [`tflite_conversion/`](tflite_conversion/README.md).
+- **Python 3.12** and **[`uv`](https://docs.astral.sh/uv/)** — required to run
+  the one-time model conversion script in
+  [`tflite_conversion/`](tflite_conversion/README.md) (`uv` is required for
+  `--override overrides.txt`, which standard `pip` does not support).
 
 ## 1. Export the Model and Tokenizer
 
