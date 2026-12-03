@@ -128,7 +128,7 @@ STREAM_SYSTEM = (
 
 # Gesture-calling tool: instead of a substring heuristic
 # (detect_gesture/GESTURE_HINTS), the model decides for itself via native
-# function calling. Verified live against serve 0.15.0 (stream=true + tools
+# function calling. Verified live against serve 0.15.0, the split again on 0.20.0 (stream=true + tools
 # together): on a pure movement command the runtime emits ONE tool_calls chunk
 # with no content (gesture — silently, no speech); on a plain question it's
 # just content with no tool_calls.

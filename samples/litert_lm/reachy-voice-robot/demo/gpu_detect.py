@@ -15,7 +15,7 @@
 
 """GPU detection service on the Pi: JPEG frame -> boxes. Isolated from serve.py.
 
-Runs as a separate process in the nightly-LiteRT venv with a GPU env
+Runs as a separate process (the `ai-edge-litert` wheel ships the GPU accelerator) with a GPU env
 (VK_ICD_FILENAMES, V3D_WEBGPU_OVERRIDE). The point is to offload the CPU:
 detection moves to the VideoCore VII, freeing the CPU cores for the LLM.
 Latency is ~385 ms/frame on the Pi's V3D GPU — several times the ~111 ms 4-thread
