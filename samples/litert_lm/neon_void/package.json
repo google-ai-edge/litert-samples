@@ -1,0 +1,28 @@
+{
+  "name": "neon-void",
+  "version": "1.0.0",
+  "description": "NEON VOID — a neon arena roguelite shooter whose enemies are designed live by on-device Gemma 4 via LiteRT-LM",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src vite.config.ts",
+    "lint:fix": "oxlint --fix src vite.config.ts",
+    "check": "npm run typecheck && npm run lint"
+  },
+  "dependencies": {
+    "@litert-lm/core": "^0.20.0",
+    "esbuild": "^0.28.2",
+    "highlight.js": "^11.12.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0"
+  },
+  "devDependencies": {
+    "oxlint": "^1.83.0",
+    "peggy": "^5.1.0"
+  }
+}
