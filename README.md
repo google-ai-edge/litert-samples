@@ -33,6 +33,16 @@ Whether you want to **try a model in your browser in 30 seconds**, **drop a pre-
 >
 > Explore **29 verified on-device projects** built with **LiteRT** and **LiteRT-LM** across Android/iOS phones, Raspberry Pi, NVIDIA Jetson, and robots — featuring the **Best Use of LiteRT** award winners (**Sherpa Survival**, **DJemma**, and **Wonder Agent**). 👉 **[Browse the hackathon showcase, repos & demos →](community/gemma-hardware-hackathon/)**
 
+> [!NOTE]
+> **🤖 Building an on-device AI app with a coding agent?** Start with [`AGENTS.md`](AGENTS.md): it picks the stack (one Flutter app for phones, desktops and boards; Kotlin for an Android-only app, Swift for an iOS- or macOS-only app; Python for scripts, robots and servers) and the skill to start from. Install the skills into your project with the [GitHub CLI](https://cli.github.com/manual/gh_skill_install) (2.106 or newer), for example the Flutter ones:
+>
+> ```bash
+> gh skill install google-ai-edge/litert-samples skills/flutter/litert-flutter-app
+> gh skill install google-ai-edge/litert-samples skills/flutter/litert-flutter-tflite
+> ```
+>
+> In a terminal, `gh` asks which agent to install for; otherwise add `--agent <id>` (the ids: `gh skill install --help`). All skills: [`skills/`](skills/).
+
 ---
 
 ## 🔥 What's New
@@ -272,6 +282,10 @@ Point your AI coding agent (Claude Code, Gemini CLI, Cursor, etc.) at **[`skills
 * **Android App Developer Skills (a mirror of [`android/skills`](https://github.com/android/skills/tree/main/device-ai/litert) `device-ai/litert`, device-tested via [`skills/android/tests/`](skills/android/tests/))**:
   * [`skills/android/litert-runtime/`](skills/android/litert-runtime/) — Build an Android app running a `.tflite` model on CPU/GPU via `CompiledModel`.
   * [`skills/android/litert-lm/`](skills/android/litert-lm/) — Build an Android app running a `.litertlm` model from `litert-community` with streaming multi-turn chat.
+* **Flutter App Developer Skills (one Dart app for Android, iOS, macOS, Windows, Linux and boards; reference app [`samples/litert/flutter/`](samples/litert/flutter/))**:
+  * [`skills/flutter/litert-flutter-app/`](skills/flutter/litert-flutter-app/) — Plan and start an on-device AI app (Gemma or another LLM, speech, a local knowledge base, a camera model) and set it up per platform.
+  * [`skills/flutter/litert-flutter-tflite/`](skills/flutter/litert-flutter-tflite/) — Run a `.tflite` model from Dart with `flutter_litert` on the GPU or CPU, next to a LiteRT-LM chat model.
+* **Install a skill into your project** with the GitHub CLI: see [`skills/README.md`](skills/README.md#install).
 
 #### 2. Real-Device Cloud Benchmarking (`benchmark/`)
 

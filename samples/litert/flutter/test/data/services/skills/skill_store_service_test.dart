@@ -37,10 +37,11 @@ final class FixedBundle implements BundledSkillSource {
 }
 
 String bundledText(String name) =>
-    File('assets/skills/$name/SKILL.md').readAsStringSync();
+    File('assets/seed_skills/$name/SKILL.md').readAsStringSync();
 
 /// The user-writable skills folder.
 void main() {
+  _assetSeeds();
   late Directory root;
   late Directory skillsDir;
   late FixedBundle bundle;
@@ -516,4 +517,21 @@ void main() {
       expect(results.first, same(results.last));
     });
   });
+}
+
+void _assetSeeds() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'the app\'s asset bundle offers both seed skills from '
+    'assets/seed_skills/ (the loader\'s path matches pubspec.yaml)',
+    () async {
+      final seeds = await AssetBundledSkills().load();
+
+      expect(seeds.keys.toSet(), {'current-time', 'device-info'});
+      for (final text in seeds.values) {
+        expect(text, startsWith('---'));
+      }
+    },
+  );
 }

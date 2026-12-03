@@ -33,7 +33,7 @@ import 'package:litert_edge_demos/utils/wav.dart';
 import '../../fakes/fake_tool_model.dart';
 
 Skill _bundled(String name) =>
-    parseSkillMd(File('assets/skills/$name/SKILL.md').readAsStringSync());
+    parseSkillMd(File('assets/seed_skills/$name/SKILL.md').readAsStringSync());
 
 final _skills = [_bundled('current-time'), _bundled('device-info')];
 

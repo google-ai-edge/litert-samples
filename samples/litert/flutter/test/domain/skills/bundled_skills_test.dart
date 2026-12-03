@@ -23,10 +23,10 @@ import 'package:litert_edge_demos/domain/skills/app_intents.dart';
 import '../../../integration_test/support/skill_fixtures.dart';
 import '../../support/app_intent_executor.dart';
 
-/// The seed skills that ship in `assets/skills/`.
+/// The seed skills that ship in `assets/seed_skills/`.
 void main() {
   final folders =
-      Directory('assets/skills').listSync().whereType<Directory>().toList()
+      Directory('assets/seed_skills').listSync().whereType<Directory>().toList()
         ..sort((a, b) => a.path.compareTo(b.path));
   String folderName(Directory d) =>
       d.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
@@ -68,11 +68,38 @@ void main() {
       test('is listed in pubspec.yaml (assets do not recurse)', () {
         expect(
           File('pubspec.yaml').readAsStringSync(),
-          contains('- assets/skills/$name/'),
+          contains('- assets/seed_skills/$name/'),
         );
       });
     });
   }
+
+  test('no SKILL.md in the sample sits in a folder named skills: coding-'
+      'agent installers (gh skill) collect {prefix}/skills/*/SKILL.md and '
+      'would offer the app\'s runtime skills to a developer\'s agent', () {
+    String nameOf(FileSystemEntity e) =>
+        e.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+    // Build output, tool caches and hidden folders (.dart_tool, an agent's
+    // own .agents/skills) are not in git.
+    const skipped = {'build', 'Pods', 'ephemeral'};
+    final offered = <String>[];
+    void walk(Directory dir) {
+      for (final entry in dir.listSync(followLinks: false)) {
+        if (entry is Directory &&
+            !nameOf(entry).startsWith('.') &&
+            !skipped.contains(nameOf(entry))) {
+          walk(entry);
+        } else if (entry is File &&
+            nameOf(entry) == 'SKILL.md' &&
+            nameOf(entry.parent.parent) == 'skills') {
+          offered.add(entry.path);
+        }
+      }
+    }
+
+    walk(Directory.current);
+    expect(offered, isEmpty);
+  });
 
   test('every intent is used by some seed skill', () {
     final used = {
@@ -92,7 +119,7 @@ void main() {
       expect(skill.type, SkillType.intent);
       expect(intentsNamedIn(skill.instructions), {AppIntent.currentTime});
       expect(
-        Directory('assets/skills/kid-clock').existsSync(),
+        Directory('assets/seed_skills/kid-clock').existsSync(),
         isFalse,
         reason: 'it shows a skill added without a rebuild',
       );

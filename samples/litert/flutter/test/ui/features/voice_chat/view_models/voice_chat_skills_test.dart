@@ -44,7 +44,7 @@ import '../../../../support/until.dart';
 final class FixedBundle implements BundledSkillSource {
   @override
   Future<Map<String, String>> load() async => {
-    'current-time': File('assets/skills/current-time/SKILL.md')
+    'current-time': File('assets/seed_skills/current-time/SKILL.md')
         .readAsStringSync(),
   };
 }

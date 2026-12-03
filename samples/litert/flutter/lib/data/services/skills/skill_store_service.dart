@@ -37,13 +37,13 @@ abstract interface class BundledSkillSource {
   Future<Map<String, String>> load();
 }
 
-/// `assets/skills/<name>/SKILL.md`, found through the asset manifest (each
+/// `assets/seed_skills/<name>/SKILL.md`, found through the asset manifest (each
 /// folder is listed in `pubspec.yaml`).
 final class AssetBundledSkills implements BundledSkillSource {
   AssetBundledSkills([AssetBundle? bundle]) : _bundle = bundle ?? rootBundle;
 
   final AssetBundle _bundle;
-  static final _key = RegExp(r'^assets/skills/([^/]+)/SKILL\.md$');
+  static final _key = RegExp(r'^assets/seed_skills/([^/]+)/SKILL\.md$');
 
   @override
   Future<Map<String, String>> load() async {

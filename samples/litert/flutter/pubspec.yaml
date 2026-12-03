@@ -126,8 +126,8 @@ flutter:
     # The seed skills, copied into the user-writable skills folder when
     # absent. One line per folder (flutter assets do not recurse);
     # test/domain/skills/bundled_skills_test.dart checks every folder is here.
-    - assets/skills/device-info/
-    - assets/skills/current-time/
+    - assets/seed_skills/device-info/
+    - assets/seed_skills/current-time/
     # Every assets/models/ file below is fetched by tool/fetch_models.sh
     # (tool/models.lock): the models are not in git. "No file or variants
     # found for asset: assets/models/…" means it has not run in this checkout.
