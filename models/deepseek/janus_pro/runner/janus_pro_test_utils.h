@@ -15,16 +15,11 @@
 #ifndef MODELS_DEEPSEEK_JANUS_PRO_RUNNER_JANUS_PRO_TEST_UTILS_H_
 #define MODELS_DEEPSEEK_JANUS_PRO_RUNNER_JANUS_PRO_TEST_UTILS_H_
 
-#include <cstdint>
-#include <filesystem>  // NOLINT: Required for path manipulation.
 #include <string>
-#include <vector>
 
 #include "absl/base/nullability.h"
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/span.h"
 #include "runtime/proto/any2any_metadata.pb.h"
 
 namespace litert::omni::any2any {
@@ -59,18 +54,6 @@ struct JanusProTestBundleOptions {
   float vq_decoder_g = 0.0f;
   float vq_decoder_b = -1.0f;
 };
-
-// Reads the full contents of `path` into a byte string.
-absl::StatusOr<std::string> ReadFileBytes(const std::filesystem::path& path);
-
-// Encodes an interleaved pixel buffer (`channels` in `{1, 3, 4}`) to PNG bytes.
-absl::StatusOr<std::vector<uint8_t>> EncodePngBytes(
-    absl::Span<const uint8_t> pixels, int width, int height, int channels);
-
-// Writes a PNG file to `path` from an interleaved pixel buffer.
-absl::Status WriteTestPngFile(const std::filesystem::path& path,
-                              absl::Span<const uint8_t> pixels, int width,
-                              int height, int channels);
 
 // Builds default `Any2AnyMetadata` packing `JanusPro` custom metadata matching
 // `options` and the `checksum_fake_lm_*` testdata models.
