@@ -123,7 +123,7 @@ pip install -r models/nemotron/nemotron_parse_2/export/requirements.txt
 
 protoc --python_out=. models/nemotron/nemotron_parse_2/runner/nemotron_parse_2.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.nemotron.nemotron_parse_2.export.export_main \
+python3 -m models.nemotron.nemotron_parse_2.export.export_main \
   --model=nvidia/NVIDIA-Nemotron-Parse-2.0 \
   --output_dir=/tmp/nemotron_parse_2_out \
   --image_height=1280 \
