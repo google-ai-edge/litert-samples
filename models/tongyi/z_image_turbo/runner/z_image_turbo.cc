@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -55,29 +54,6 @@ constexpr absl::string_view kModelNames[] = {
     "z-image",       "z_image",
 };
 
-absl::StatusOr<lm::proto::Text2ImageMetadata> ResolveMetadata(
-    const MessageLite* absl_nullable metadata) {
-  lm::proto::Text2ImageMetadata resolved;
-  if (metadata != nullptr) {
-    resolved.CheckTypeAndMergeFrom(*metadata);
-  }
-  ABSL_RETURN_IF_ERROR(EnsureDefaultCustomModel<lm::proto::ZImageTurbo>(
-      *resolved.mutable_image_gen_model_type()));
-  return resolved;
-}
-
-absl::Status PopulateConfigFromMetadata(
-    const lm::proto::Text2ImageMetadata& metadata,
-    ZImageTurboModelConfig& config) {
-  ABSL_ASSIGN_OR_RETURN(std::optional<lm::proto::ZImageTurbo> proto,
-                        UnpackCustomModel<lm::proto::ZImageTurbo>(
-                            metadata.image_gen_model_type()));
-  if (proto.has_value()) {
-    PopulateZImageTurboConfigFromProto(*proto, config);
-  }
-  return absl::OkStatus();
-}
-
 absl::StatusOr<std::unique_ptr<OmniSessionFactory>>
 GetZImageTurboSessionFactory(
     absl::string_view model_name, const OmniEngine::Settings& settings,
@@ -90,10 +66,12 @@ GetZImageTurboSessionFactory(
         absl::StrCat("Unexpected model_name: ", model_name));
   }
 
-  ABSL_ASSIGN_OR_RETURN(lm::proto::Text2ImageMetadata resolved_metadata,
-                        ResolveMetadata(metadata));
+  ABSL_ASSIGN_OR_RETURN(
+      auto resolved,
+      (ResolveAndUnpackCustomMetadata<lm::proto::Text2ImageMetadata,
+                                      lm::proto::ZImageTurbo>(metadata)));
   ZImageTurboModelConfig config;
-  ABSL_RETURN_IF_ERROR(PopulateConfigFromMetadata(resolved_metadata, config));
+  PopulateZImageTurboConfigFromProto(resolved.custom, config);
 
   auto shared_env = std::make_shared<Environment>(std::move(env));
   const int num_threads = settings.num_threads > 0 ? settings.num_threads : 4;
@@ -148,7 +126,7 @@ GetZImageTurboSessionFactory(
                                        std::move(model_resources), stages);
   };
   return std::make_unique<LeasedText2ImageSessionFactory>(
-      settings, session_config, resolved_metadata, std::move(resources),
+      settings, session_config, resolved.metadata, std::move(resources),
       std::move(component_builder), std::move(lease_options));
 }
 

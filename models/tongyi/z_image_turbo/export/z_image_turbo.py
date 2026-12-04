@@ -17,17 +17,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import json
 import math
 import os
+import types
 from typing import Any
 
 import litert_torch
+from litert_torch.generative.export_hf.core import checkpoint_utils
+from litert_torch.generative.export_hf.core import export_utils
 from litert_torch.generative.export_hf.core import exportable_module_config
+from litert_torch.generative.export_hf.core import layers
 from litert_torch.generative.export_hf.core import quantization
+from litert_torch.generative.export_hf.model_ext import extension_utils
 from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import bonsai_flux2
-from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import modeling_flux2
-import safetensors
 import torch
 from torch import nn
 import transformers
@@ -60,17 +62,45 @@ DEFAULT_QUANTIZATION_RECIPE = 'dynamic_wi4b32_afp32'
 NUM_MAIN_SHARDS = 6
 SEQ_MULTI_OF = 32
 
+# Default Qwen3-4B text encoder configuration for `Tongyi-MAI/Z-Image-Turbo`.
+_DEFAULT_QWEN3_CONFIG: Mapping[str, Any] = types.MappingProxyType({
+    'architectures': ('Qwen3ForCausalLM',),
+    'model_type': 'qwen3',
+    'attention_bias': False,
+    'attention_dropout': 0.0,
+    'bos_token_id': 151643,
+    'eos_token_id': 151645,
+    'head_dim': 128,
+    'hidden_act': 'silu',
+    'hidden_size': 2560,
+    'initializer_range': 0.02,
+    'intermediate_size': 9728,
+    'max_position_embeddings': 40960,
+    'max_window_layers': 36,
+    'num_attention_heads': 32,
+    'num_hidden_layers': 36,
+    'num_key_value_heads': 8,
+    'rms_norm_eps': 1e-6,
+    'rope_theta': 1000000.0,
+    'tie_word_embeddings': True,
+    'torch_dtype': 'float32',
+    'use_cache': False,
+    'vocab_size': 151936,
+})
+
 # Standard Text2ImageMetadata TFLiteModel section types supported by mainline
 # `litertlm_builder` and `LitertLmLoader`.
-Z_IMAGE_TURBO_STANDARD_SECTION_TYPES: dict[str, str] = {
-    'text_encoder': 'tf_lite_text_encoder',
-    'dit_single_block_0': 'tf_lite_diffusion_transformer_single_block_0',
-    'dit_single_block_1': 'tf_lite_diffusion_transformer_single_block_1',
-    'dit_single_block_2': 'tf_lite_diffusion_transformer_single_block_2',
-    'dit_single_block_3': 'tf_lite_diffusion_transformer_single_block_3',
-    'dit_final': 'tf_lite_diffusion_transformer_final',
-    'vae_decoder': 'tf_lite_image_decoder',
-}
+Z_IMAGE_TURBO_STANDARD_SECTION_TYPES: Mapping[str, str] = (
+    types.MappingProxyType({
+        'text_encoder': 'tf_lite_text_encoder',
+        'dit_single_block_0': 'tf_lite_diffusion_transformer_single_block_0',
+        'dit_single_block_1': 'tf_lite_diffusion_transformer_single_block_1',
+        'dit_single_block_2': 'tf_lite_diffusion_transformer_single_block_2',
+        'dit_single_block_3': 'tf_lite_diffusion_transformer_single_block_3',
+        'dit_final': 'tf_lite_diffusion_transformer_final',
+        'vae_decoder': 'tf_lite_image_decoder',
+    })
+)
 
 # Z-Image-Turbo-specific shards packed as named `GenericBinaryData` sections
 # when bundling `.litertlm` so zero upstream LiteRT-LM proto or loader
@@ -137,24 +167,6 @@ def compute_z_image_padded_cap_len(valid_tokens: int, seq_len: int) -> int:
   return min(seq_len, max(1, rounded))
 
 
-def _compute_axial_rope(
-    ids: torch.Tensor,
-    axes_dims: tuple[int, int, int],
-    theta: float,
-) -> tuple[torch.Tensor, torch.Tensor]:
-  """Computes 3D axial RoPE `(cos, sin)` via `modeling_flux2`."""
-  parts = [
-      modeling_flux2.get_1d_rotary_pos_embed(
-          axis_dim, ids[:, axis_idx], theta=theta
-      )
-      for axis_idx, axis_dim in enumerate(axes_dims)
-  ]
-  return (
-      torch.cat([p[0] for p in parts], dim=-1),
-      torch.cat([p[1] for p in parts], dim=-1),
-  )
-
-
 def build_z_image_rope(
     seq_len: int,
     grid_h: int,
@@ -186,23 +198,20 @@ def build_z_image_rope(
   )
   cap_ids = build_z_image_cap_ids(seq_len)
   img_ids = build_z_image_img_ids(grid_h, grid_w, eff_cap_len)
-  cap_cos, cap_sin = _compute_axial_rope(
-      cap_ids, axes_dims=axes_dims, theta=theta
+  cap_cos, cap_sin = layers.build_axial_rope_3d(
+      cap_ids,
+      axes_dims,
+      theta=theta,
+      active_len=eff_cap_len,
+      expand_for_attention=True,
   )
-  if eff_cap_len < seq_len:
-    cap_cos = cap_cos.clone()
-    cap_sin = cap_sin.clone()
-    cap_cos[eff_cap_len:] = 0.0
-    cap_sin[eff_cap_len:] = 0.0
-  img_cos, img_sin = _compute_axial_rope(
-      img_ids, axes_dims=axes_dims, theta=theta
+  img_cos, img_sin = layers.build_axial_rope_3d(
+      img_ids,
+      axes_dims,
+      theta=theta,
+      expand_for_attention=True,
   )
-  return (
-      cap_cos.unsqueeze(0).unsqueeze(2),
-      cap_sin.unsqueeze(0).unsqueeze(2),
-      img_cos.unsqueeze(0).unsqueeze(2),
-      img_sin.unsqueeze(0).unsqueeze(2),
-  )
+  return cap_cos, cap_sin, img_cos, img_sin
 
 
 def compute_z_image_sigmas(
@@ -251,13 +260,7 @@ def pack_z_image_latents(
     patch_size: int = DEFAULT_PATCH_SIZE,
 ) -> torch.Tensor:
   """Patchifies NCHW latents `[B, C, H, W]` into `[B, (H/p)*(W/p), p*p*C]`."""
-  b, c, h, w = z.shape
-  p = patch_size
-  h_t = h // p
-  w_t = w // p
-  z = z.view(b, c, h_t, p, w_t, p)
-  z = z.permute(0, 2, 4, 3, 5, 1).contiguous()
-  return z.view(b, h_t * w_t, p * p * c)
+  return layers.pack_patch_latents_2x2(z, patch_size=patch_size)
 
 
 def unpack_z_image_latents(
@@ -268,48 +271,9 @@ def unpack_z_image_latents(
     in_channels: int = DEFAULT_IN_CHANNELS,
 ) -> torch.Tensor:
   """Unpatchifies `[B, (H/p)*(W/p), p*p*C]` into NCHW `[B, C, H, W]`."""
-  b = packed.shape[0]
-  p = patch_size
-  h_t = latent_h // p
-  w_t = latent_w // p
-  z = packed.view(b, h_t, w_t, p, p, in_channels)
-  z = z.permute(0, 5, 1, 3, 2, 4).contiguous()
-  return z.view(b, in_channels, latent_h, latent_w)
-
-
-def _list_safetensors_files(directory: str) -> list[str]:
-  """Returns ordered safetensors files in `directory` (index or single file)."""
-  for index_name in (
-      'diffusion_pytorch_model.safetensors.index.json',
-      'model.safetensors.index.json',
-  ):
-    index_path = os.path.join(directory, index_name)
-    if os.path.exists(index_path):
-      with open(index_path, 'r') as f:
-        index_data = json.load(f)
-      shard_names = sorted(set(index_data.get('weight_map', {}).values()))
-      return [os.path.join(directory, name) for name in shard_names]
-  for single_name in (
-      'diffusion_pytorch_model.safetensors',
-      'model.safetensors',
-  ):
-    single_path = os.path.join(directory, single_name)
-    if os.path.exists(single_path):
-      return [single_path]
-  return sorted(
-      os.path.join(directory, name)
-      for name in os.listdir(directory)
-      if name.endswith('.safetensors')
+  return layers.unpack_patch_latents_2x2(
+      packed, latent_h, latent_w, patch_size=patch_size, channels=in_channels
   )
-
-
-def _read_safetensors_keys(directory: str) -> set[str]:
-  """Reads the union of all tensor keys from safetensors files in `directory`."""
-  keys: set[str] = set()
-  for path in _list_safetensors_files(directory):
-    with safetensors.safe_open(path, framework='pt', device='cpu') as f:
-      keys.update(f.keys())
-  return keys
 
 
 def _extract_tokenizer_framing_ids(
@@ -410,9 +374,9 @@ def _pack_z_image_metadata(
   if suffix_token_ids:
     z_proto.suffix_token_ids.extend(int(t) for t in suffix_token_ids)
 
-  metadata = text2image_metadata_pb2.Text2ImageMetadata()
-  metadata.image_gen_model_type.custom_model.Pack(z_proto)
-  return metadata
+  return extension_utils.pack_custom_model_metadata(
+      text2image_metadata_pb2.Text2ImageMetadata(), z_proto
+  )
 
 
 def verify_checkpoint_keys(
@@ -463,52 +427,37 @@ def verify_checkpoint_keys(
         raise ValueError(
             f'Missing expected Z-Image-Turbo subdirectory: {subdir}'
         )
-      found = _read_safetensors_keys(subdir)
-      if not found:
+      try:
+        checkpoint_utils.verify_checkpoint_keys(subdir, expected)
+      except FileNotFoundError as exc:
         raise ValueError(
             f'No safetensors weights found for {component} in {subdir}.'
-        )
-      missing = sorted(expected - found)
-      unexpected = sorted(found - expected)
-      if missing or unexpected:
-        raise ValueError(
-            f'Checkpoint key mismatch for {component} in {subdir}: '
-            f'missing={missing[:5]} ({len(missing)} total), '
-            f'unexpected={unexpected[:5]} ({len(unexpected)} total).'
-        )
+        ) from exc
     if te_expected is not None:
       if not os.path.isdir(te_dir):
         raise ValueError(
             f'Missing expected Z-Image-Turbo subdirectory: {te_dir}'
         )
-      found_te = _read_safetensors_keys(te_dir)
-      if not found_te:
-        raise ValueError(
-            f'No safetensors weights found for text_encoder in {te_dir}.'
-        )
       # Support both `Qwen3Model` (`embed_tokens.*`) and `Qwen3ForCausalLM`
       # (`model.embed_tokens.*` + optional tied `lm_head.weight`).
-      allowed_te = set(te_expected)
       optional_te: set[str] = set()
       if getattr(
           getattr(text_encoder_lm, 'config', None), 'tie_word_embeddings', False
       ):
-        allowed_te.add('lm_head.weight')
         optional_te.add('lm_head.weight')
-      unconsumed_te = sorted(found_te - allowed_te)
-      missing_te = sorted((te_expected - optional_te) - found_te)
-      if unconsumed_te or missing_te:
-        raise ValueError(
-            f'Checkpoint key mismatch for text_encoder in {te_dir}: '
-            f'missing={missing_te[:5]} ({len(missing_te)} total), '
-            f'unexpected={unconsumed_te[:5]} ({len(unconsumed_te)} total).'
+      try:
+        checkpoint_utils.verify_checkpoint_keys(
+            te_dir,
+            te_expected - optional_te,
+            optional_keys=optional_te,
         )
+      except FileNotFoundError as exc:
+        raise ValueError(
+            f'No safetensors weights found for text_encoder in {te_dir}.'
+        ) from exc
     return
 
   # Single-file / prefixed layout in `model_dir`.
-  found_all = _read_safetensors_keys(model_dir)
-  if not found_all:
-    raise ValueError(f'No safetensors weights found in {model_dir}.')
   expected_all = {f'transformer.{k}' for k in dit_expected} | {
       f'vae.{k}' for k in vae_expected
   }
@@ -519,15 +468,14 @@ def verify_checkpoint_keys(
         getattr(text_encoder_lm, 'config', None), 'tie_word_embeddings', False
     ):
       optional_all.add('text_encoder.lm_head.weight')
-      expected_all.add('text_encoder.lm_head.weight')
-  unexpected_all = sorted(found_all - expected_all)
-  missing_all = sorted((expected_all - optional_all) - found_all)
-  if unexpected_all or missing_all:
-    raise ValueError(
-        f'Single-file checkpoint key mismatch in {model_dir}: '
-        f'missing={missing_all[:5]} ({len(missing_all)} total), '
-        f'unexpected={unexpected_all[:5]} ({len(unexpected_all)} total).'
+  try:
+    checkpoint_utils.verify_checkpoint_keys(
+        model_dir,
+        expected_all - optional_all,
+        optional_keys=optional_all,
     )
+  except FileNotFoundError as exc:
+    raise ValueError(f'No safetensors weights found in {model_dir}.') from exc
 
 
 class ZImagePromptEmbedder(nn.Module):
@@ -669,7 +617,7 @@ def _build_text_encoder_config(
   return transformers.AutoConfig.for_model(model_type, **kwargs)
 
 
-def _load_text_encoder_lm(
+def load_text_encoder_lm(
     model_dir: str,
     *,
     has_split_dirs: bool,
@@ -687,9 +635,7 @@ def _load_text_encoder_lm(
             text_enc_dir, torch_dtype=torch.float32
         )
       else:
-        qwen_config = _build_text_encoder_config(
-            bonsai_flux2._DEFAULT_QWEN3_CONFIG  # pylint: disable=protected-access
-        )
+        qwen_config = _build_text_encoder_config(_DEFAULT_QWEN3_CONFIG)
       if use_random_weights:
         causal_lm = transformers.AutoModelForCausalLM.from_config(qwen_config)
       else:
@@ -707,10 +653,7 @@ def _load_text_encoder_lm(
         'Missing single-file checkpoint weights for text_encoder in'
         f' {model_dir}.'
     )
-  te_cfg_dict = root_config.get(
-      'text_encoder',
-      bonsai_flux2._DEFAULT_QWEN3_CONFIG,  # pylint: disable=protected-access
-  )
+  te_cfg_dict = root_config.get('text_encoder', _DEFAULT_QWEN3_CONFIG)
   qwen_config = _build_text_encoder_config(te_cfg_dict)
   causal_lm = transformers.AutoModelForCausalLM.from_config(qwen_config)
   if not use_random_weights and single_file_sd is not None:
@@ -797,14 +740,18 @@ class ZImageTurboModel(nn.Module):
     single_file_sd: dict[str, torch.Tensor] | None = None
     root_config: dict[str, Any] = {}
     if not has_split_dirs:
-      root_cfg_path = os.path.join(model_dir, 'config.json')
-      if os.path.exists(root_cfg_path):
-        with open(root_cfg_path, 'r') as f:
-          root_config = json.load(f)
+      root_config = checkpoint_utils.read_json_if_exists(
+          os.path.join(model_dir, 'config.json')
+      )
       if not use_random_weights:
-        single_file_sd = modeling_flux2._load_safetensors_state_dict(model_dir)  # pylint: disable=protected-access
+        try:
+          single_file_sd = checkpoint_utils.load_safetensors_state_dict(
+              model_dir
+          )
+        except FileNotFoundError:
+          single_file_sd = {}
 
-    causal_lm = _load_text_encoder_lm(
+    causal_lm = load_text_encoder_lm(
         model_dir,
         has_split_dirs=has_split_dirs,
         root_config=root_config,
@@ -875,23 +822,17 @@ class ZImageTurbo(bonsai_flux2.BonsaiFlux2):
 
   def _load_configs(self) -> None:
     super()._load_configs()
-    sched_cfg_path = os.path.join(
-        self.model_dir, 'scheduler', 'scheduler_config.json'
+    self._scheduler_config = checkpoint_utils.read_json_if_exists(
+        os.path.join(self.model_dir, 'scheduler', 'scheduler_config.json')
     )
-    if os.path.exists(sched_cfg_path):
-      with open(sched_cfg_path, 'r') as f:
-        self._scheduler_config = json.load(f)
     if not self._dit_config or not self._vae_config:
-      root_cfg_path = os.path.join(self.model_dir, 'config.json')
-      if os.path.exists(root_cfg_path):
-        with open(root_cfg_path, 'r') as f:
-          root_cfg = json.load(f)
-        if not self._dit_config and isinstance(
-            root_cfg.get('transformer'), dict
-        ):
-          self._dit_config = root_cfg['transformer']
-        if not self._vae_config and isinstance(root_cfg.get('vae'), dict):
-          self._vae_config = root_cfg['vae']
+      root_cfg = checkpoint_utils.read_json_if_exists(
+          os.path.join(self.model_dir, 'config.json')
+      )
+      if not self._dit_config and isinstance(root_cfg.get('transformer'), dict):
+        self._dit_config = root_cfg['transformer']
+      if not self._vae_config and isinstance(root_cfg.get('vae'), dict):
+        self._vae_config = root_cfg['vae']
 
   def _get_max_seq_len(self, export_config: ExportableModuleConfig) -> int:
     if 'max_seq_len' in export_config.extra_kwargs or (
@@ -902,10 +843,14 @@ class ZImageTurbo(bonsai_flux2.BonsaiFlux2):
 
   def _get_default_steps(self, export_config: ExportableModuleConfig) -> int:
     if 'default_steps' in export_config.extra_kwargs:
-      return int(export_config.extra_kwargs['default_steps'])
+      return export_utils.parse_int_flag(
+          export_config.extra_kwargs['default_steps'],
+          flag_name='default_steps',
+          min_value=1,
+      )
     return DEFAULT_STEPS
 
-  def _export_single_tflite(
+  def export_single_tflite(
       self,
       module: nn.Module,
       sample_inputs: tuple[torch.Tensor, ...],
@@ -922,19 +867,23 @@ class ZImageTurbo(bonsai_flux2.BonsaiFlux2):
     litert_torch.convert(module.eval(), sample_inputs).export(fp32_path)
     final_path = fp32_path
     if quantize and default_quant_fn is not None:
-      recipe = (quantization_recipe or '').strip()
+      recipe = quantization.normalize_quant_recipe(quantization_recipe)
       if not recipe or recipe == DEFAULT_QUANTIZATION_RECIPE:
         q_path = os.path.join(output_dir, f'{name}_quant.tflite')
         default_quant_fn(fp32_path, q_path)
         final_path = q_path
+        if (
+            not keep_temporary_files
+            and final_path != fp32_path
+            and os.path.exists(fp32_path)
+        ):
+          os.remove(fp32_path)
       else:
-        final_path = quantization.maybe_quantize_model(fp32_path, recipe)
-      if (
-          not keep_temporary_files
-          and final_path != fp32_path
-          and os.path.exists(fp32_path)
-      ):
-        os.remove(fp32_path)
+        final_path = quantization.quantize_and_cleanup(
+            fp32_path,
+            recipe,
+            keep_temporary_files=keep_temporary_files,
+        )
     if bundle_as_generic_binary:
       bin_path = f'{final_path}.bin'
       os.replace(final_path, bin_path)
@@ -988,7 +937,7 @@ class ZImageTurbo(bonsai_flux2.BonsaiFlux2):
         sample_inputs: tuple[torch.Tensor, ...],
         quant_fn: Any = None,
     ) -> str:
-      return self._export_single_tflite(
+      return self.export_single_tflite(
           module,
           sample_inputs,
           output_dir,
@@ -1136,8 +1085,10 @@ class ZImageTurbo(bonsai_flux2.BonsaiFlux2):
     axes_dims = self._dit_config.get('axes_dims', DEFAULT_AXES_DIMS)
     rope_theta = float(self._dit_config.get('rope_theta', DEFAULT_ROPE_THETA))
     shift = float(self._scheduler_config.get('shift', DEFAULT_SHIFT))
-    use_dynamic_shifting = bool(
-        self._scheduler_config.get('use_dynamic_shifting', False)
+    use_dynamic_shifting = export_utils.parse_bool_flag(
+        self._scheduler_config.get('use_dynamic_shifting'),
+        default=False,
+        flag_name='use_dynamic_shifting',
     )
     pad_token_id, prefix_token_ids, suffix_token_ids = (
         _extract_tokenizer_framing_ids(self.model_dir)

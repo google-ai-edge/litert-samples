@@ -18,7 +18,6 @@
 #include <cstddef>
 #include <filesystem>  // NOLINT: Required for path manipulation.
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,6 +41,7 @@
 #include "omni/base/stage.h"
 #include "omni/text2image/io_types.h"
 #include "omni/text2image/prompt_source.h"
+#include "omni/text2image/text2image_math.h"
 #include "omni/text2image/text_encoder_stage.h"
 #include "omni/text2image/vae_decoder_stage.h"
 #include "runtime/components/model_resources.h"
@@ -84,74 +84,73 @@ std::string JoinPath(absl::string_view dir, absl::string_view file) {
       .string();
 }
 
-absl::StatusOr<CompiledModel> CompileTfLiteSectionOrFile(
+absl::Status CompileAndRegisterTfLiteOrFile(
     Environment& env, const ModelOptions& options,
-    lm::ModelResources* absl_nullable lm_resources,
+    const std::shared_ptr<lm::ModelResources>& lm_resources,
     Text2ImageMetadata::TfLiteModelType model_type,
-    absl::string_view model_name, absl::string_view fallback_file) {
+    absl::string_view model_name, absl::string_view fallback_file,
+    ModelResources& resources) {
   if (lm_resources != nullptr) {
-    ABSL_ASSIGN_OR_RETURN(absl::string_view buf,
-                          lm_resources->GetTFLiteModelBuffer(model_type));
-    return CreateCompiledModelFromBuffer(env, options, buf, model_name);
+    return CompileAndRegisterTfLiteSection(env, lm_resources, options,
+                                           model_type, model_name, resources);
   }
-  return CreateCompiledModel(env, options, fallback_file);
+  ABSL_ASSIGN_OR_RETURN(CompiledModel compiled,
+                        CreateCompiledModel(env, options, fallback_file));
+  return resources.AddCompiledModel(
+      model_name, std::make_shared<CompiledModel>(std::move(compiled)));
 }
 
-absl::StatusOr<CompiledModel> CompileGenericBinarySectionOrFile(
+absl::Status CompileAndRegisterGenericBinaryOrFile(
     Environment& env, const ModelOptions& options,
-    lm::ModelResources* absl_nullable lm_resources,
+    const std::shared_ptr<lm::ModelResources>& lm_resources,
     absl::string_view section_name, absl::string_view model_name,
-    absl::string_view fallback_file) {
+    absl::string_view fallback_file, ModelResources& resources) {
   if (lm_resources != nullptr) {
-    ABSL_ASSIGN_OR_RETURN(
-        absl::string_view buf,
-        lm_resources->GetGenericBinaryDataBuffer(section_name));
-    return CreateCompiledModelFromBuffer(env, options, buf, model_name);
+    return CompileAndRegisterGenericBinarySection(
+        env, lm_resources, options, section_name, model_name, resources);
   }
-  return CreateCompiledModel(env, options, fallback_file);
+  ABSL_ASSIGN_OR_RETURN(CompiledModel compiled,
+                        CreateCompiledModel(env, options, fallback_file));
+  return resources.AddCompiledModel(
+      model_name, std::make_shared<CompiledModel>(std::move(compiled)));
 }
 
-absl::StatusOr<std::optional<CompiledModel>> TryCompileMainBlockShard(
+absl::StatusOr<bool> TryCompileAndRegisterMainBlockShard(
     Environment& env, const ModelOptions& options,
-    lm::ModelResources* absl_nullable lm_resources, const size_t shard_idx,
-    absl::string_view model_name, absl::string_view fallback_file) {
+    const std::shared_ptr<lm::ModelResources>& lm_resources,
+    const size_t shard_idx, absl::string_view model_name,
+    absl::string_view fallback_file, ModelResources& resources) {
   if (lm_resources != nullptr) {
     if (shard_idx < kStandardMainBlockTypes.size()) {
       const Text2ImageMetadata::TfLiteModelType model_type =
           kStandardMainBlockTypes[shard_idx];
       if (!lm_resources->HasTFLiteModel(model_type)) {
-        return std::nullopt;
+        return false;
       }
-      ABSL_ASSIGN_OR_RETURN(absl::string_view buf,
-                            lm_resources->GetTFLiteModelBuffer(model_type));
-      ABSL_ASSIGN_OR_RETURN(
-          CompiledModel compiled,
-          CreateCompiledModelFromBuffer(env, options, buf, model_name));
-      return std::move(compiled);
+      ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
+          env, lm_resources, options, model_type, model_name, resources));
+      return true;
     }
     const size_t extra_idx = shard_idx - kStandardMainBlockTypes.size();
-    const absl::string_view section_name = kExtraMainBlockSections[extra_idx];
-    absl::StatusOr<absl::string_view> buf =
-        lm_resources->GetGenericBinaryDataBuffer(section_name);
-    if (absl::IsNotFound(buf.status())) {
-      return std::nullopt;
+    const absl::Status status = CompileAndRegisterGenericBinarySection(
+        env, lm_resources, options, kExtraMainBlockSections[extra_idx],
+        model_name, resources);
+    if (absl::IsNotFound(status)) {
+      return false;
     }
-    if (!buf.ok()) {
-      return buf.status();
-    }
-    ABSL_ASSIGN_OR_RETURN(
-        CompiledModel compiled,
-        CreateCompiledModelFromBuffer(env, options, *buf, model_name));
-    return std::move(compiled);
+    ABSL_RETURN_IF_ERROR(status);
+    return true;
   }
 
   if (shard_idx > 0 &&
       !CheckFileReadable(JoinPath(options.model_dir, fallback_file)).ok()) {
-    return std::nullopt;
+    return false;
   }
   ABSL_ASSIGN_OR_RETURN(CompiledModel compiled,
                         CreateCompiledModel(env, options, fallback_file));
-  return std::move(compiled);
+  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
+      model_name, std::make_shared<CompiledModel>(std::move(compiled))));
+  return true;
 }
 
 }  // namespace
@@ -190,67 +189,37 @@ absl::StatusOr<ModelResources> CreateZImageTurboResources(
   std::shared_ptr<lm::ModelResources> container =
       resources.GetLmModelResources();
 
-  ModelOptions options;
-  options.model_dir = std::string(model_folder);
-  options.cache_dir =
-      cache_dir.empty() ? std::string(kNoCacheDir) : std::string(cache_dir);
-  options.backend = backend;
-  options.num_threads = num_threads > 0 ? num_threads : 4;
-  options.force_fp32_on_gpu = true;
+  const ModelOptions options = MakeModelOptions(
+      model_folder, cache_dir.empty() ? kNoCacheDir : cache_dir, backend,
+      num_threads > 0 ? num_threads : 4, /*force_fp32_on_gpu=*/true);
 
-  ABSL_ASSIGN_OR_RETURN(
-      CompiledModel text_enc,
-      CompileTfLiteSectionOrFile(env_ref, options, container.get(),
-                                 Text2ImageMetadata::TF_LITE_TEXT_ENCODER,
-                                 kTextEncModel, config.text_encoder_file));
-  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-      kTextEncModel, std::make_shared<CompiledModel>(std::move(text_enc))));
-
-  ABSL_ASSIGN_OR_RETURN(CompiledModel embc,
-                        CompileGenericBinarySectionOrFile(
-                            env_ref, options, container.get(),
-                            z_image_turbo::kCapEmbedderSectionName,
-                            kCapEmbModel, config.cap_embedder_file));
-  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-      kCapEmbModel, std::make_shared<CompiledModel>(std::move(embc))));
-
-  ABSL_ASSIGN_OR_RETURN(CompiledModel refc,
-                        CompileGenericBinarySectionOrFile(
-                            env_ref, options, container.get(),
-                            z_image_turbo::kContextRefinerSectionName,
-                            kContextRefModel, config.context_refiner_file));
-  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-      kContextRefModel, std::make_shared<CompiledModel>(std::move(refc))));
-
-  ABSL_ASSIGN_OR_RETURN(
-      CompiledModel embx,
-      CompileGenericBinarySectionOrFile(env_ref, options, container.get(),
-                                        z_image_turbo::kXEmbedderSectionName,
-                                        kXEmbModel, config.x_embedder_file));
-  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-      kXEmbModel, std::make_shared<CompiledModel>(std::move(embx))));
-
-  ABSL_ASSIGN_OR_RETURN(CompiledModel refx,
-                        CompileGenericBinarySectionOrFile(
-                            env_ref, options, container.get(),
-                            z_image_turbo::kNoiseRefinerSectionName,
-                            kNoiseRefModel, config.noise_refiner_file));
-  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-      kNoiseRefModel, std::make_shared<CompiledModel>(std::move(refx))));
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteOrFile(
+      env_ref, options, container, Text2ImageMetadata::TF_LITE_TEXT_ENCODER,
+      kTextEncModel, config.text_encoder_file, resources));
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
+      env_ref, options, container, z_image_turbo::kCapEmbedderSectionName,
+      kCapEmbModel, config.cap_embedder_file, resources));
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
+      env_ref, options, container, z_image_turbo::kContextRefinerSectionName,
+      kContextRefModel, config.context_refiner_file, resources));
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
+      env_ref, options, container, z_image_turbo::kXEmbedderSectionName,
+      kXEmbModel, config.x_embedder_file, resources));
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
+      env_ref, options, container, z_image_turbo::kNoiseRefinerSectionName,
+      kNoiseRefModel, config.noise_refiner_file, resources));
 
   size_t loaded_main_blocks = 0;
   for (size_t i = 0;
        i < kMainBlockModels.size() && i < config.main_block_files.size(); ++i) {
-    ABSL_ASSIGN_OR_RETURN(std::optional<CompiledModel> main_block,
-                          TryCompileMainBlockShard(
-                              env_ref, options, container.get(), i,
-                              kMainBlockModels[i], config.main_block_files[i]));
-    if (!main_block.has_value()) {
+    ABSL_ASSIGN_OR_RETURN(
+        const bool loaded,
+        TryCompileAndRegisterMainBlockShard(
+            env_ref, options, container, i, kMainBlockModels[i],
+            config.main_block_files[i], resources));
+    if (!loaded) {
       break;
     }
-    ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-        kMainBlockModels[i],
-        std::make_shared<CompiledModel>(std::move(*main_block))));
     ++loaded_main_blocks;
   }
   if (loaded_main_blocks == 0) {
@@ -259,22 +228,13 @@ absl::StatusOr<ModelResources> CreateZImageTurboResources(
         "(tf_lite_diffusion_transformer_single_block_0).");
   }
 
-  ABSL_ASSIGN_OR_RETURN(
-      CompiledModel final_layer,
-      CompileTfLiteSectionOrFile(
-          env_ref, options, container.get(),
-          Text2ImageMetadata::TF_LITE_DIFFUSION_TRANSFORMER_FINAL, kFinalModel,
-          config.final_layer_file));
-  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-      kFinalModel, std::make_shared<CompiledModel>(std::move(final_layer))));
-
-  ABSL_ASSIGN_OR_RETURN(
-      CompiledModel vae_dec,
-      CompileTfLiteSectionOrFile(env_ref, options, container.get(),
-                                 Text2ImageMetadata::TF_LITE_IMAGE_DECODER,
-                                 kVaeDecModel, config.vae_decoder_file));
-  ABSL_RETURN_IF_ERROR(resources.AddCompiledModel(
-      kVaeDecModel, std::make_shared<CompiledModel>(std::move(vae_dec))));
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteOrFile(
+      env_ref, options, container,
+      Text2ImageMetadata::TF_LITE_DIFFUSION_TRANSFORMER_FINAL, kFinalModel,
+      config.final_layer_file, resources));
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteOrFile(
+      env_ref, options, container, Text2ImageMetadata::TF_LITE_IMAGE_DECODER,
+      kVaeDecModel, config.vae_decoder_file, resources));
 
   return resources;
 }
@@ -304,20 +264,15 @@ absl::StatusOr<std::unique_ptr<VaeDecoderStage>> CreateZImageVaeDecoderStage(
   };
   return VaeDecoderStage::Create(
       denoiser, std::move(vae_config), std::move(runner),
-      [latent_size, expected_latent_elements, patch_size = config.patch_size,
+      [latent_size, patch_size = config.patch_size,
        in_channels = config.in_channels,
-       inv_scale = 1.0f / config.vae_scaling_factor,
-       shift = config.vae_shift_factor](const DenoisedLatents& denoised)
+       vae_scaling_factor = config.vae_scaling_factor,
+       vae_shift_factor =
+           config.vae_shift_factor](const DenoisedLatents& denoised)
           -> absl::StatusOr<std::vector<float>> {
-        std::vector<float> nchw_latents(expected_latent_elements);
-        ABSL_RETURN_IF_ERROR(
-            UnpackZImageLatents(absl::MakeConstSpan(denoised.packed_latents),
-                                absl::MakeSpan(nchw_latents), latent_size,
-                                latent_size, patch_size, in_channels));
-        for (float& value : nchw_latents) {
-          value = value * inv_scale + shift;
-        }
-        return nchw_latents;
+        return UnpackPatchLatents(denoised.packed_latents, in_channels,
+                                  latent_size, latent_size, patch_size,
+                                  vae_scaling_factor, vae_shift_factor);
       });
 }
 
