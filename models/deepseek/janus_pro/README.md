@@ -88,7 +88,7 @@ pip install -r models/deepseek/janus_pro/export/requirements.txt
 
 protoc --python_out=. models/deepseek/janus_pro/runner/janus_pro.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.deepseek.janus_pro.export.export_main \
+python3 -m models.deepseek.janus_pro.export.export_main \
   --model=deepseek-ai/Janus-Pro-1B \
   --output_dir=/tmp/janus_pro_out \
   --task=auto \

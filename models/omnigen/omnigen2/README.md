@@ -94,7 +94,7 @@ pip install -r models/omnigen/omnigen2/export/requirements.txt
 
 protoc --python_out=. models/omnigen/omnigen2/runner/omnigen2.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.omnigen.omnigen2.export.export_main \
+python3 -m models.omnigen.omnigen2.export.export_main \
   --model=OmniGen2/OmniGen2 \
   --output_dir=/tmp/omnigen2_out \
   --task=auto \
