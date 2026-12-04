@@ -43,6 +43,19 @@
 #include "support/tokenizer/tokenizer.h"
 
 namespace litert::omni::any2any {
+namespace {
+
+absl::StatusOr<std::unique_ptr<LiteRtRunner>> CreateOptionalRunner(
+    ModelResources& resources, absl::string_view model_name) {
+  if (!resources.HasCompiledModel(model_name)) {
+    return nullptr;
+  }
+  ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> model,
+                        resources.GetCompiledModel(model_name));
+  return std::make_unique<LiteRtRunnerImpl>(model.get());
+}
+
+}  // namespace
 
 absl::StatusOr<ModelResources> CreateLfm2AudioResources(
     const Lfm2AudioModelConfig& config, absl::string_view model_path,
@@ -94,16 +107,15 @@ absl::StatusOr<Stage<Output>* absl_nonnull> CreateLfm2AudioComponents(
                             fan_out->text_queue(), fan_out->end_of_turn_queue(),
                             tokenizer, text_embedder_runner, config));
 
+  ABSL_ASSIGN_OR_RETURN(std::unique_ptr<LiteRtRunner> audio_encoder_runner,
+                        CreateOptionalRunner(*resources, "audio_encoder"));
   std::unique_ptr<Lfm2AudioStage> audio_stage;
-  if (resources->HasCompiledModel("audio_encoder")) {
-    ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> audio_encoder_model,
-                          resources->GetCompiledModel("audio_encoder"));
+  if (audio_encoder_runner != nullptr) {
     ABSL_ASSIGN_OR_RETURN(
         audio_stage,
-        Lfm2AudioStage::Create(
-            fan_out->audio_queue(), fan_out->audio_input_metadata_queue(),
-            std::make_unique<LiteRtRunnerImpl>(audio_encoder_model.get()),
-            config));
+        Lfm2AudioStage::Create(fan_out->audio_queue(),
+                               fan_out->audio_input_metadata_queue(),
+                               std::move(audio_encoder_runner), config));
   }
 
   // `Lfm2AudioFrontendStage::Create` uses `text_embedder_runner` synchronously
@@ -118,26 +130,12 @@ absl::StatusOr<Stage<Output>* absl_nonnull> CreateLfm2AudioComponents(
                         resources->GetLmRunner("llm_backbone"));
   ABSL_RETURN_IF_ERROR(llm_runner->Reset());
 
-  std::unique_ptr<LiteRtRunner> tts_projector_runner;
-  if (resources->HasCompiledModel("tts_projector")) {
-    ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> tts_projector_model,
-                          resources->GetCompiledModel("tts_projector"));
-    tts_projector_runner =
-        std::make_unique<LiteRtRunnerImpl>(tts_projector_model.get());
-  }
-  std::unique_ptr<LiteRtRunner> tts_decoder_runner;
-  if (resources->HasCompiledModel("tts_decoder")) {
-    ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> tts_decoder_model,
-                          resources->GetCompiledModel("tts_decoder"));
-    tts_decoder_runner =
-        std::make_unique<LiteRtRunnerImpl>(tts_decoder_model.get());
-  }
-  std::unique_ptr<LiteRtRunner> vocoder_runner;
-  if (resources->HasCompiledModel("audio_vocoder")) {
-    ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> vocoder_model,
-                          resources->GetCompiledModel("audio_vocoder"));
-    vocoder_runner = std::make_unique<LiteRtRunnerImpl>(vocoder_model.get());
-  }
+  ABSL_ASSIGN_OR_RETURN(std::unique_ptr<LiteRtRunner> tts_projector_runner,
+                        CreateOptionalRunner(*resources, "tts_projector"));
+  ABSL_ASSIGN_OR_RETURN(std::unique_ptr<LiteRtRunner> tts_decoder_runner,
+                        CreateOptionalRunner(*resources, "tts_decoder"));
+  ABSL_ASSIGN_OR_RETURN(std::unique_ptr<LiteRtRunner> vocoder_runner,
+                        CreateOptionalRunner(*resources, "audio_vocoder"));
 
   ABSL_ASSIGN_OR_RETURN(
       auto generation,

@@ -15,14 +15,11 @@
 #ifndef MODELS_LFM_LFM2_5_AUDIO_RUNNER_LFM2_AUDIO_TEST_UTILS_H_
 #define MODELS_LFM_LFM2_5_AUDIO_RUNNER_LFM2_AUDIO_TEST_UTILS_H_
 
-#include <filesystem>  // NOLINT: Required for path manipulation.
 #include <string>
 
 #include "absl/base/nullability.h"
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/span.h"
 #include "runtime/proto/any2any_metadata.pb.h"
 
 namespace litert::omni::any2any {
@@ -48,9 +45,6 @@ struct Lfm2AudioTestBundleOptions {
   float vocoder_output_amplitude = 0.25f;
 };
 
-// Reads the full contents of `path` into a byte string.
-absl::StatusOr<std::string> ReadFileBytes(const std::filesystem::path& path);
-
 // Builds default `Any2AnyMetadata` packing `Lfm2Audio` custom metadata matching
 // the `checksum_fake_lm_*` testdata models.
 absl::StatusOr<lm::proto::Any2AnyMetadata> BuildDefaultTestMetadata();
@@ -64,12 +58,6 @@ absl::StatusOr<std::string> WriteLfm2AudioBundle(
 absl::StatusOr<std::string> WriteLfm2AudioBundle(
     absl::string_view filename,
     const lm::proto::Any2AnyMetadata* absl_nullable custom_meta);
-
-// Writes mono 16-bit PCM WAV data to `path` from normalized float samples in
-// `[-1.0, 1.0]`.
-absl::Status WriteTestWavFile(const std::filesystem::path& path,
-                              absl::Span<const float> pcm_samples,
-                              int sample_rate_hz);
 
 }  // namespace litert::omni::any2any
 

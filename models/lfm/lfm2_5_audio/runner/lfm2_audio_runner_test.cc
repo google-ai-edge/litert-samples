@@ -12,48 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-#ifdef __APPLE__
-#include <crt_externs.h>
-#endif
-
-#include <cerrno>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 #include <filesystem>  // NOLINT: Required for path manipulation.
-#include <numbers>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "models/lfm/lfm2_5_audio/runner/lfm2_audio.pb.h"
 #include "models/lfm/lfm2_5_audio/runner/lfm2_audio_test_utils.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include "absl/cleanup/cleanup.h"
-#include "absl/status/status.h"
-#include "absl/status/status_macros.h"
-#include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/string_view.h"
-#include "absl/types/span.h"
 #include "omni/omni_runner_lib.h"
+#include "omni/testing/subprocess_test_utils.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "runtime/proto/any2any_metadata.pb.h"
 #include "runtime/proto/any2any_model_type.pb.h"
 #include "support/util/test_utils.h"  // IWYU pragma: keep for ASSERT_OK
-
-#ifndef __APPLE__
-extern char** environ;
-#endif
 
 namespace litert::omni::any2any {
 namespace {
@@ -61,150 +38,6 @@ namespace {
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
-
-struct ParsedPcmWav {
-  uint16_t audio_format = 0;
-  uint16_t num_channels = 0;
-  uint32_t sample_rate_hz = 0;
-  uint16_t bits_per_sample = 0;
-  std::vector<int16_t> samples;
-};
-
-uint16_t ReadLe16(const char* p) {
-  return static_cast<uint16_t>(static_cast<uint8_t>(p[0])) |
-         (static_cast<uint16_t>(static_cast<uint8_t>(p[1])) << 8);
-}
-
-uint32_t ReadLe32(const char* p) {
-  return static_cast<uint32_t>(static_cast<uint8_t>(p[0])) |
-         (static_cast<uint32_t>(static_cast<uint8_t>(p[1])) << 8) |
-         (static_cast<uint32_t>(static_cast<uint8_t>(p[2])) << 16) |
-         (static_cast<uint32_t>(static_cast<uint8_t>(p[3])) << 24);
-}
-
-absl::StatusOr<ParsedPcmWav> ParsePcmWavFile(
-    const std::filesystem::path& path) {
-  ABSL_ASSIGN_OR_RETURN(std::string bytes, ReadFileBytes(path));
-  if (bytes.size() < 12 || std::memcmp(bytes.data(), "RIFF", 4) != 0 ||
-      std::memcmp(bytes.data() + 8, "WAVE", 4) != 0) {
-    return absl::InvalidArgumentError(
-        absl::StrCat("File is not a valid RIFF/WAVE file: ", path.string()));
-  }
-
-  ParsedPcmWav wav;
-  bool found_fmt = false;
-  bool found_data = false;
-  size_t offset = 12;
-  while (offset + 8 <= bytes.size()) {
-    const absl::string_view chunk_id =
-        absl::string_view(bytes).substr(offset, 4);
-    const uint32_t chunk_size = ReadLe32(bytes.data() + offset + 4);
-    offset += 8;
-    if (offset + chunk_size > bytes.size()) {
-      return absl::InvalidArgumentError("Truncated WAV chunk.");
-    }
-    if (chunk_id == "fmt ") {
-      if (chunk_size < 16) {
-        return absl::InvalidArgumentError("WAV fmt chunk too small.");
-      }
-      wav.audio_format = ReadLe16(bytes.data() + offset);
-      wav.num_channels = ReadLe16(bytes.data() + offset + 2);
-      wav.sample_rate_hz = ReadLe32(bytes.data() + offset + 4);
-      wav.bits_per_sample = ReadLe16(bytes.data() + offset + 14);
-      found_fmt = true;
-    } else if (chunk_id == "data") {
-      if (chunk_size % sizeof(int16_t) != 0) {
-        return absl::InvalidArgumentError(
-            "WAV data chunk size is not a multiple of 2 bytes.");
-      }
-      const size_t num_samples = chunk_size / sizeof(int16_t);
-      wav.samples.resize(num_samples);
-      for (size_t i = 0; i < num_samples; ++i) {
-        wav.samples[i] = static_cast<int16_t>(
-            ReadLe16(bytes.data() + offset + i * sizeof(int16_t)));
-      }
-      found_data = true;
-    }
-    offset += chunk_size + (chunk_size & 1U);
-  }
-  if (!found_fmt || !found_data) {
-    return absl::InvalidArgumentError("WAV file missing fmt or data chunk.");
-  }
-  return wav;
-}
-
-struct SubprocessResult {
-  int exit_code = -1;
-  std::string combined_output;
-};
-
-absl::StatusOr<SubprocessResult> RunSubprocess(
-    const std::filesystem::path& binary_path,
-    const std::vector<std::string>& args,
-    const std::filesystem::path& log_path) {
-  std::vector<std::string> argv_storage;
-  argv_storage.reserve(args.size() + 1);
-  argv_storage.push_back(binary_path.string());
-  argv_storage.insert(argv_storage.end(), args.begin(), args.end());
-
-  std::vector<char*> argv;
-  argv.reserve(argv_storage.size() + 1);
-  for (std::string& arg : argv_storage) {
-    argv.push_back(arg.data());
-  }
-  argv.push_back(nullptr);
-
-  posix_spawn_file_actions_t file_actions;
-  if (posix_spawn_file_actions_init(&file_actions) != 0) {
-    return absl::InternalError("posix_spawn_file_actions_init failed.");
-  }
-  absl::Cleanup destroy_actions = [&file_actions] {
-    posix_spawn_file_actions_destroy(&file_actions);
-  };
-
-  const std::string log_path_str = log_path.string();
-  if (posix_spawn_file_actions_addopen(
-          &file_actions, STDOUT_FILENO, log_path_str.c_str(),
-          O_WRONLY | O_CREAT | O_TRUNC, 0600) != 0 ||
-      posix_spawn_file_actions_adddup2(&file_actions, STDOUT_FILENO,
-                                       STDERR_FILENO) != 0) {
-    return absl::InternalError("posix_spawn_file_actions setup failed.");
-  }
-
-#ifdef __APPLE__
-  char** child_environ = *_NSGetEnviron();
-#else
-  char** child_environ = environ;
-#endif
-
-  pid_t pid = 0;
-  const int spawn_err =
-      posix_spawn(&pid, binary_path.c_str(), &file_actions, /*attrp=*/nullptr,
-                  argv.data(), child_environ);
-  if (spawn_err != 0) {
-    return absl::InternalError(
-        absl::StrCat("posix_spawn failed with errno ", spawn_err));
-  }
-
-  int status = 0;
-  while (waitpid(pid, &status, 0) < 0) {
-    if (errno != EINTR) {
-      return absl::InternalError(
-          absl::StrCat("waitpid failed with errno ", errno));
-    }
-  }
-
-  SubprocessResult result;
-  if (WIFEXITED(status)) {
-    result.exit_code = WEXITSTATUS(status);
-  } else if (WIFSIGNALED(status)) {
-    result.exit_code = 128 + WTERMSIG(status);
-  }
-  if (auto log_bytes = ReadFileBytes(log_path); log_bytes.ok()) {
-    result.combined_output = *std::move(log_bytes);
-  }
-  return result;
-}
 
 TEST(Lfm2AudioRunnerTest, RunsTextOnlyPromptAndWritesTranscriptFile) {
   ASSERT_OK_AND_ASSIGN(std::string bundle_path,
@@ -229,7 +62,7 @@ TEST(Lfm2AudioRunnerTest, RunsTextOnlyPromptAndWritesTranscriptFile) {
   EXPECT_THAT(trimmed_out, Not(IsEmpty()));
 
   ASSERT_OK_AND_ASSIGN(std::string file_contents,
-                       ReadFileBytes(transcript_path));
+                       ReadTestFileBytes(transcript_path));
   EXPECT_EQ(absl::StripAsciiWhitespace(file_contents), trimmed_out);
 }
 
@@ -241,11 +74,9 @@ TEST(Lfm2AudioRunnerTest, RunsAudioAndTextPromptWithRealWavFile) {
   const std::filesystem::path transcript_path =
       std::filesystem::path(::testing::TempDir()) / "runner_audio_text.txt";
 
-  std::vector<float> pcm(1600);
-  for (size_t i = 0; i < pcm.size(); ++i) {
-    pcm[i] = 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * 440.0f *
-                             static_cast<float>(i) / 16000.0f);
-  }
+  const std::vector<float> pcm =
+      MakeTestSinePcm(/*num_samples=*/1600, /*freq_hz=*/440.0f,
+                      /*sample_rate_hz=*/16000);
   ASSERT_OK(WriteTestWavFile(wav_path, pcm, /*sample_rate_hz=*/16000));
 
   OmniRunnerOptions options;
@@ -265,7 +96,7 @@ TEST(Lfm2AudioRunnerTest, RunsAudioAndTextPromptWithRealWavFile) {
   EXPECT_THAT(absl::StripAsciiWhitespace(out.str()), Not(IsEmpty()));
 
   ASSERT_OK_AND_ASSIGN(std::string file_contents,
-                       ReadFileBytes(transcript_path));
+                       ReadTestFileBytes(transcript_path));
   EXPECT_THAT(absl::StripAsciiWhitespace(file_contents), Not(IsEmpty()));
 }
 
@@ -355,16 +186,11 @@ TEST(Lfm2AudioRunnerTest, GeneratesSpeechAndWritesValid24kHzMonoPcmWav) {
 }
 
 TEST(Lfm2AudioRunnerTest, ExecutesLfm2AudioRunnerBinaryEndToEnd) {
-  const char* const workspace_env = std::getenv("TEST_WORKSPACE");
-  const char* const workspace =
-      (workspace_env != nullptr && workspace_env[0] != '\0') ? workspace_env
-                                                             : "litert";
-  const std::filesystem::path binary_path =
-      std::filesystem::path(::testing::SrcDir()) / workspace /
-      "models/lfm/lfm2_5_audio/runner/"
-      "lfm2_audio_runner";
-  ASSERT_TRUE(std::filesystem::exists(binary_path))
-      << "Missing runner binary at: " << binary_path;
+  ASSERT_OK_AND_ASSIGN(
+      const std::filesystem::path binary_path,
+      ResolveRunfilesBinaryPath(
+          "models/lfm/lfm2_5_audio/runner/"
+          "lfm2_audio_runner"));
 
   // 1. Explicit `--model_name=lfm2.5-audio-1.5b`.
   ASSERT_OK_AND_ASSIGN(
@@ -391,7 +217,8 @@ TEST(Lfm2AudioRunnerTest, ExecutesLfm2AudioRunnerBinaryEndToEnd) {
                     },
                     explicit_log));
   ASSERT_EQ(explicit_res.exit_code, 0) << explicit_res.combined_output;
-  ASSERT_OK_AND_ASSIGN(std::string explicit_text, ReadFileBytes(explicit_out));
+  ASSERT_OK_AND_ASSIGN(std::string explicit_text,
+                       ReadTestFileBytes(explicit_out));
   EXPECT_THAT(absl::StripAsciiWhitespace(explicit_text), Not(IsEmpty()));
 
   // 2. Filename-inferred model name without `--model_name`.
@@ -418,7 +245,8 @@ TEST(Lfm2AudioRunnerTest, ExecutesLfm2AudioRunnerBinaryEndToEnd) {
                     },
                     inferred_log));
   ASSERT_EQ(inferred_res.exit_code, 0) << inferred_res.combined_output;
-  ASSERT_OK_AND_ASSIGN(std::string inferred_text, ReadFileBytes(inferred_out));
+  ASSERT_OK_AND_ASSIGN(std::string inferred_text,
+                       ReadTestFileBytes(inferred_out));
   EXPECT_THAT(absl::StripAsciiWhitespace(inferred_text), Not(IsEmpty()));
 }
 
