@@ -19,6 +19,45 @@ open-weight ASR models. The table below outlines the supported backends for each
 | [**Moonshine**](https://huggingface.co/UsefulSensors/moonshine-tiny) | ✅ | ✅ | | A lightweight, low-latency autoregressive ASR model |
 | [**Whisper**](https://huggingface.co/openai/whisper-tiny) | ✅ | ✅ | | OpenAI's robust multilingual ASR and translation model |
 | [**Qwen3-ASR**](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | ✅ | | | Robust multimodal/speech language model capability |
+| [**Nemotron 3.5 ASR**](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) | ✅ | ✅ | Snapdragon Galaxy S26 | Nvidia's multilingual streaming RNN-T model: it reads 320 ms of new audio at a time and shows the text as it comes |
+
+### Streaming with nemotron-3.5-asr-streaming-0.6b
+
+Picking `nemotron-3.5-asr-streaming-0.6b` and a backend downloads the files of
+that backend that are not on the phone yet (1.22 to 1.30 GB for a whole set)
+from [litert-community/nemotron-3.5-asr-streaming-0.6b](https://huggingface.co/litert-community/nemotron-3.5-asr-streaming-0.6b).
+
+*   Once a live stream starts, Stop Live can be partly or wholly above the top
+    of the screen: scroll up to tap it.
+*   Picking GPU loads the model in 9 to 23 s on a Pixel 11 Pro.
+*   This model's NPU form is for Qualcomm Snapdragon NPUs only. As the sample
+    builds it, the app has no Qualcomm NPU libraries, and picking NPU shows a
+    message.
+
+To run the model on the NPU:
+
+1.  In `AndroidApp/app/build.gradle.kts`, under
+    `implementation("com.google.ai.edge.litert:litert-gpu:2.3.0")`, add these
+    two lines:
+
+    ```
+    implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.3.0")
+    implementation("com.qualcomm.qti:qnn-runtime:2.50.0")
+    ```
+
+2.  Build and install the app from `AndroidApp/`:
+
+    ```
+    ./gradlew :app:assembleDebug
+    adb install -r app/build/outputs/apk/debug/app-debug.apk
+    ```
+
+3.  In the app, pick NPU first, then `nemotron-3.5-asr-streaming-0.6b`, so
+    that the app downloads only the NPU files; the Transcribe button shows an
+    error until the model has loaded. The first time after a fresh install,
+    picking the model compiles the NPU form on the phone, which took about 12 s
+    on a Snapdragon Galaxy S26. LiteRT keeps the result, and later loads of the
+    model take about a second.
 
 ## Directory Structure & Components
 
@@ -45,7 +84,7 @@ LiteRT Android SDK.
 Notes:
 
 *   NPU runtime libs are commented out in
-    [AndroidApp/app/build.gradle.kts](AndroidApp/app/build.gradle.kts#L51).
+    [AndroidApp/app/build.gradle.kts](AndroidApp/app/build.gradle.kts#L54-L62).
     Uncomment one of them to enable TPU/NPU support.
 
 ### 2. convert
@@ -96,23 +135,30 @@ The pipeline consists of:
     then [merges texts](AndroidApp/app/src/main/java/com/google/ai/edge/examples/asr/LevenshteinTokenMerger.kt#L23)
     in consecutive sequences
 
+nemotron-3.5-asr-streaming-0.6b does not use AudioSource, AudioPreprocessor,
+SpeechRecognizer or Postprocessor: it reads the audio itself, runs its own
+LiteRT graphs and decodes its tokens after each chunk.
+
 ### 2. Sliding window for audio chunks
 
-None of the models supported currently are streaming models. Instead, models get
-audio data with overlapped windows.
+nemotron-3.5-asr-streaming-0.6b is the only streaming model supported currently.
+After the first chunk, it gets 320 ms of new audio per chunk, from a file or
+from the microphone. Its caches carry the model's state from one chunk to the
+next. The other models get audio data with overlapped windows.
 
-When the audio data is read from a file, each audio chunk is 5 seconds with 2
-seconds overlapped with previous and next chunks. The last chunk may be padded
-with zeros as silence.
+When the audio data is read from a file, each audio chunk of the other models
+is 5 seconds with 2 seconds overlapped with previous and next chunks. The last
+chunk may be padded with zeros as silence.
 
-When the audio data is captured from the microphone, each audio chunk is
-5 seconds with 4 seconds overlapped with previous and next chunks. The first 4
-chunks are pre-padded with zeros as silence which is to show texts as early as
-possible.
+When the audio data is captured from the microphone, each audio chunk of the
+other models is 5 seconds with 4 seconds overlapped with previous and next
+chunks. The first 4 chunks are pre-padded with zeros as silence which is to show
+texts as early as possible.
 
 ### 3. Audio preprocessing
 
-Except moonshine which gets raw audio as input, all models take
+Except moonshine and nemotron-3.5-asr-streaming-0.6b, which get raw audio as
+input, all models take
 [Mel](https://en.wikipedia.org/wiki/Mel_scale)-[Spectrogram](https://en.wikipedia.org/wiki/Spectrogram)
 data with small different configurations like number of filter banks. The sample
 app defines [LogMelSpectroConfig](AndroidApp/app/src/main/java/com/google/ai/edge/examples/asr/ModelMetadataManager.kt#L24)
@@ -125,9 +171,11 @@ processing.
 
 ### 4. Downloading models from litert-community in Huggingface
 
-To make it simple, all the models are pre-converted and AOT-compiled for NPUs
-and uploaded to [litert-community](https://huggingface.co/litert-community)
-in Huggingface. For production app, it would be better to utilize
+To make it simple, all the models are pre-converted and uploaded to
+[litert-community](https://huggingface.co/litert-community) in Huggingface.
+Their NPU models are AOT-compiled, except that of
+nemotron-3.5-asr-streaming-0.6b, which LiteRT compiles on the phone. For
+production app, it would be better to utilize
 [AI packs](https://developer.android.com/google/play/on-device-ai)
 to distribute models.
 

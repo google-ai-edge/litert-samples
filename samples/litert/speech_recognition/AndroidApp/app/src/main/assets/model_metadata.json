@@ -23,6 +23,22 @@
     "decodeStartTokenId": 8192,
     "decodeStopTokenId": 3
   },
+  "nemotron-3.5-asr-streaming-0.6b": {
+    "streamingRepo": "litert-community/nemotron-3.5-asr-streaming-0.6b",
+    "streamingRevision": "b2a2190cd36b4ca2e43a4f77b5af4c0165db559f",
+    "streamingFileBytes": {
+      "nemotron_asr_mel.tflite": 964732,
+      "nemotron_asr_pre.tflite": 18402700,
+      "nemotron_asr_conformer_f16_cpu.tflite": 1217291232,
+      "nemotron_asr_conformer_f16.tflite": 1182197680,
+      "nemotron_asr_conformer_pre_f16.tflite": 1191615072,
+      "nemotron_asr_decoder_i8.tflite": 24267072,
+      "nemotron_asr_decoder_f32.tflite": 94969956,
+      "tokenizer.json": 752051,
+      "processor_config.json": 2519
+    },
+    "inputMilliseconds": 320
+  },
   "parakeet-ctc-0.6b": {
     "modelRemoteUrl": "https://huggingface.co/litert-community/parakeet-ctc-0.6b/resolve/main/parakeet_ctc_0.6b_5s_i8.tflite",
     "npuModelRemoteUrlPattern": "https://huggingface.co/litert-community/parakeet-ctc-0.6b/resolve/main/parakeet_ctc_0.6b_5s_f32_<target>.tflite",

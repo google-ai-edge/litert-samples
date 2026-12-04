@@ -52,6 +52,12 @@ data class ModelConfig(
   val melModelRemoteUrl: String = "",
   val decoderModelRemoteUrl: String = "",
   val windowSeconds: List<Int> = emptyList(),
+  /** A streaming model's Hugging Face repo, e.g. "litert-community/<name>"; empty for the rest. */
+  val streamingRepo: String = "",
+  /** The repo revision (commit hash) the files are downloaded from. */
+  val streamingRevision: String = "",
+  /** The size in bytes of every file of the repo that the app downloads. */
+  val streamingFileBytes: Map<String, Long> = emptyMap(),
 )
 
 @Serializable
@@ -71,6 +77,9 @@ private data class ModelConfigJson(
   val melModelRemoteUrl: String = "",
   val decoderModelRemoteUrl: String = "",
   val windowSeconds: List<Int> = emptyList(),
+  val streamingRepo: String = "",
+  val streamingRevision: String = "",
+  val streamingFileBytes: Map<String, Long> = emptyMap(),
 )
 
 /** Manager for model metadata. */
@@ -109,6 +118,9 @@ class ModelMetadataManager(jsonString: String) {
       melModelRemoteUrl = config.melModelRemoteUrl,
       decoderModelRemoteUrl = config.decoderModelRemoteUrl,
       windowSeconds = config.windowSeconds,
+      streamingRepo = config.streamingRepo,
+      streamingRevision = config.streamingRevision,
+      streamingFileBytes = config.streamingFileBytes,
     )
   }
 
