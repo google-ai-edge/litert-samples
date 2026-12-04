@@ -16,25 +16,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import copy
 import dataclasses
 import gc
-import json
 import os
 from typing import Any
 
-import huggingface_hub
-import litert_torch
-from litert_torch._convert import interface as converter_utils
 from litert_torch.generative.export_hf.core import attention as _  # pylint: disable=unused-import
 from litert_torch.generative.export_hf.core import cache as _  # pylint: disable=unused-import
+from litert_torch.generative.export_hf.core import checkpoint_utils
+from litert_torch.generative.export_hf.core import export_utils
 from litert_torch.generative.export_hf.core import exportable_module_config
-from litert_torch.generative.export_hf.core import quantization
+from litert_torch.generative.export_hf.core import layers
 from litert_torch.generative.export_hf.core.external_emb import exportable_module as external_emb_module
+from litert_torch.generative.export_hf.model_ext import extension_utils
 from litert_torch.generative.export_hf.model_ext import patches as model_ext_patches
 from litert_torch.generative.export_hf.model_ext.lfm2 import patch as _  # pylint: disable=unused-import
-import safetensors
 import torch
 from torch import nn
 import transformers
@@ -51,21 +48,6 @@ LFM2_AUDIO_EXTRA_KWARGS = (
     'export_vocoder',
 )
 exportable_module_config.register_extra_kwargs_keys(LFM2_AUDIO_EXTRA_KWARGS)
-
-
-def _parse_bool(val: Any, flag_name: str = 'flag') -> bool:
-  """Parses booleans including lowercase CLI strings such as `'false'`."""
-  if isinstance(val, bool):
-    return val
-  if isinstance(val, str):
-    lower = val.strip().lower()
-    if lower in ('false', '0', 'no', 'off', ''):
-      return False
-    if lower in ('true', '1', 'yes', 'on'):
-      return True
-    raise ValueError(f'Invalid boolean value for {flag_name}: {val!r}')
-  return bool(val)
-
 
 _DEFAULT_LFM2_LAYER_TYPES = (
     'conv',
@@ -86,74 +68,6 @@ _DEFAULT_LFM2_LAYER_TYPES = (
     'conv',
 )
 
-
-def _list_safetensors_shards(checkpoint_dir: str) -> list[str]:
-  """Returns ordered safetensors shard paths in `checkpoint_dir`."""
-  index_path = os.path.join(checkpoint_dir, 'model.safetensors.index.json')
-  if os.path.exists(index_path):
-    with open(index_path, 'r') as f:
-      index_data = json.load(f)
-    weight_map = index_data.get('weight_map', {})
-    shard_names = sorted(set(weight_map.values()))
-    return [os.path.join(checkpoint_dir, name) for name in shard_names]
-  single_path = os.path.join(checkpoint_dir, 'model.safetensors')
-  if os.path.exists(single_path):
-    return [single_path]
-  shards = sorted(
-      os.path.join(checkpoint_dir, name)
-      for name in os.listdir(checkpoint_dir)
-      if name.endswith('.safetensors')
-  )
-  if not shards:
-    raise FileNotFoundError(
-        f'No .safetensors files found in checkpoint directory {checkpoint_dir}'
-    )
-  return shards
-
-
-def load_safetensors_subset(
-    checkpoint_dir: str,
-    prefixes: Sequence[str] | None = None,
-    *,
-    strip_prefix: bool = False,
-    dtype: torch.dtype | None = torch.float32,
-) -> dict[str, torch.Tensor]:
-  """Loads matching keys from safetensors shards in `checkpoint_dir`."""
-  state_dict: dict[str, torch.Tensor] = {}
-  for shard_path in _list_safetensors_shards(checkpoint_dir):
-    with safetensors.safe_open(shard_path, framework='pt', device='cpu') as f:
-      for key in f.keys():
-        matched_prefix = None
-        if prefixes is None:
-          matched_prefix = ''
-        else:
-          for prefix in prefixes:
-            if key == prefix or key.startswith(prefix):
-              matched_prefix = prefix
-              break
-        if matched_prefix is None:
-          continue
-        target_key = key[len(matched_prefix) :] if strip_prefix else key
-        tensor = f.get_tensor(key)
-        if dtype is not None and tensor.is_floating_point():
-          tensor = tensor.to(dtype)
-        state_dict[target_key] = tensor
-  return state_dict
-
-
-def _maybe_quantize(out_path: str, quant_recipe: str | None) -> str:
-  """Applies comma-separated quantization recipes to `out_path` if specified."""
-  quant_list = quant_recipe.split(',') if quant_recipe else [None]
-  final_path = out_path
-  for recipe in quant_list:
-    prev_path = final_path
-    final_path = quantization.maybe_quantize_model(final_path, recipe)
-    if final_path != prev_path and os.path.exists(prev_path):
-      os.remove(prev_path)
-    gc.collect()
-  return final_path
-
-
 _BasePrefillModule = (
     external_emb_module.LiteRTExportableModuleForDecoderOnlyLMPrefillExternalEmbedder
 )
@@ -162,19 +76,19 @@ _BaseGenerateModule = (
 )
 
 
-class _Lfm2LlmGenerateModule(_BaseGenerateModule):
-  """Decode module that concatenates `[logits, last_hidden_state]` in `logits`."""
+class Lfm2LlmGenerateModule(_BaseGenerateModule):
+  """Decode module concatenating `[logits, last_hidden_state]` in `logits`."""
 
   # pylint: disable=arguments-renamed
   def forward(
       self,
-      embeddings,
-      input_pos,
-      kv_cache,
-      mask,
-      local_mask=None,
-      **kwargs,
-  ):
+      embeddings: torch.Tensor,
+      input_pos: torch.Tensor,
+      kv_cache: Any,
+      mask: torch.Tensor,
+      local_mask: torch.Tensor | None = None,
+      **kwargs: Any,
+  ) -> dict[str, Any]:
     orig_verifier = self.export_verifier
     self.export_verifier = True
     try:
@@ -203,25 +117,18 @@ class Lfm2Audio(nn.Module):
     super().__init__()
     self.model_path = model_path
     self.export_config = export_config
-    self.model_dir = (
-        model_path
-        if os.path.exists(model_path)
-        else huggingface_hub.snapshot_download(model_path)
+    self.model_dir = checkpoint_utils.resolve_checkpoint_dir(model_path)
+    self.raw_config = checkpoint_utils.read_json_if_exists(
+        os.path.join(self.model_dir, 'config.json')
     )
-    config_path = os.path.join(self.model_dir, 'config.json')
-    if os.path.exists(config_path):
-      with open(config_path, 'r') as f:
-        self.raw_config = json.load(f)
-    else:
-      self.raw_config = {}
 
     self.detok_dir = os.path.join(self.model_dir, 'audio_detokenizer')
-    detok_cfg_path = os.path.join(self.detok_dir, 'config.json')
-    if os.path.exists(detok_cfg_path):
-      with open(detok_cfg_path, 'r') as f:
-        self.detok_config = json.load(f)
-    else:
-      self.detok_config = self.raw_config.get('audio_detokenizer', {})
+    detok_cfg = checkpoint_utils.read_json_if_exists(
+        os.path.join(self.detok_dir, 'config.json')
+    )
+    self.detok_config = detok_cfg or self.raw_config.get(
+        'audio_detokenizer', {}
+    )
 
     self._parse_configs()
 
@@ -260,8 +167,8 @@ class Lfm2Audio(nn.Module):
             for i in range(num_layers)
         ]
 
+    lfm_dict['_attn_implementation'] = 'lrt_transposed_attention'
     self.lfm_config = transformers.Lfm2Config(**lfm_dict)
-    self.lfm_config._attn_implementation = 'lrt_transposed_attention'  # pylint: disable=protected-access
     self.lfm_config.dtype = torch.float32
 
     encoder_dict = dict(
@@ -350,7 +257,7 @@ class Lfm2Audio(nn.Module):
   def build_audio_encoder_module(
       self, use_random_weights: bool = False
   ) -> modules.Lfm2AudioEncoderModule:
-    """Instantiates `Lfm2AudioEncoderModule` and loads weights (`strict=True`)."""
+    """Instantiates `Lfm2AudioEncoderModule` and loads weights strictly."""
     adapter_hidden = int(
         self.raw_config.get(
             'audio_adapter_hidden_size', self.lfm_config.hidden_size
@@ -363,7 +270,7 @@ class Lfm2Audio(nn.Module):
         adapter_use_layer_norm=True,
     )
     if not use_random_weights:
-      sd = load_safetensors_subset(
+      sd = checkpoint_utils.load_safetensors_state_dict(
           self.model_dir,
           prefixes=('conformer.', 'audio_adapter.'),
           strip_prefix=False,
@@ -374,14 +281,15 @@ class Lfm2Audio(nn.Module):
 
   def build_text_embedder_module(
       self, use_random_weights: bool = False
-  ) -> modules.Lfm2AudioTextEmbedderModule:
-    """Instantiates `Lfm2AudioTextEmbedderModule` and loads `lfm.embed_tokens.weight`."""
-    module = modules.Lfm2AudioTextEmbedderModule(
+  ) -> layers.TokenEmbedderWrapper:
+    """Instantiates `TokenEmbedderWrapper` with `lfm.embed_tokens.weight`."""
+    module = layers.TokenEmbedderWrapper(
         vocab_size=int(self.lfm_config.vocab_size),
         hidden_size=int(self.lfm_config.hidden_size),
+        output_key=None,
     )
     if not use_random_weights:
-      sd = load_safetensors_subset(
+      sd = checkpoint_utils.load_safetensors_state_dict(
           self.model_dir,
           prefixes=('lfm.embed_tokens.',),
           strip_prefix=True,
@@ -393,7 +301,7 @@ class Lfm2Audio(nn.Module):
   def build_tts_projector_module(
       self, use_random_weights: bool = False
   ) -> modules.Lfm2AudioTtsProjectorModule:
-    """Instantiates `Lfm2AudioTtsProjectorModule` and loads weights (`strict=True`)."""
+    """Instantiates `Lfm2AudioTtsProjectorModule` and loads weights."""
     module = modules.Lfm2AudioTtsProjectorModule(
         llm_hidden_size=int(self.lfm_config.hidden_size),
         depthformer_dim=self.depthformer_dim,
@@ -402,7 +310,7 @@ class Lfm2Audio(nn.Module):
         tie_audio_embeddings=self.tie_audio_embeddings,
     )
     if not use_random_weights:
-      sd = load_safetensors_subset(
+      sd = checkpoint_utils.load_safetensors_state_dict(
           self.model_dir,
           prefixes=(
               'depth_linear.',
@@ -426,7 +334,7 @@ class Lfm2Audio(nn.Module):
   def build_depthformer_module(
       self, use_random_weights: bool = False
   ) -> modules.Lfm2DepthformerModule:
-    """Instantiates `Lfm2DepthformerModule` and loads weights (`strict=True`)."""
+    """Instantiates `Lfm2DepthformerModule` and loads weights strictly."""
     module = modules.Lfm2DepthformerModule(
         layers=self.depthformer_layers,
         dim=self.depthformer_dim,
@@ -442,7 +350,7 @@ class Lfm2Audio(nn.Module):
         tie_depth_embeddings=self.depthformer_tie,
     )
     if not use_random_weights:
-      sd = load_safetensors_subset(
+      sd = checkpoint_utils.load_safetensors_state_dict(
           self.model_dir,
           prefixes=('depthformer.', 'depth_embeddings.'),
           strip_prefix=False,
@@ -459,20 +367,20 @@ class Lfm2Audio(nn.Module):
   def build_detokenizer_module(
       self, use_random_weights: bool = False
   ) -> modules.Lfm2AudioDetokenizerModule:
-    """Instantiates `Lfm2AudioDetokenizerModule` and loads weights (`strict=True`)."""
+    """Instantiates `Lfm2AudioDetokenizerModule` and loads weights strictly."""
     module = modules.Lfm2AudioDetokenizerModule(self.detok_config)
     if not use_random_weights:
       if os.path.isdir(self.detok_dir) and any(
           name.endswith('.safetensors') for name in os.listdir(self.detok_dir)
       ):
-        sd = load_safetensors_subset(
+        sd = checkpoint_utils.load_safetensors_state_dict(
             self.detok_dir,
             prefixes=None,
             strip_prefix=False,
             dtype=torch.float32,
         )
       else:
-        sd = load_safetensors_subset(
+        sd = checkpoint_utils.load_safetensors_state_dict(
             self.model_dir,
             prefixes=('audio_detokenizer.',),
             strip_prefix=True,
@@ -495,16 +403,14 @@ class Lfm2Audio(nn.Module):
         'depth_embeddings.',
         'audio_detokenizer.',
     )
-    unconsumed: list[str] = []
-    for shard_path in _list_safetensors_shards(self.model_dir):
-      with safetensors.safe_open(shard_path, framework='pt', device='cpu') as f:
-        for key in f.keys():
-          if not any(key == p or key.startswith(p) for p in allowed_prefixes):
-            unconsumed.append(key)
+    unconsumed = sorted(
+        key
+        for key in checkpoint_utils.list_checkpoint_keys(self.model_dir)
+        if not any(key == p or key.startswith(p) for p in allowed_prefixes)
+    )
     if unconsumed:
       raise ValueError(
-          f'Unconsumed checkpoint keys in {self.model_dir}:'
-          f' {sorted(unconsumed)}'
+          f'Unconsumed checkpoint keys in {self.model_dir}: {unconsumed}'
       )
 
   def export_audio_encoder(
@@ -523,16 +429,16 @@ class Lfm2Audio(nn.Module):
         ),
         'mel_length': torch.tensor([mel_frames], dtype=torch.int32),
     }
-    out_path = os.path.join(output_dir, 'audio_encoder_fp32.tflite')
-    litert_torch.convert(mod, sample_kwargs=sample_kwargs).export(out_path)
-    del mod
-    gc.collect()
     quant_recipe = (
         export_config.audio_encoder_quantization_recipe
         if export_config.audio_encoder_quantization_recipe is not None
         else export_config.quantization_recipe
     )
-    return _maybe_quantize(out_path, quant_recipe)
+    return export_utils.export_and_quantize_subgraph(
+        [('serving_default', mod, sample_kwargs)],
+        os.path.join(output_dir, 'audio_encoder_fp32.tflite'),
+        quantization_recipe=quant_recipe,
+    )
 
   def export_text_embedder(
       self,
@@ -544,18 +450,18 @@ class Lfm2Audio(nn.Module):
         use_random_weights=export_config.use_random_weights
     )
     sample_kwargs = {'token_ids': torch.zeros((1, 1), dtype=torch.int32)}
-    out_path = os.path.join(output_dir, 'text_embedder_fp32.tflite')
-    litert_torch.convert(mod, sample_kwargs=sample_kwargs).export(out_path)
-    del mod
-    gc.collect()
-    return _maybe_quantize(out_path, export_config.quantization_recipe)
+    return export_utils.export_and_quantize_subgraph(
+        [('serving_default', mod, sample_kwargs)],
+        os.path.join(output_dir, 'text_embedder_fp32.tflite'),
+        quantization_recipe=export_config.quantization_recipe,
+    )
 
   def export_llm_backbone(
       self,
       output_dir: str,
       export_config: exportable_module_config.ExportableModuleConfig,
   ) -> str:
-    """Exports LFM2-1.2B hybrid short-conv + GQA LLM backbone (`tf_lite_llm_backbone`)."""
+    """Exports LFM2-1.2B hybrid short-conv + GQA LLM backbone."""
     llm_export_cfg = dataclasses.replace(
         export_config,
         externalize_embedder=True,
@@ -569,7 +475,7 @@ class Lfm2Audio(nn.Module):
           .to(torch.float32)
       )
       if not export_config.use_random_weights:
-        sd = load_safetensors_subset(
+        sd = checkpoint_utils.load_safetensors_state_dict(
             self.model_dir,
             prefixes=('lfm.',),
             strip_prefix=True,
@@ -589,7 +495,7 @@ class Lfm2Audio(nn.Module):
 
     with model_ext_patches.patch_model(llm_backbone, 'lfm2', llm_export_cfg):
       llm_backbone.set_attn_implementation('lrt_transposed_attention')
-      converter = converter_utils.Converter()
+      signatures: list[tuple[str, nn.Module, dict[str, Any]]] = []
       for cache_len in cache_lengths:
         iter_config = dataclasses.replace(
             llm_export_cfg,
@@ -598,24 +504,24 @@ class Lfm2Audio(nn.Module):
             externalize_embedder=True,
         )
         prefill_module = _BasePrefillModule(llm_backbone, iter_config).eval()
-        decode_module = _Lfm2LlmGenerateModule(llm_backbone, iter_config).eval()
+        decode_module = Lfm2LlmGenerateModule(llm_backbone, iter_config).eval()
         for module in (prefill_module, decode_module):
           for sig_name, (inputs, _) in module.get_sample_inputs(
               self.lfm_config
           ).items():
             if len(cache_lengths) > 1:
               sig_name = f'{sig_name}_cache_{cache_len}'
-            converter.add_signature(sig_name, module, sample_kwargs=inputs)
-      lrt_model = converter.convert(
-          lightweight_conversion=export_config.experimental_lightweight_conversion,
+            signatures.append((sig_name, module, inputs))
+      result_path = export_utils.export_and_quantize_subgraph(
+          signatures,
+          out_path,
+          quantization_recipe=export_config.quantization_recipe,
           strict_export=False,
       )
-      lrt_model.export(out_path)
-      del lrt_model
 
     del llm_backbone
     gc.collect()
-    return _maybe_quantize(out_path, export_config.quantization_recipe)
+    return result_path
 
   def export_tts_projector(
       self,
@@ -632,11 +538,11 @@ class Lfm2Audio(nn.Module):
         ),
         'audio_codes': torch.zeros((1, self.codebooks), dtype=torch.int32),
     }
-    out_path = os.path.join(output_dir, 'tts_projector_fp32.tflite')
-    litert_torch.convert(mod, sample_kwargs=sample_kwargs).export(out_path)
-    del mod
-    gc.collect()
-    return _maybe_quantize(out_path, export_config.quantization_recipe)
+    return export_utils.export_and_quantize_subgraph(
+        [('serving_default', mod, sample_kwargs)],
+        os.path.join(output_dir, 'tts_projector_fp32.tflite'),
+        quantization_recipe=export_config.quantization_recipe,
+    )
 
   def export_tts_decoder(
       self,
@@ -655,11 +561,11 @@ class Lfm2Audio(nn.Module):
             (1, 2 * mod.layers, mod.codebooks, mod.kv_dim), dtype=torch.float32
         ),
     }
-    out_path = os.path.join(output_dir, 'tts_decoder_fp32.tflite')
-    litert_torch.convert(mod, sample_kwargs=sample_kwargs).export(out_path)
-    del mod
-    gc.collect()
-    return _maybe_quantize(out_path, export_config.quantization_recipe)
+    return export_utils.export_and_quantize_subgraph(
+        [('serving_default', mod, sample_kwargs)],
+        os.path.join(output_dir, 'tts_decoder_fp32.tflite'),
+        quantization_recipe=export_config.quantization_recipe,
+    )
 
   def export_audio_vocoder(
       self,
@@ -676,11 +582,11 @@ class Lfm2Audio(nn.Module):
             (1, self.codebooks, chunk_frames), dtype=torch.int32
         ),
     }
-    out_path = os.path.join(output_dir, 'audio_vocoder_fp32.tflite')
-    litert_torch.convert(mod, sample_kwargs=sample_kwargs).export(out_path)
-    del mod
-    gc.collect()
-    return _maybe_quantize(out_path, export_config.quantization_recipe)
+    return export_utils.export_and_quantize_subgraph(
+        [('serving_default', mod, sample_kwargs)],
+        os.path.join(output_dir, 'audio_vocoder_fp32.tflite'),
+        quantization_recipe=export_config.quantization_recipe,
+    )
 
   def export(
       self, export_config: exportable_module_config.ExportableModuleConfig
@@ -704,16 +610,18 @@ class Lfm2Audio(nn.Module):
     extra = export_config.extra_kwargs
     export_audio_encoder = (
         export_config.export_audio_encoder is None
-        or _parse_bool(
-            export_config.export_audio_encoder, 'export_audio_encoder'
+        or export_utils.parse_bool_flag(
+            export_config.export_audio_encoder, flag_name='export_audio_encoder'
         )
     )
-    export_llm_backbone = _parse_bool(
-        extra.get('export_llm_backbone', True), 'export_llm_backbone'
+    export_llm_backbone = export_utils.parse_bool_flag(
+        extra.get('export_llm_backbone', True), flag_name='export_llm_backbone'
     )
-    export_tts = _parse_bool(extra.get('export_tts', True), 'export_tts')
-    export_vocoder = _parse_bool(
-        extra.get('export_vocoder', True), 'export_vocoder'
+    export_tts = export_utils.parse_bool_flag(
+        extra.get('export_tts', True), flag_name='export_tts'
+    )
+    export_vocoder = export_utils.parse_bool_flag(
+        extra.get('export_vocoder', True), flag_name='export_vocoder'
     )
     artifacts: dict[str, str] = {}
 
@@ -753,13 +661,15 @@ class Lfm2Audio(nn.Module):
           exportable_module_config.ExportableModuleConfig | None
       ) = None,
   ) -> any2any_metadata_pb2.Any2AnyMetadata:
-    """Builds `Any2AnyMetadata` proto for the exported LFM2.5-Audio-1.5B model."""
+    """Builds `Any2AnyMetadata` proto for exported LFM2.5-Audio-1.5B."""
     cfg = export_config if export_config is not None else self.export_config
     if cfg is not None:
       extra = cfg.extra_kwargs
-      generate_audio = _parse_bool(
-          extra.get('export_tts', True), 'export_tts'
-      ) and _parse_bool(extra.get('export_vocoder', True), 'export_vocoder')
+      generate_audio = export_utils.parse_bool_flag(
+          extra.get('export_tts', True), flag_name='export_tts'
+      ) and export_utils.parse_bool_flag(
+          extra.get('export_vocoder', True), flag_name='export_vocoder'
+      )
     else:
       generate_audio = True
     lfm2_proto = lfm2_audio_pb2.Lfm2Audio(
@@ -781,5 +691,4 @@ class Lfm2Audio(nn.Module):
         output_sample_rate_hz=24000,
         supported_languages=['en-US'],
     )
-    metadata.any2any_model_type.custom_model.Pack(lfm2_proto)
-    return metadata
+    return extension_utils.pack_custom_model_metadata(metadata, lfm2_proto)

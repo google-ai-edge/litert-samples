@@ -24,10 +24,8 @@
 
 #include "models/omnigen/omnigen2/runner/omnigen2.pb.h"
 #include "absl/base/nullability.h"
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/span.h"
 #include "runtime/executor/executor_settings_base.h"
 #include "support/tokenizer/tokenizer.h"
 
@@ -192,24 +190,6 @@ BuildOmniGen2RotaryPosEmbed(absl::Span<const int32_t> pos_ids, int num_tokens,
 absl::StatusOr<std::pair<std::vector<float>, std::vector<float>>>
 BuildOmniGen2AttentionMasks(int seq_len, int active_cap_len, int img_tokens,
                             float neg_inf = -1e9f);
-
-// Packs NCHW latents `[1, channels, latent_h, latent_w]` into `OmniGen2`
-// 2x2-patchified token sequence
-// `[1, (latent_h / p) * (latent_w / p), p * p * channels]` matching
-// `einops.rearrange(x, 'b c (h p1) (w p2) -> b (h w) (p1 p2 c)')`.
-absl::StatusOr<std::vector<float>> PackOmniGen2Latents(
-    absl::Span<const float> latents_nchw, int channels, int latent_h,
-    int latent_w, int patch_size = 2);
-
-// Unpacks `OmniGen2` 2x2-patchified latents
-// `[1, (latent_h / p) * (latent_w / p), p * p * channels]` into NCHW
-// `[1, channels, latent_h, latent_w]` and applies the `OmniGen2Pipeline`
-// inverse VAE scaling and shift:
-// `z = z_unpacked / vae_scaling_factor + vae_shift_factor`.
-absl::StatusOr<std::vector<float>> UnpackAndScaleOmniGen2Latents(
-    absl::Span<const float> packed_latents, int channels, int latent_h,
-    int latent_w, int patch_size, float vae_scaling_factor,
-    float vae_shift_factor);
 
 }  // namespace litert::omni::text2image::omnigen2
 

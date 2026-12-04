@@ -39,15 +39,13 @@
 #include "litert/cc/litert_environment_options.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
-#include "omni/any2any/any2any_test_utils.h"
 #include "omni/base/litert_runner.h"
-#include "omni/base/model_cache.h"
-#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "omni/text2image/io_types.h"
 #include "omni/text2image/text2image_math.h"
 #include "omni/text2image/text_encoder_stage.h"
-#include "runtime/executor/executor_settings_base.h"
+#include "omni/utils/tensor_utils.h"
 #include "support/util/test_utils.h"  // IWYU pragma: keep for ASSERT_OK
 #include "tflite/schema/schema_generated.h"
 
@@ -67,26 +65,6 @@ class FakeTextEncoderStage
   bool NeedScheduleInternal() const override { return false; }
   absl::Status ScheduleInternal() override { return absl::OkStatus(); }
 };
-
-absl::Status ReadFloatBuffer(const TensorBuffer& buffer,
-                             absl::Span<float> dst) {
-  LITERT_ASSIGN_OR_RETURN(auto lock_and_ptr,
-                          TensorBufferScopedLock::Create<const float>(
-                              buffer, TensorBuffer::LockMode::kRead));
-  absl::c_copy(absl::MakeConstSpan(lock_and_ptr.second, dst.size()),
-               dst.begin());
-  return absl::OkStatus();
-}
-
-absl::Status WriteFloatBuffer(const TensorBuffer& buffer,
-                              absl::Span<const float> src) {
-  LITERT_ASSIGN_OR_RETURN(
-      auto lock_and_ptr,
-      TensorBufferScopedLock::Create<float>(const_cast<TensorBuffer&>(buffer),
-                                            TensorBuffer::LockMode::kWrite));
-  absl::c_copy(src, lock_and_ptr.second);
-  return absl::OkStatus();
-}
 
 // Lightweight fake `LiteRtRunner` backed by host `TensorBuffer`s so stage tests
 // can inspect exact tensors (RoPE tables, timestep values, Euler latents)
@@ -258,46 +236,46 @@ TEST(ZImageDenoiserStageTest, UpdatesDynamicCaptionRopeAndRunsEulerLoop) {
           /*refc_cb=*/
           [&](absl::Span<const TensorBuffer> inputs,
               absl::Span<const TensorBuffer> /*outputs*/) -> absl::Status {
-            seen_cap_cos.resize(static_cast<size_t>(cfg.seq_len) * head_dim);
-            seen_cap_sin.resize(static_cast<size_t>(cfg.seq_len) * head_dim);
-            ABSL_RETURN_IF_ERROR(
-                ReadFloatBuffer(inputs[1], absl::MakeSpan(seen_cap_cos)));
-            ABSL_RETURN_IF_ERROR(
-                ReadFloatBuffer(inputs[2], absl::MakeSpan(seen_cap_sin)));
+            ABSL_ASSIGN_OR_RETURN(
+                seen_cap_cos,
+                ReadFloatVector(inputs[1],
+                                static_cast<size_t>(cfg.seq_len) * head_dim));
+            ABSL_ASSIGN_OR_RETURN(
+                seen_cap_sin,
+                ReadFloatVector(inputs[2],
+                                static_cast<size_t>(cfg.seq_len) * head_dim));
             return absl::OkStatus();
           },
           /*embx_cb=*/
           [&](absl::Span<const TensorBuffer> inputs,
               absl::Span<const TensorBuffer> /*outputs*/) -> absl::Status {
-            float t = 0.0f;
-            ABSL_RETURN_IF_ERROR(
-                ReadFloatBuffer(inputs[1], absl::MakeSpan(&t, 1)));
-            seen_t_vals.push_back(t);
+            ABSL_ASSIGN_OR_RETURN(std::vector<float> t,
+                                  ReadFloatVector(inputs[1], 1));
+            seen_t_vals.push_back(t[0]);
             return absl::OkStatus();
           },
           /*refx_cb=*/
           [&](absl::Span<const TensorBuffer> inputs,
               absl::Span<const TensorBuffer> /*outputs*/) -> absl::Status {
-            seen_img_cos.resize(img_tokens * head_dim);
-            ABSL_RETURN_IF_ERROR(
-                ReadFloatBuffer(inputs[1], absl::MakeSpan(seen_img_cos)));
+            ABSL_ASSIGN_OR_RETURN(
+                seen_img_cos,
+                ReadFloatVector(inputs[1], img_tokens * head_dim));
             return absl::OkStatus();
           },
           /*main_cb=*/
           [&](absl::Span<const TensorBuffer> inputs,
               absl::Span<const TensorBuffer> /*outputs*/) -> absl::Status {
-            seen_unified_cos.resize(total_tokens * head_dim);
-            ABSL_RETURN_IF_ERROR(
-                ReadFloatBuffer(inputs[1], absl::MakeSpan(seen_unified_cos)));
+            ABSL_ASSIGN_OR_RETURN(
+                seen_unified_cos,
+                ReadFloatVector(inputs[1], total_tokens * head_dim));
             return absl::OkStatus();
           },
           /*final_cb=*/
           [&](absl::Span<const TensorBuffer> /*inputs*/,
               absl::Span<const TensorBuffer> outputs) -> absl::Status {
             std::vector<float> velocity(img_tokens * packed_ch, kConstVelocity);
-            ABSL_RETURN_IF_ERROR(
-                WriteFloatBuffer(outputs[0], absl::MakeConstSpan(velocity)));
-            return absl::OkStatus();
+            return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]),
+                                    absl::MakeConstSpan(velocity));
           }));
 
   FakeTextEncoderStage text_encoder;
@@ -412,11 +390,6 @@ TEST(ZImageDenoiserStageTest, ExecutesWithRealLiteRtCompiledModels) {
   ASSERT_OK_AND_ASSIGN(Environment env, CreateTestEnvironment());
   ZImageTurboModelConfig cfg = MakeTinyZImageTurboConfig();
 
-  ModelOptions options;
-  options.cache_dir = std::string(kNoCacheDir);
-  options.backend = lm::Backend::CPU;
-  options.num_threads = 1;
-
   const int seq = cfg.seq_len;
   const int img = cfg.ImageTokens();
   const int total = cfg.TotalTokens();
@@ -426,58 +399,53 @@ TEST(ZImageDenoiserStageTest, ExecutesWithRealLiteRtCompiledModels) {
   const int hdim = cfg.HeadDim();
   const int adaln = cfg.AdalnDim();
 
-  // `CreateCompiledModelFromBuffer` borrows the FlatBuffer memory without
-  // copying it; store buffers in a `std::deque` (stable element addresses) so
-  // they outlive the compiled models.
+  // `CompileTestCpuModel` borrows the FlatBuffer memory without copying it;
+  // store buffers in a `std::deque` (stable element addresses) so they
+  // outlive the compiled models.
   std::deque<std::string> model_bufs;
-  auto compile = [&](absl::Span<const any2any::TestTensorSpec> ins,
-                     absl::Span<const any2any::TestTensorSpec> outs,
-                     absl::string_view name) -> absl::StatusOr<CompiledModel> {
-    model_bufs.push_back(any2any::BuildMinimalTfliteModelBuffer(ins, outs));
-    return CreateCompiledModelFromBuffer(env, options, model_bufs.back(), name);
+  auto compile = [&](absl::Span<const TestTensorSpec> ins,
+                     absl::Span<const TestTensorSpec> outs)
+      -> absl::StatusOr<CompiledModel> {
+    model_bufs.push_back(BuildMinimalTfliteModelBuffer(ins, outs));
+    return CompileTestCpuModel(env, model_bufs.back());
   };
 
   ASSERT_OK_AND_ASSIGN(
       CompiledModel embc,
       compile({{"cap_feats", {1, seq, pdim}, tflite::TensorType_FLOAT32}},
-              {{"cap", {1, seq, dim}, tflite::TensorType_FLOAT32}}, "embc"));
+              {{"cap", {1, seq, dim}, tflite::TensorType_FLOAT32}}));
   ASSERT_OK_AND_ASSIGN(
       CompiledModel refc,
       compile({{"cap", {1, seq, dim}, tflite::TensorType_FLOAT32},
                {"cos", {1, seq, 1, hdim}, tflite::TensorType_FLOAT32},
                {"sin", {1, seq, 1, hdim}, tflite::TensorType_FLOAT32}},
-              {{"cap_refined", {1, seq, dim}, tflite::TensorType_FLOAT32}},
-              "refc"));
+              {{"cap_refined", {1, seq, dim}, tflite::TensorType_FLOAT32}}));
   ASSERT_OK_AND_ASSIGN(
       CompiledModel embx,
       compile({{"x", {1, img, pch}, tflite::TensorType_FLOAT32},
                {"t", {1}, tflite::TensorType_FLOAT32}},
               {{"x_emb", {1, img, dim}, tflite::TensorType_FLOAT32},
-               {"adaln", {1, adaln}, tflite::TensorType_FLOAT32}},
-              "embx"));
+               {"adaln", {1, adaln}, tflite::TensorType_FLOAT32}}));
   ASSERT_OK_AND_ASSIGN(
       CompiledModel refx,
       compile({{"x_emb", {1, img, dim}, tflite::TensorType_FLOAT32},
                {"cos", {1, img, 1, hdim}, tflite::TensorType_FLOAT32},
                {"sin", {1, img, 1, hdim}, tflite::TensorType_FLOAT32},
                {"adaln", {1, adaln}, tflite::TensorType_FLOAT32}},
-              {{"x_refined", {1, img, dim}, tflite::TensorType_FLOAT32}},
-              "refx"));
+              {{"x_refined", {1, img, dim}, tflite::TensorType_FLOAT32}}));
   ASSERT_OK_AND_ASSIGN(
       CompiledModel main0,
       compile({{"unified", {1, total, dim}, tflite::TensorType_FLOAT32},
                {"cos", {1, total, 1, hdim}, tflite::TensorType_FLOAT32},
                {"sin", {1, total, 1, hdim}, tflite::TensorType_FLOAT32},
                {"adaln", {1, adaln}, tflite::TensorType_FLOAT32}},
-              {{"unified_out", {1, total, dim}, tflite::TensorType_FLOAT32}},
-              "main0"));
+              {{"unified_out", {1, total, dim}, tflite::TensorType_FLOAT32}}));
   std::vector<float> vel(static_cast<size_t>(img) * pch, 0.5f);
   ASSERT_OK_AND_ASSIGN(
       CompiledModel final_layer,
       compile({{"unified", {1, total, dim}, tflite::TensorType_FLOAT32},
                {"adaln", {1, adaln}, tflite::TensorType_FLOAT32}},
-              {{"model_out", {1, img, pch}, tflite::TensorType_FLOAT32, vel}},
-              "final"));
+              {{"model_out", {1, img, pch}, tflite::TensorType_FLOAT32, vel}}));
 
   ZImageDenoiserStage::Runners runners;
   runners.cap_embedder = std::make_unique<LiteRtRunnerImpl>(&embc);

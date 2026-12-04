@@ -14,6 +14,7 @@
 
 #include "models/lfm/lfm2_5_audio/runner/frontend_stage.h"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -22,7 +23,6 @@
 
 #include "models/lfm/lfm2_5_audio/runner/io_types.h"
 #include "models/lfm/lfm2_5_audio/runner/lfm2_audio_model_config.h"
-#include "models/lfm/lfm2_5_audio/runner/text_stage.h"
 #include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/memory/memory.h"
@@ -32,15 +32,83 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "litert/cc/litert_element_type.h"
-#include "litert/cc/litert_tensor_buffer.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/sequenced.h"
 #include "omni/base/stage.h"
-#include "omni/utils/tensor_utils.h"
+#include "omni/utils/token_embedder_utils.h"
 #include "support/tokenizer/tokenizer.h"
 
 namespace litert::omni::any2any {
+namespace {
+
+std::string BuildEffectiveSystemPrompt(const Lfm2AudioModelConfig& config) {
+  std::string effective_system_prompt = config.system_prompt;
+  if (effective_system_prompt == lfm2_audio::kDefaultInterleavedSystemPrompt) {
+    if (!config.generate_audio) {
+      effective_system_prompt =
+          std::string(lfm2_audio::kDefaultSequentialTextSystemPrompt);
+    } else if (config.generation_mode == Lfm2AudioGenerationMode::kSequential) {
+      effective_system_prompt =
+          std::string(lfm2_audio::kDefaultTtsSystemPrompt);
+    }
+  }
+
+  absl::string_view voice_instruction;
+  if (absl::EqualsIgnoreCase(config.voice_name, "us_male") ||
+      absl::EqualsIgnoreCase(config.voice_name, "US male")) {
+    voice_instruction = "Use the US male voice.";
+  } else if (absl::EqualsIgnoreCase(config.voice_name, "us_female") ||
+             absl::EqualsIgnoreCase(config.voice_name, "US female")) {
+    voice_instruction = "Use the US female voice.";
+  } else if (absl::EqualsIgnoreCase(config.voice_name, "uk_male") ||
+             absl::EqualsIgnoreCase(config.voice_name, "UK male")) {
+    voice_instruction = "Use the UK male voice.";
+  } else if (absl::EqualsIgnoreCase(config.voice_name, "uk_female") ||
+             absl::EqualsIgnoreCase(config.voice_name, "UK female")) {
+    voice_instruction = "Use the UK female voice.";
+  }
+  if (config.generate_audio && !voice_instruction.empty() &&
+      !effective_system_prompt.empty() &&
+      !absl::StrContainsIgnoreCase(effective_system_prompt, "voice")) {
+    absl::StrAppend(&effective_system_prompt, " ", voice_instruction);
+  }
+  return effective_system_prompt;
+}
+
+Lfm2AudioGenerationMode ResolveGenerationMode(
+    const Lfm2AudioModelConfig& config,
+    absl::string_view effective_system_prompt) {
+  if (!config.generate_audio) {
+    return Lfm2AudioGenerationMode::kSequential;
+  }
+  if (config.generation_mode != Lfm2AudioGenerationMode::kAuto) {
+    return config.generation_mode;
+  }
+  return absl::StrContainsIgnoreCase(effective_system_prompt, "interleaved")
+             ? Lfm2AudioGenerationMode::kInterleaved
+             : Lfm2AudioGenerationMode::kSequential;
+}
+
+absl::StatusOr<Lfm2AudioEmbeddingSegment> EmbedControlSegment(
+    support::Tokenizer& tokenizer, LiteRtTokenEmbedder& embedder,
+    absl::string_view text, const Lfm2AudioModelConfig& config) {
+  const std::array<SpecialTokenEntry, 6> special_tokens = {{
+      {lfm2_audio::kPadToken, config.pad_token_id},
+      {lfm2_audio::kBosToken, config.bos_token_id},
+      {lfm2_audio::kImStartToken, config.im_start_token_id},
+      {lfm2_audio::kImEndToken, config.im_end_token_id},
+      {lfm2_audio::kAudioStartToken, config.audio_start_token_id},
+      {lfm2_audio::kTextEndToken, config.text_end_token_id},
+  }};
+  Lfm2AudioEmbeddingSegment seg;
+  ABSL_ASSIGN_OR_RETURN(seg.token_ids,
+                        TokenizeControlText(tokenizer, text, special_tokens));
+  seg.num_tokens = static_cast<int>(seg.token_ids.size());
+  ABSL_ASSIGN_OR_RETURN(seg.embeddings, embedder.EmbedTokens(seg.token_ids));
+  return seg;
+}
+
+}  // namespace
 
 Lfm2AudioFrontendStage::Lfm2AudioFrontendStage(
     SingleThreadedStageWithDeque<
@@ -82,96 +150,39 @@ Lfm2AudioFrontendStage::Create(
   }
 
   ABSL_ASSIGN_OR_RETURN(
-      std::vector<TensorBuffer> embed_inputs,
-      text_embedder_runner->CreateInputBuffers(/*signature_name=*/""));
-  ABSL_ASSIGN_OR_RETURN(
-      std::vector<TensorBuffer> embed_outputs,
-      text_embedder_runner->CreateOutputBuffers(/*signature_name=*/""));
-  if (embed_inputs.size() != 1 || embed_outputs.size() != 1) {
-    return absl::InvalidArgumentError(
-        "Lfm2AudioFrontendStage text_embedder_runner must have 1 input and 1 "
-        "output buffer.");
-  }
-  ABSL_RETURN_IF_ERROR(ValidateTensorBuffer(
-      embed_inputs[0], ElementType::Int32, /*expected_elements=*/1,
-      "Lfm2AudioFrontendStage text_embedder input"));
-  ABSL_RETURN_IF_ERROR(
-      ValidateTensorBuffer(embed_outputs[0], ElementType::Float32,
-                           static_cast<size_t>(config.llm_hidden_size),
-                           "Lfm2AudioFrontendStage text_embedder output"));
+      std::shared_ptr<LiteRtTokenEmbedder> embedder,
+      LiteRtTokenEmbedder::Create(std::move(text_embedder_runner),
+                                  LiteRtTokenEmbedder::Options{
+                                      .hidden_size = config.llm_hidden_size,
+                                      .vocab_size = config.llm_vocab_size,
+                                      .thread_safe = false,
+                                  }));
 
-  auto embed_control =
-      [&](absl::string_view text) -> absl::StatusOr<Lfm2AudioEmbeddingSegment> {
-    Lfm2AudioEmbeddingSegment seg;
-    ABSL_ASSIGN_OR_RETURN(seg.token_ids, TokenizeLfm2AudioTextWithSpecialTokens(
-                                             *tokenizer, text, config));
-    seg.num_tokens = static_cast<int>(seg.token_ids.size());
-    ABSL_ASSIGN_OR_RETURN(
-        seg.embeddings,
-        lfm2_audio::EmbedTokenSequence(
-            seg.token_ids, config.llm_vocab_size, config.llm_hidden_size,
-            text_embedder_runner.get(), embed_inputs, embed_outputs,
-            "Lfm2AudioFrontendStage"));
-    return seg;
-  };
-
-  std::string effective_system_prompt = config.system_prompt;
-  if (effective_system_prompt == lfm2_audio::kDefaultInterleavedSystemPrompt) {
-    if (!config.generate_audio) {
-      effective_system_prompt =
-          std::string(lfm2_audio::kDefaultSequentialTextSystemPrompt);
-    } else if (config.generation_mode == Lfm2AudioGenerationMode::kSequential) {
-      effective_system_prompt =
-          std::string(lfm2_audio::kDefaultTtsSystemPrompt);
-    }
-  }
-
-  absl::string_view voice_instruction;
-  if (absl::EqualsIgnoreCase(config.voice_name, "us_male") ||
-      absl::EqualsIgnoreCase(config.voice_name, "US male")) {
-    voice_instruction = "Use the US male voice.";
-  } else if (absl::EqualsIgnoreCase(config.voice_name, "us_female") ||
-             absl::EqualsIgnoreCase(config.voice_name, "US female")) {
-    voice_instruction = "Use the US female voice.";
-  } else if (absl::EqualsIgnoreCase(config.voice_name, "uk_male") ||
-             absl::EqualsIgnoreCase(config.voice_name, "UK male")) {
-    voice_instruction = "Use the UK male voice.";
-  } else if (absl::EqualsIgnoreCase(config.voice_name, "uk_female") ||
-             absl::EqualsIgnoreCase(config.voice_name, "UK female")) {
-    voice_instruction = "Use the UK female voice.";
-  }
-  if (config.generate_audio && !voice_instruction.empty() &&
-      !effective_system_prompt.empty() &&
-      !absl::StrContainsIgnoreCase(effective_system_prompt, "voice")) {
-    absl::StrAppend(&effective_system_prompt, " ", voice_instruction);
-  }
-
-  Lfm2AudioGenerationMode resolved_mode = Lfm2AudioGenerationMode::kSequential;
-  if (!config.generate_audio) {
-    resolved_mode = Lfm2AudioGenerationMode::kSequential;
-  } else if (config.generation_mode != Lfm2AudioGenerationMode::kAuto) {
-    resolved_mode = config.generation_mode;
-  } else if (absl::StrContainsIgnoreCase(effective_system_prompt,
-                                         "interleaved")) {
-    resolved_mode = Lfm2AudioGenerationMode::kInterleaved;
-  } else {
-    resolved_mode = Lfm2AudioGenerationMode::kSequential;
-  }
+  const std::string effective_system_prompt =
+      BuildEffectiveSystemPrompt(config);
+  const Lfm2AudioGenerationMode resolved_mode =
+      ResolveGenerationMode(config, effective_system_prompt);
 
   std::string prefix = std::string(lfm2_audio::kBosToken);
   if (!effective_system_prompt.empty()) {
     absl::StrAppend(&prefix, lfm2_audio::kImStartToken, "system\n",
                     effective_system_prompt, lfm2_audio::kImEndToken, "\n");
   }
-  ABSL_ASSIGN_OR_RETURN(Lfm2AudioEmbeddingSegment system_prefix_seg,
-                        embed_control(prefix));
+  ABSL_ASSIGN_OR_RETURN(
+      Lfm2AudioEmbeddingSegment system_prefix_seg,
+      EmbedControlSegment(*tokenizer, *embedder, prefix, config));
   ABSL_ASSIGN_OR_RETURN(
       Lfm2AudioEmbeddingSegment user_start_seg,
-      embed_control(absl::StrCat(lfm2_audio::kImStartToken, "user\n")));
+      EmbedControlSegment(*tokenizer, *embedder,
+                          absl::StrCat(lfm2_audio::kImStartToken, "user\n"),
+                          config));
   ABSL_ASSIGN_OR_RETURN(
       Lfm2AudioEmbeddingSegment user_end_seg,
-      embed_control(absl::StrCat(lfm2_audio::kImEndToken, "\n",
-                                 lfm2_audio::kImStartToken, "assistant\n")));
+      EmbedControlSegment(
+          *tokenizer, *embedder,
+          absl::StrCat(lfm2_audio::kImEndToken, "\n", lfm2_audio::kImStartToken,
+                       "assistant\n"),
+          config));
 
   return absl::WrapUnique(new Lfm2AudioFrontendStage(
       text_stage, audio_stage, std::move(system_prefix_seg),

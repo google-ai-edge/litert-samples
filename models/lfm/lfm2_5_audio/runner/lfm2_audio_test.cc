@@ -36,6 +36,7 @@
 #include "models/lfm/lfm2_5_audio/runner/text_stage.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
@@ -44,8 +45,10 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "litert/cc/litert_element_type.h"
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_expected.h"
+#include "litert/cc/litert_layout.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
 #include "omni/any2any/any2any_session.h"
@@ -58,6 +61,7 @@
 #include "omni/omni_engine.h"
 #include "omni/omni_registry.h"
 #include "omni/omni_session.h"
+#include "omni/utils/tensor_utils.h"
 #include "runtime/components/model_resources.h"
 #include "runtime/executor/executor_settings_base.h"
 #include "runtime/executor/llm_executor_io_types.h"
@@ -78,6 +82,60 @@ using ::testing::_;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::NiceMock;
+
+struct MockTensorSpec {
+  ElementType type = ElementType::Float32;
+  Dimensions dims;
+};
+
+absl::StatusOr<std::vector<TensorBuffer>> CreateMockBuffers(
+    absl::Span<const MockTensorSpec> specs) {
+  std::vector<TensorBuffer> bufs;
+  bufs.reserve(specs.size());
+  for (const MockTensorSpec& spec : specs) {
+    Dimensions dims(spec.dims.begin(), spec.dims.end());
+    if (spec.type == ElementType::Int32) {
+      LITERT_ASSIGN_OR_RETURN(
+          TensorBuffer buf,
+          support::CreateTensorBuffer<int32_t>(std::move(dims)));
+      bufs.push_back(std::move(buf));
+    } else {
+      LITERT_ASSIGN_OR_RETURN(
+          TensorBuffer buf,
+          support::CreateTensorBuffer<float>(std::move(dims)));
+      bufs.push_back(std::move(buf));
+    }
+  }
+  return bufs;
+}
+
+using MockRunFn = absl::AnyInvocable<absl::Status(
+    absl::Span<const TensorBuffer>, absl::Span<const TensorBuffer>)>;
+
+std::unique_ptr<NiceMock<MockLiteRtRunner>> MakeMockRunner(
+    std::vector<MockTensorSpec> input_specs,
+    std::vector<MockTensorSpec> output_specs, MockRunFn run_fn = nullptr) {
+  auto runner = std::make_unique<NiceMock<MockLiteRtRunner>>();
+  ON_CALL(*runner, CreateInputBuffers(absl::string_view("")))
+      .WillByDefault([specs = std::move(input_specs)](absl::string_view) {
+        return CreateMockBuffers(specs);
+      });
+  ON_CALL(*runner, CreateOutputBuffers(absl::string_view("")))
+      .WillByDefault([specs = std::move(output_specs)](absl::string_view) {
+        return CreateMockBuffers(specs);
+      });
+  if (run_fn != nullptr) {
+    auto shared_fn = std::make_shared<MockRunFn>(std::move(run_fn));
+    ON_CALL(*runner, Run(absl::string_view(""), _, _))
+        .WillByDefault([shared_fn = std::move(shared_fn)](
+                           absl::string_view,
+                           absl::Span<const TensorBuffer> inputs,
+                           absl::Span<const TensorBuffer> outputs) {
+          return (*shared_fn)(inputs, outputs);
+        });
+  }
+  return runner;
+}
 
 class FakeTokenizer : public support::Tokenizer {
  public:
@@ -160,9 +218,8 @@ class ScriptedLiteRtLmRunner : public LiteRtLmRunner {
     if (has_audio_emb) {
       ABSL_ASSIGN_OR_RETURN(const TensorBuffer* emb_buf,
                             inputs.GetProjectedAudioEmbeddingsPtr());
-      std::vector<float> emb(hidden_dim_, 0.0f);
-      LITERT_RETURN_IF_ERROR(
-          const_cast<TensorBuffer*>(emb_buf)->Read<float>(absl::MakeSpan(emb)));
+      ABSL_ASSIGN_OR_RETURN(std::vector<float> emb,
+                            ReadFloatVector(*emb_buf, hidden_dim_));
       received_audio_embeddings_.push_back(std::move(emb));
     } else {
       ABSL_ASSIGN_OR_RETURN(const TensorBuffer* tok_buf,
@@ -323,42 +380,19 @@ TEST(Lfm2AudioStageTest,
                        Lfm2AudioInputFanOutStage::Create(&input_source));
 
   int32_t observed_mel_len = -1;
-  auto mock_runner = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_runner, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto mel_buf, support::CreateTensorBuffer<float>({1, 128, 16}));
-            LITERT_ASSIGN_OR_RETURN(auto len_buf,
-                                    support::CreateTensorBuffer<int32_t>({1}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(mel_buf));
-            bufs.push_back(std::move(len_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_runner, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto out_buf, support::CreateTensorBuffer<float>({1, 2, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(out_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_runner, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [&](absl::string_view, absl::Span<const TensorBuffer> inputs,
-              absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
-                    absl::MakeSpan(&observed_mel_len, 1)));
-            std::vector<float> fake_out = {1.0f, 2.0f, 3.0f, 4.0f,
-                                           5.0f, 6.0f, 7.0f, 8.0f};
-            auto& out_buf = const_cast<TensorBuffer&>(outputs[0]);
-            LITERT_RETURN_IF_ERROR(
-                out_buf.Write<float>(absl::MakeConstSpan(fake_out)));
-            return absl::OkStatus();
-          });
+  auto mock_runner = MakeMockRunner(
+      {{ElementType::Float32, {1, 128, 16}}, {ElementType::Int32, {1}}},
+      {{ElementType::Float32, {1, 2, 4}}},
+      [&](absl::Span<const TensorBuffer> inputs,
+          absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        LITERT_RETURN_IF_ERROR(
+            const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
+                absl::MakeSpan(&observed_mel_len, 1)));
+        const std::vector<float> fake_out = {1.0f, 2.0f, 3.0f, 4.0f,
+                                             5.0f, 6.0f, 7.0f, 8.0f};
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]),
+                                fake_out);
+      });
 
   ASSERT_OK_AND_ASSIGN(
       auto audio_stage,
@@ -416,50 +450,23 @@ TEST(Lfm2AudioStageTest, CoalescesConsecutiveAudioChunksBitForBit) {
     ABSL_ASSIGN_OR_RETURN(auto fan_out,
                           Lfm2AudioInputFanOutStage::Create(&input_source));
     RunCapture capture;
-    auto mock_runner = std::make_unique<NiceMock<MockLiteRtRunner>>();
-    ON_CALL(*mock_runner, CreateInputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto mel_buf,
-                  support::CreateTensorBuffer<float>({1, 128, 32}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto len_buf, support::CreateTensorBuffer<int32_t>({1}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(mel_buf));
-              bufs.push_back(std::move(len_buf));
-              return bufs;
-            });
-    ON_CALL(*mock_runner, CreateOutputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto out_buf, support::CreateTensorBuffer<float>({1, 4, 4}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(out_buf));
-              return bufs;
-            });
-    ON_CALL(*mock_runner, Run(absl::string_view(""), _, _))
-        .WillByDefault(
-            [&](absl::string_view, absl::Span<const TensorBuffer> inputs,
-                absl::Span<const TensorBuffer> outputs) -> absl::Status {
-              ++capture.encoder_calls;
-              capture.mel_input.assign(128 * 32, 0.0f);
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(inputs[0]).Read<float>(
-                      absl::MakeSpan(capture.mel_input)));
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
-                      absl::MakeSpan(&capture.mel_len, 1)));
-              std::vector<float> out(16, 0.0f);
-              for (int i = 0; i < 16; ++i) {
-                out[i] = capture.mel_input[i * 128 + (i % 20)];
-              }
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(outputs[0])
-                      .Write<float>(absl::MakeConstSpan(out)));
-              return absl::OkStatus();
-            });
+    auto mock_runner = MakeMockRunner(
+        {{ElementType::Float32, {1, 128, 32}}, {ElementType::Int32, {1}}},
+        {{ElementType::Float32, {1, 4, 4}}},
+        [&](absl::Span<const TensorBuffer> inputs,
+            absl::Span<const TensorBuffer> outputs) -> absl::Status {
+          ++capture.encoder_calls;
+          ABSL_ASSIGN_OR_RETURN(capture.mel_input,
+                                ReadFloatVector(inputs[0], 128 * 32));
+          LITERT_RETURN_IF_ERROR(
+              const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
+                  absl::MakeSpan(&capture.mel_len, 1)));
+          std::vector<float> out(16, 0.0f);
+          for (int i = 0; i < 16; ++i) {
+            out[i] = capture.mel_input[i * 128 + (i % 20)];
+          }
+          return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), out);
+        });
 
     ABSL_ASSIGN_OR_RETURN(
         auto audio_stage,
@@ -512,43 +519,20 @@ TEST(Lfm2AudioStageTest,
                        Lfm2AudioInputFanOutStage::Create(&input_source));
 
   std::vector<int32_t> observed_mel_lens;
-  auto mock_runner = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_runner, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto mel_buf, support::CreateTensorBuffer<float>({1, 128, 32}));
-            LITERT_ASSIGN_OR_RETURN(auto len_buf,
-                                    support::CreateTensorBuffer<int32_t>({1}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(mel_buf));
-            bufs.push_back(std::move(len_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_runner, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto out_buf, support::CreateTensorBuffer<float>({1, 4, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(out_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_runner, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [&](absl::string_view, absl::Span<const TensorBuffer> inputs,
-              absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            int32_t mel_len = 0;
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
-                    absl::MakeSpan(&mel_len, 1)));
-            observed_mel_lens.push_back(mel_len);
-            std::vector<float> fake_out(16, 1.0f);
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(outputs[0])
-                    .Write<float>(absl::MakeConstSpan(fake_out)));
-            return absl::OkStatus();
-          });
+  auto mock_runner = MakeMockRunner(
+      {{ElementType::Float32, {1, 128, 32}}, {ElementType::Int32, {1}}},
+      {{ElementType::Float32, {1, 4, 4}}},
+      [&](absl::Span<const TensorBuffer> inputs,
+          absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        int32_t mel_len = 0;
+        LITERT_RETURN_IF_ERROR(
+            const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
+                absl::MakeSpan(&mel_len, 1)));
+        observed_mel_lens.push_back(mel_len);
+        const std::vector<float> fake_out(16, 1.0f);
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]),
+                                fake_out);
+      });
 
   ASSERT_OK_AND_ASSIGN(
       auto audio_stage,
@@ -613,41 +597,24 @@ TEST(Lfm2AudioStageTest,
 }
 
 std::shared_ptr<NiceMock<MockLiteRtRunner>> CreateMockTextEmbedderRunner(
-    int hidden_dim) {
-  auto mock_emb = std::make_shared<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_emb, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto in_buf, support::CreateTensorBuffer<int32_t>({1, 1}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(in_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_emb, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault([hidden_dim](absl::string_view)
-                         -> absl::StatusOr<std::vector<TensorBuffer>> {
-        LITERT_ASSIGN_OR_RETURN(
-            auto out_buf,
-            support::CreateTensorBuffer<float>({1, 1, hidden_dim}));
-        std::vector<TensorBuffer> bufs;
-        bufs.push_back(std::move(out_buf));
-        return bufs;
-      });
-  ON_CALL(*mock_emb, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [hidden_dim](absl::string_view, absl::Span<const TensorBuffer> inputs,
-                       absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            int32_t tok = 0;
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[0]).Read<int32_t>(
-                    absl::MakeSpan(&tok, 1)));
-            std::vector<float> emb(hidden_dim, static_cast<float>(tok) * 0.01f);
-            LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(outputs[0])
-                                       .Write<float>(absl::MakeConstSpan(emb)));
-            return absl::OkStatus();
-          });
-  return mock_emb;
+    int hidden_dim, int* call_count = nullptr) {
+  return std::shared_ptr<NiceMock<MockLiteRtRunner>>(MakeMockRunner(
+      {{ElementType::Int32, {1, 1}}},
+      {{ElementType::Float32, {1, 1, hidden_dim}}},
+      [hidden_dim, call_count](
+          absl::Span<const TensorBuffer> inputs,
+          absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        if (call_count != nullptr) {
+          ++(*call_count);
+        }
+        int32_t tok = 0;
+        LITERT_RETURN_IF_ERROR(
+            const_cast<TensorBuffer&>(inputs[0]).Read<int32_t>(
+                absl::MakeSpan(&tok, 1)));
+        const std::vector<float> emb(hidden_dim,
+                                     static_cast<float>(tok) * 0.01f);
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), emb);
+      }));
 }
 
 TEST(Lfm2AudioTextAndFrontendTest,
@@ -791,55 +758,18 @@ TEST(Lfm2AudioTextAndFrontendTest,
   auto text_embedder = CreateMockTextEmbedderRunner(config.llm_hidden_size);
 
   int frontend_embedder_calls = 0;
-  auto frontend_embedder = CreateMockTextEmbedderRunner(config.llm_hidden_size);
-  ON_CALL(*frontend_embedder, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [&](absl::string_view, absl::Span<const TensorBuffer> inputs,
-              absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            ++frontend_embedder_calls;
-            int32_t tok = 0;
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[0]).Read<int32_t>(
-                    absl::MakeSpan(&tok, 1)));
-            std::vector<float> emb(config.llm_hidden_size,
-                                   static_cast<float>(tok) * 0.01f);
-            LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(outputs[0])
-                                       .Write<float>(absl::MakeConstSpan(emb)));
-            return absl::OkStatus();
-          });
+  auto frontend_embedder = CreateMockTextEmbedderRunner(
+      config.llm_hidden_size, &frontend_embedder_calls);
 
-  auto mock_audio_runner = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_audio_runner, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto mel_buf, support::CreateTensorBuffer<float>({1, 128, 16}));
-            LITERT_ASSIGN_OR_RETURN(auto len_buf,
-                                    support::CreateTensorBuffer<int32_t>({1}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(mel_buf));
-            bufs.push_back(std::move(len_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_audio_runner, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto out_buf, support::CreateTensorBuffer<float>({1, 2, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(out_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_audio_runner, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [](absl::string_view, absl::Span<const TensorBuffer> /*inputs*/,
-             absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            std::vector<float> fake_out(8, 0.75f);
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(outputs[0])
-                    .Write<float>(absl::MakeConstSpan(fake_out)));
-            return absl::OkStatus();
-          });
+  auto mock_audio_runner = MakeMockRunner(
+      {{ElementType::Float32, {1, 128, 16}}, {ElementType::Int32, {1}}},
+      {{ElementType::Float32, {1, 2, 4}}},
+      [](absl::Span<const TensorBuffer> /*inputs*/,
+         absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        const std::vector<float> fake_out(8, 0.75f);
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]),
+                                fake_out);
+      });
 
   ASSERT_OK_AND_ASSIGN(auto text_stage,
                        Lfm2AudioTextStage::Create(
@@ -971,156 +901,74 @@ TEST(Lfm2AudioGenerationStageTest,
       });
 
   // Mock TTS projector (`depth_linear` + `audio_embedding`).
-  auto mock_proj = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_proj, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto h_buf, support::CreateTensorBuffer<float>({1, 1, 4}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto c_buf, support::CreateTensorBuffer<int32_t>({1, 8}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(h_buf));
-            bufs.push_back(std::move(c_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_proj, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto df_in, support::CreateTensorBuffer<float>({1, 8, 4}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto aud_emb, support::CreateTensorBuffer<float>({1, 1, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(df_in));
-            bufs.push_back(std::move(aud_emb));
-            return bufs;
-          });
-  ON_CALL(*mock_proj, Run(absl::string_view(""), _, _))
-      .WillByDefault([](absl::string_view,
-                        absl::Span<const TensorBuffer> inputs,
-                        absl::Span<const TensorBuffer> outputs)
-                         -> absl::Status {
-        std::vector<float> h(4, 0.0f);
+  auto mock_proj = MakeMockRunner(
+      {{ElementType::Float32, {1, 1, 4}}, {ElementType::Int32, {1, 8}}},
+      {{ElementType::Float32, {1, 8, 4}}, {ElementType::Float32, {1, 1, 4}}},
+      [](absl::Span<const TensorBuffer> inputs,
+         absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        ABSL_ASSIGN_OR_RETURN(std::vector<float> h,
+                              ReadFloatVector(inputs[0], 4));
         std::vector<int32_t> codes(8, 0);
-        LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(inputs[0]).Read<float>(
-            absl::MakeSpan(h)));
         LITERT_RETURN_IF_ERROR(
             const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
                 absl::MakeSpan(codes)));
-        std::vector<float> df_in(32, h[0]);
-        std::vector<float> aud_emb = {
+        const std::vector<float> df_in(32, h[0]);
+        const std::vector<float> aud_emb = {
             static_cast<float>(codes[0]), static_cast<float>(codes[1]),
             static_cast<float>(codes[2]), static_cast<float>(codes[7])};
-        LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(outputs[0])
-                                   .Write<float>(absl::MakeConstSpan(df_in)));
-        LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(outputs[1])
-                                   .Write<float>(absl::MakeConstSpan(aud_emb)));
-        return absl::OkStatus();
+        ABSL_RETURN_IF_ERROR(
+            WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), df_in));
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[1]), aud_emb);
       });
 
   // Mock 8-codebook Depthformer (`tts_decoder`).
-  auto mock_dec = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_dec, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto cond_buf, support::CreateTensorBuffer<float>({1, 1, 4}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto prev_buf, support::CreateTensorBuffer<int32_t>({1, 1}));
-            LITERT_ASSIGN_OR_RETURN(auto step_buf,
-                                    support::CreateTensorBuffer<int32_t>({1}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto kv_buf, support::CreateTensorBuffer<float>({1, 2, 8, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(cond_buf));
-            bufs.push_back(std::move(prev_buf));
-            bufs.push_back(std::move(step_buf));
-            bufs.push_back(std::move(kv_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_dec, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto logits_buf,
-                support::CreateTensorBuffer<float>({1, 1, 32}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto kv_buf, support::CreateTensorBuffer<float>({1, 2, 8, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(logits_buf));
-            bufs.push_back(std::move(kv_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_dec, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [](absl::string_view, absl::Span<const TensorBuffer> inputs,
-             absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            std::vector<float> cond(4, 0.0f);
-            int32_t step_idx = 0;
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[0]).Read<float>(
-                    absl::MakeSpan(cond)));
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[2]).Read<int32_t>(
-                    absl::MakeSpan(&step_idx, 1)));
-            std::vector<float> logits(32, -5.0f);
-            if (cond[0] > 0.5f) {
-              // Frame 0: emit code `10 + step_idx`, and also set `logits[31]`
-              // high on `step_idx > 0` to verify `Lfm2AudioGenerationStage`
-              // masks out `EOAudio` (`31`) on codebooks 1..7!
-              logits[10 + step_idx] = 10.0f;
-              if (step_idx > 0) {
-                logits[31] = 20.0f;
-              }
-            } else {
-              // Frame 1: emit `EOAudio` (`31`) at codebook 0.
-              logits[31] = 10.0f;
-            }
-            std::vector<float> kv(64, 0.0f);
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(outputs[0])
-                    .Write<float>(absl::MakeConstSpan(logits)));
-            LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(outputs[1])
-                                       .Write<float>(absl::MakeConstSpan(kv)));
-            return absl::OkStatus();
-          });
+  auto mock_dec = MakeMockRunner(
+      {{ElementType::Float32, {1, 1, 4}},
+       {ElementType::Int32, {1, 1}},
+       {ElementType::Int32, {1}},
+       {ElementType::Float32, {1, 2, 8, 4}}},
+      {{ElementType::Float32, {1, 1, 32}},
+       {ElementType::Float32, {1, 2, 8, 4}}},
+      [](absl::Span<const TensorBuffer> inputs,
+         absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        ABSL_ASSIGN_OR_RETURN(std::vector<float> cond,
+                              ReadFloatVector(inputs[0], 4));
+        int32_t step_idx = 0;
+        LITERT_RETURN_IF_ERROR(
+            const_cast<TensorBuffer&>(inputs[2]).Read<int32_t>(
+                absl::MakeSpan(&step_idx, 1)));
+        std::vector<float> logits(32, -5.0f);
+        if (cond[0] > 0.5f) {
+          // Frame 0: emit code `10 + step_idx`, and also set `logits[31]`
+          // high on `step_idx > 0` to verify `Lfm2AudioGenerationStage`
+          // masks out `EOAudio` (`31`) on codebooks 1..7!
+          logits[10 + step_idx] = 10.0f;
+          if (step_idx > 0) {
+            logits[31] = 20.0f;
+          }
+        } else {
+          // Frame 1: emit `EOAudio` (`31`) at codebook 0.
+          logits[31] = 10.0f;
+        }
+        const std::vector<float> kv(64, 0.0f);
+        ABSL_RETURN_IF_ERROR(
+            WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), logits));
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[1]), kv);
+      });
 
   // Mock LFM2AudioDetokenizer (`[1, 8, 2] -> [1, 32]`).
   std::vector<int32_t> observed_vocoder_codes;
-  auto mock_voc = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_voc, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto in_buf, support::CreateTensorBuffer<int32_t>({1, 8, 2}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(in_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_voc, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto out_buf, support::CreateTensorBuffer<float>({1, 32}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(out_buf));
-            return bufs;
-          });
-  ON_CALL(*mock_voc, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [&](absl::string_view, absl::Span<const TensorBuffer> inputs,
-              absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            observed_vocoder_codes.resize(16);
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[0]).Read<int32_t>(
-                    absl::MakeSpan(observed_vocoder_codes)));
-            std::vector<float> pcm_out(32, 0.25f);
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(outputs[0])
-                    .Write<float>(absl::MakeConstSpan(pcm_out)));
-            return absl::OkStatus();
-          });
+  auto mock_voc = MakeMockRunner(
+      {{ElementType::Int32, {1, 8, 2}}}, {{ElementType::Float32, {1, 32}}},
+      [&](absl::Span<const TensorBuffer> inputs,
+          absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        observed_vocoder_codes.resize(16);
+        LITERT_RETURN_IF_ERROR(
+            const_cast<TensorBuffer&>(inputs[0]).Read<int32_t>(
+                absl::MakeSpan(observed_vocoder_codes)));
+        const std::vector<float> pcm_out(32, 0.25f);
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), pcm_out);
+      });
 
   ASSERT_OK_AND_ASSIGN(
       auto gen_stage,
@@ -1208,31 +1056,9 @@ TEST(Lfm2AudioGenerationStageTest,
 
   // 1. tts_projector with wrong dtype on input[0] (Int32 instead of Float32).
   {
-    auto bad_proj = std::make_unique<NiceMock<MockLiteRtRunner>>();
-    ON_CALL(*bad_proj, CreateInputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto h, support::CreateTensorBuffer<int32_t>({1, 1, 4}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto c, support::CreateTensorBuffer<int32_t>({1, 8}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(h));
-              bufs.push_back(std::move(c));
-              return bufs;
-            });
-    ON_CALL(*bad_proj, CreateOutputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto df, support::CreateTensorBuffer<float>({1, 8, 4}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto emb, support::CreateTensorBuffer<float>({1, 1, 4}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(df));
-              bufs.push_back(std::move(emb));
-              return bufs;
-            });
+    auto bad_proj = MakeMockRunner(
+        {{ElementType::Int32, {1, 1, 4}}, {ElementType::Int32, {1, 8}}},
+        {{ElementType::Float32, {1, 8, 4}}, {ElementType::Float32, {1, 1, 4}}});
     EXPECT_THAT(Lfm2AudioGenerationStage::Create(
                     frontend.get(), tokenizer, llm, std::move(bad_proj),
                     /*tts_decoder_runner=*/nullptr,
@@ -1242,37 +1068,12 @@ TEST(Lfm2AudioGenerationStageTest,
 
   // 2. tts_decoder with mismatched kv_in vs kv_out shape.
   {
-    auto bad_dec = std::make_unique<NiceMock<MockLiteRtRunner>>();
-    ON_CALL(*bad_dec, CreateInputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto cond, support::CreateTensorBuffer<float>({1, 1, 4}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto prev, support::CreateTensorBuffer<int32_t>({1, 1}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto step, support::CreateTensorBuffer<int32_t>({1}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto kv, support::CreateTensorBuffer<float>({1, 2, 8, 4}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(cond));
-              bufs.push_back(std::move(prev));
-              bufs.push_back(std::move(step));
-              bufs.push_back(std::move(kv));
-              return bufs;
-            });
-    ON_CALL(*bad_dec, CreateOutputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto logits, support::CreateTensorBuffer<float>({1, 1, 32}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto kv, support::CreateTensorBuffer<float>({1, 2, 8, 8}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(logits));
-              bufs.push_back(std::move(kv));
-              return bufs;
-            });
+    auto bad_dec = MakeMockRunner({{ElementType::Float32, {1, 1, 4}},
+                                   {ElementType::Int32, {1, 1}},
+                                   {ElementType::Int32, {1}},
+                                   {ElementType::Float32, {1, 2, 8, 4}}},
+                                  {{ElementType::Float32, {1, 1, 32}},
+                                   {ElementType::Float32, {1, 2, 8, 8}}});
     EXPECT_THAT(Lfm2AudioGenerationStage::Create(
                     frontend.get(), tokenizer, llm,
                     /*tts_projector_runner=*/nullptr, std::move(bad_dec),
@@ -1282,25 +1083,8 @@ TEST(Lfm2AudioGenerationStageTest,
 
   // 3. audio_vocoder with Float32 input instead of Int32.
   {
-    auto bad_voc = std::make_unique<NiceMock<MockLiteRtRunner>>();
-    ON_CALL(*bad_voc, CreateInputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto in, support::CreateTensorBuffer<float>({1, 8, 2}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(in));
-              return bufs;
-            });
-    ON_CALL(*bad_voc, CreateOutputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto out, support::CreateTensorBuffer<float>({1, 32}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(out));
-              return bufs;
-            });
+    auto bad_voc = MakeMockRunner({{ElementType::Float32, {1, 8, 2}}},
+                                  {{ElementType::Float32, {1, 32}}});
     EXPECT_THAT(Lfm2AudioGenerationStage::Create(
                     frontend.get(), tokenizer, llm,
                     /*tts_projector_runner=*/nullptr,
@@ -1373,126 +1157,48 @@ TEST(Lfm2AudioGenerationStageTest,
   auto scripted_llm = std::make_shared<ScriptedLiteRtLmRunner>(
       config.llm_vocab_size, config.llm_hidden_size, std::move(steps));
 
-  auto mock_proj = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_proj, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto h, support::CreateTensorBuffer<float>({1, 1, 4}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto c, support::CreateTensorBuffer<int32_t>({1, 8}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(h));
-            bufs.push_back(std::move(c));
-            return bufs;
-          });
-  ON_CALL(*mock_proj, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto df, support::CreateTensorBuffer<float>({1, 8, 4}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto emb, support::CreateTensorBuffer<float>({1, 1, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(df));
-            bufs.push_back(std::move(emb));
-            return bufs;
-          });
-  ON_CALL(*mock_proj, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [](absl::string_view, absl::Span<const TensorBuffer> inputs,
-             absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            std::vector<int32_t> codes(8, 0);
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
-                    absl::MakeSpan(codes)));
-            std::vector<float> df_in(32, 1.0f);
-            std::vector<float> aud_emb(4, static_cast<float>(codes[0]));
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(outputs[0])
-                    .Write<float>(absl::MakeConstSpan(df_in)));
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(outputs[1])
-                    .Write<float>(absl::MakeConstSpan(aud_emb)));
-            return absl::OkStatus();
-          });
+  auto mock_proj = MakeMockRunner(
+      {{ElementType::Float32, {1, 1, 4}}, {ElementType::Int32, {1, 8}}},
+      {{ElementType::Float32, {1, 8, 4}}, {ElementType::Float32, {1, 1, 4}}},
+      [](absl::Span<const TensorBuffer> inputs,
+         absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        std::vector<int32_t> codes(8, 0);
+        LITERT_RETURN_IF_ERROR(
+            const_cast<TensorBuffer&>(inputs[1]).Read<int32_t>(
+                absl::MakeSpan(codes)));
+        const std::vector<float> df_in(32, 1.0f);
+        const std::vector<float> aud_emb(4, static_cast<float>(codes[0]));
+        ABSL_RETURN_IF_ERROR(
+            WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), df_in));
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[1]), aud_emb);
+      });
 
-  auto mock_dec = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_dec, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto cond, support::CreateTensorBuffer<float>({1, 1, 4}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto prev, support::CreateTensorBuffer<int32_t>({1, 1}));
-            LITERT_ASSIGN_OR_RETURN(auto step,
-                                    support::CreateTensorBuffer<int32_t>({1}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto kv, support::CreateTensorBuffer<float>({1, 2, 8, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(cond));
-            bufs.push_back(std::move(prev));
-            bufs.push_back(std::move(step));
-            bufs.push_back(std::move(kv));
-            return bufs;
-          });
-  ON_CALL(*mock_dec, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto logits, support::CreateTensorBuffer<float>({1, 1, 32}));
-            LITERT_ASSIGN_OR_RETURN(
-                auto kv, support::CreateTensorBuffer<float>({1, 2, 8, 4}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(logits));
-            bufs.push_back(std::move(kv));
-            return bufs;
-          });
-  ON_CALL(*mock_dec, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [](absl::string_view, absl::Span<const TensorBuffer> /*inputs*/,
-             absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            // Always emit valid code 5 (never natural EOAudio), forcing
-            // max_tts_tokens to terminate audio generation.
-            std::vector<float> logits(32, -5.0f);
-            logits[5] = 10.0f;
-            std::vector<float> kv(64, 0.0f);
-            LITERT_RETURN_IF_ERROR(
-                const_cast<TensorBuffer&>(outputs[0])
-                    .Write<float>(absl::MakeConstSpan(logits)));
-            LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(outputs[1])
-                                       .Write<float>(absl::MakeConstSpan(kv)));
-            return absl::OkStatus();
-          });
+  auto mock_dec = MakeMockRunner(
+      {{ElementType::Float32, {1, 1, 4}},
+       {ElementType::Int32, {1, 1}},
+       {ElementType::Int32, {1}},
+       {ElementType::Float32, {1, 2, 8, 4}}},
+      {{ElementType::Float32, {1, 1, 32}},
+       {ElementType::Float32, {1, 2, 8, 4}}},
+      [](absl::Span<const TensorBuffer> /*inputs*/,
+         absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        // Always emit valid code 5 (never natural EOAudio), forcing
+        // max_tts_tokens to terminate audio generation.
+        std::vector<float> logits(32, -5.0f);
+        logits[5] = 10.0f;
+        const std::vector<float> kv(64, 0.0f);
+        ABSL_RETURN_IF_ERROR(
+            WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), logits));
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[1]), kv);
+      });
 
-  auto mock_voc = std::make_unique<NiceMock<MockLiteRtRunner>>();
-  ON_CALL(*mock_voc, CreateInputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto in, support::CreateTensorBuffer<int32_t>({1, 8, 16}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(in));
-            return bufs;
-          });
-  ON_CALL(*mock_voc, CreateOutputBuffers(absl::string_view("")))
-      .WillByDefault(
-          [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-            LITERT_ASSIGN_OR_RETURN(
-                auto out, support::CreateTensorBuffer<float>({1, 64}));
-            std::vector<TensorBuffer> bufs;
-            bufs.push_back(std::move(out));
-            return bufs;
-          });
-  ON_CALL(*mock_voc, Run(absl::string_view(""), _, _))
-      .WillByDefault(
-          [](absl::string_view, absl::Span<const TensorBuffer> /*inputs*/,
-             absl::Span<const TensorBuffer> outputs) -> absl::Status {
-            std::vector<float> wav(64, 0.5f);
-            LITERT_RETURN_IF_ERROR(const_cast<TensorBuffer&>(outputs[0])
-                                       .Write<float>(absl::MakeConstSpan(wav)));
-            return absl::OkStatus();
-          });
+  auto mock_voc = MakeMockRunner(
+      {{ElementType::Int32, {1, 8, 16}}}, {{ElementType::Float32, {1, 64}}},
+      [](absl::Span<const TensorBuffer> /*inputs*/,
+         absl::Span<const TensorBuffer> outputs) -> absl::Status {
+        const std::vector<float> wav(64, 0.5f);
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), wav);
+      });
 
   ASSERT_OK_AND_ASSIGN(
       auto gen_stage,
@@ -1599,160 +1305,74 @@ TEST(Lfm2AudioGenerationStageTest,
     auto scripted_llm = std::make_shared<ScriptedLiteRtLmRunner>(
         config.llm_vocab_size, config.llm_hidden_size, std::move(steps));
 
-    auto mock_proj = std::make_unique<NiceMock<MockLiteRtRunner>>();
-    ON_CALL(*mock_proj, CreateInputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto h_buf, support::CreateTensorBuffer<float>({1, 1, 4}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto c_buf, support::CreateTensorBuffer<int32_t>({1, 8}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(h_buf));
-              bufs.push_back(std::move(c_buf));
-              return bufs;
-            });
-    ON_CALL(*mock_proj, CreateOutputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto df_in, support::CreateTensorBuffer<float>({1, 8, 4}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto aud_emb, support::CreateTensorBuffer<float>({1, 1, 4}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(df_in));
-              bufs.push_back(std::move(aud_emb));
-              return bufs;
-            });
-    ON_CALL(*mock_proj, Run(absl::string_view(""), _, _))
-        .WillByDefault(
-            [](absl::string_view, absl::Span<const TensorBuffer> inputs,
-               absl::Span<const TensorBuffer> outputs) -> absl::Status {
-              std::vector<float> h(4, 0.0f);
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(inputs[0]).Read<float>(
-                      absl::MakeSpan(h)));
-              std::vector<float> df_in(32, h[0]);
-              std::vector<float> aud_emb(4, 0.1f);
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(outputs[0])
-                      .Write<float>(absl::MakeConstSpan(df_in)));
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(outputs[1])
-                      .Write<float>(absl::MakeConstSpan(aud_emb)));
-              return absl::OkStatus();
-            });
+    auto mock_proj = MakeMockRunner(
+        {{ElementType::Float32, {1, 1, 4}}, {ElementType::Int32, {1, 8}}},
+        {{ElementType::Float32, {1, 8, 4}}, {ElementType::Float32, {1, 1, 4}}},
+        [](absl::Span<const TensorBuffer> inputs,
+           absl::Span<const TensorBuffer> outputs) -> absl::Status {
+          ABSL_ASSIGN_OR_RETURN(std::vector<float> h,
+                                ReadFloatVector(inputs[0], 4));
+          const std::vector<float> df_in(32, h[0]);
+          const std::vector<float> aud_emb(4, 0.1f);
+          ABSL_RETURN_IF_ERROR(
+              WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), df_in));
+          return WriteFloatVector(const_cast<TensorBuffer&>(outputs[1]),
+                                  aud_emb);
+        });
 
-    auto mock_dec = std::make_unique<NiceMock<MockLiteRtRunner>>();
-    ON_CALL(*mock_dec, CreateInputBuffers(absl::string_view("")))
-        .WillByDefault(
-            [](absl::string_view) -> absl::StatusOr<std::vector<TensorBuffer>> {
-              LITERT_ASSIGN_OR_RETURN(
-                  auto cond_buf, support::CreateTensorBuffer<float>({1, 1, 4}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto prev_buf, support::CreateTensorBuffer<int32_t>({1, 1}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto step_buf, support::CreateTensorBuffer<int32_t>({1}));
-              LITERT_ASSIGN_OR_RETURN(
-                  auto kv_buf,
-                  support::CreateTensorBuffer<float>({1, 2, 8, 4}));
-              std::vector<TensorBuffer> bufs;
-              bufs.push_back(std::move(cond_buf));
-              bufs.push_back(std::move(prev_buf));
-              bufs.push_back(std::move(step_buf));
-              bufs.push_back(std::move(kv_buf));
-              return bufs;
-            });
-    ON_CALL(*mock_dec, CreateOutputBuffers(absl::string_view("")))
-        .WillByDefault([](absl::string_view)
-                           -> absl::StatusOr<std::vector<TensorBuffer>> {
-          LITERT_ASSIGN_OR_RETURN(
-              auto logits_buf, support::CreateTensorBuffer<float>({1, 1, 64}));
-          LITERT_ASSIGN_OR_RETURN(
-              auto kv_buf, support::CreateTensorBuffer<float>({1, 2, 8, 4}));
-          std::vector<TensorBuffer> bufs;
-          bufs.push_back(std::move(logits_buf));
-          bufs.push_back(std::move(kv_buf));
-          return bufs;
+    auto mock_dec = MakeMockRunner(
+        {{ElementType::Float32, {1, 1, 4}},
+         {ElementType::Int32, {1, 1}},
+         {ElementType::Int32, {1}},
+         {ElementType::Float32, {1, 2, 8, 4}}},
+        {{ElementType::Float32, {1, 1, 64}},
+         {ElementType::Float32, {1, 2, 8, 4}}},
+        [](absl::Span<const TensorBuffer> inputs,
+           absl::Span<const TensorBuffer> outputs) -> absl::Status {
+          ABSL_ASSIGN_OR_RETURN(std::vector<float> cond,
+                                ReadFloatVector(inputs[0], 4));
+          std::vector<float> logits(64, -5.0f);
+          if (cond[0] > 0.0f) {
+            const int code = static_cast<int>(cond[0]) % 50;
+            logits[code] = 10.0f;
+          } else {
+            logits[63] = 10.0f;  // EOAudio = 63
+          }
+          const std::vector<float> kv(64, 0.0f);
+          ABSL_RETURN_IF_ERROR(
+              WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), logits));
+          return WriteFloatVector(const_cast<TensorBuffer&>(outputs[1]), kv);
         });
-    ON_CALL(*mock_dec, Run(absl::string_view(""), _, _))
-        .WillByDefault(
-            [](absl::string_view, absl::Span<const TensorBuffer> inputs,
-               absl::Span<const TensorBuffer> outputs) -> absl::Status {
-              std::vector<float> cond(4, 0.0f);
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(inputs[0]).Read<float>(
-                      absl::MakeSpan(cond)));
-              std::vector<float> logits(64, -5.0f);
-              if (cond[0] > 0.0f) {
-                const int code = static_cast<int>(cond[0]) % 50;
-                logits[code] = 10.0f;
-              } else {
-                logits[63] = 10.0f;  // EOAudio = 63
-              }
-              std::vector<float> kv(64, 0.0f);
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(outputs[0])
-                      .Write<float>(absl::MakeConstSpan(logits)));
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(outputs[1])
-                      .Write<float>(absl::MakeConstSpan(kv)));
-              return absl::OkStatus();
-            });
 
-    auto mock_voc = std::make_unique<NiceMock<MockLiteRtRunner>>();
-    ON_CALL(*mock_voc, CreateInputBuffers(absl::string_view("")))
-        .WillByDefault([chunk_frames](absl::string_view)
-                           -> absl::StatusOr<std::vector<TensorBuffer>> {
-          LITERT_ASSIGN_OR_RETURN(
-              auto in_buf,
-              support::CreateTensorBuffer<int32_t>({1, 8, chunk_frames}));
-          std::vector<TensorBuffer> bufs;
-          bufs.push_back(std::move(in_buf));
-          return bufs;
-        });
-    ON_CALL(*mock_voc, CreateOutputBuffers(absl::string_view("")))
-        .WillByDefault([chunk_frames](absl::string_view)
-                           -> absl::StatusOr<std::vector<TensorBuffer>> {
-          LITERT_ASSIGN_OR_RETURN(auto out_buf,
-                                  support::CreateTensorBuffer<float>(
-                                      {1, chunk_frames * kSamplesPerFrame}));
-          std::vector<TensorBuffer> bufs;
-          bufs.push_back(std::move(out_buf));
-          return bufs;
-        });
-    ON_CALL(*mock_voc, Run(absl::string_view(""), _, _))
-        .WillByDefault(
-            [chunk_frames](
-                absl::string_view, absl::Span<const TensorBuffer> inputs,
-                absl::Span<const TensorBuffer> outputs) -> absl::Status {
-              std::vector<int32_t> codes(8 * chunk_frames, -1);
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(inputs[0]).Read<int32_t>(
-                      absl::MakeSpan(codes)));
-              // Causal receptive field of 18 left frames + 1 right ISTFT frame
-              // (ignoring -1 padded slots).
-              std::vector<float> pcm(chunk_frames * kSamplesPerFrame, 0.0f);
-              for (int t = 0; t < chunk_frames; ++t) {
-                if (codes[t] < 0) continue;
-                float acc = 0.0f;
-                for (int d = -18; d <= 1; ++d) {
-                  const int idx = t + d;
-                  if (idx >= 0 && idx < chunk_frames && codes[idx] >= 0) {
-                    acc += static_cast<float>(codes[idx] + 1) *
-                           static_cast<float>(20 - std::abs(d)) * 0.01f;
-                  }
-                }
-                for (int s = 0; s < kSamplesPerFrame; ++s) {
-                  pcm[t * kSamplesPerFrame + s] =
-                      acc + static_cast<float>(s) * 0.001f;
-                }
+    auto mock_voc = MakeMockRunner(
+        {{ElementType::Int32, {1, 8, chunk_frames}}},
+        {{ElementType::Float32, {1, chunk_frames * kSamplesPerFrame}}},
+        [chunk_frames](absl::Span<const TensorBuffer> inputs,
+                       absl::Span<const TensorBuffer> outputs) -> absl::Status {
+          std::vector<int32_t> codes(8 * chunk_frames, -1);
+          LITERT_RETURN_IF_ERROR(
+              const_cast<TensorBuffer&>(inputs[0]).Read<int32_t>(
+                  absl::MakeSpan(codes)));
+          // Causal receptive field of 18 left frames + 1 right ISTFT frame
+          // (ignoring -1 padded slots).
+          std::vector<float> pcm(chunk_frames * kSamplesPerFrame, 0.0f);
+          for (int t = 0; t < chunk_frames; ++t) {
+            if (codes[t] < 0) continue;
+            float acc = 0.0f;
+            for (int d = -18; d <= 1; ++d) {
+              const int idx = t + d;
+              if (idx >= 0 && idx < chunk_frames && codes[idx] >= 0) {
+                acc += static_cast<float>(codes[idx] + 1) *
+                       static_cast<float>(20 - std::abs(d)) * 0.01f;
               }
-              LITERT_RETURN_IF_ERROR(
-                  const_cast<TensorBuffer&>(outputs[0])
-                      .Write<float>(absl::MakeConstSpan(pcm)));
-              return absl::OkStatus();
-            });
+            }
+            for (int s = 0; s < kSamplesPerFrame; ++s) {
+              pcm[t * kSamplesPerFrame + s] =
+                  acc + static_cast<float>(s) * 0.001f;
+            }
+          }
+          return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]), pcm);
+        });
 
     ABSL_ASSIGN_OR_RETURN(
         auto gen_stage,

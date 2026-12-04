@@ -16,19 +16,17 @@
 
 #include <array>
 #include <cstddef>
+#include <initializer_list>
 #include <memory>
-#include <string>
 #include <utility>
 #include <vector>
 
 #include "models/omnigen/omnigen2/runner/denoiser_stage.h"
 #include "models/omnigen/omnigen2/runner/omnigen2_model_config.h"
-#include "models/omnigen/omnigen2/runner/text_encoder_stage.h"
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
@@ -40,6 +38,8 @@
 #include "omni/base/stage.h"
 #include "omni/text2image/io_types.h"
 #include "omni/text2image/prompt_source.h"
+#include "omni/text2image/text2image_math.h"
+#include "omni/text2image/text_encoder_stage.h"
 #include "omni/text2image/vae_decoder_stage.h"
 #include "runtime/components/model_resources.h"
 #include "runtime/executor/executor_settings_base.h"
@@ -66,75 +66,54 @@ constexpr std::array<absl::string_view, 2> kExtraMainBlockSectionNames = {
     kSectionDitSingleBlock5,
 };
 
-ModelOptions MakeModelOptions(absl::string_view model_dir,
-                              absl::string_view cache_dir, lm::Backend backend,
-                              int num_threads) {
-  ModelOptions options;
-  options.model_dir = model_dir;
-  options.cache_dir = cache_dir;
-  options.backend = backend;
-  options.num_threads = num_threads;
-  options.force_fp32_on_gpu = true;
-  return options;
-}
+absl::Status BuildDitRunnersAndIndices(
+    const ModelResources& resources, OmniGen2DenoiserStage::Runners& runners,
+    OmniGen2DenoiserStage::InputIndices& indices) {
+  auto bind_runner =
+      [&](absl::string_view key, std::unique_ptr<LiteRtRunner>& out_runner,
+          std::initializer_list<std::pair<absl::string_view, size_t*>> args)
+      -> absl::Status {
+    ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> model,
+                          resources.GetCompiledModel(key));
+    size_t pos = 0;
+    for (const auto& [fallback, target] : args) {
+      ABSL_ASSIGN_OR_RETURN(
+          *target, ResolveSignatureArgInputIndex(*model, pos++, fallback));
+    }
+    out_runner = std::make_unique<LiteRtRunnerImpl>(model.get());
+    return absl::OkStatus();
+  };
 
-absl::StatusOr<size_t> ResolveSignatureArgInputIndex(
-    const CompiledModel& model, size_t arg_index,
-    absl::string_view fallback_name = "") {
-  const std::string exact_arg = absl::StrCat("args_", arg_index);
-  const std::string suffixed_arg = absl::StrCat("_", exact_arg);
-  const std::string prefixed_arg = absl::StrCat("args_", arg_index, ":");
-  auto names_res = model.GetSignatureInputNames();
-  if (names_res.HasValue()) {
-    const auto& names = *names_res;
-    for (size_t i = 0; i < names.size(); ++i) {
-      if (names[i] == exact_arg || absl::EndsWith(names[i], suffixed_arg) ||
-          absl::StrContains(names[i], prefixed_arg)) {
-        return i;
-      }
-    }
-    if (!fallback_name.empty()) {
-      for (size_t i = 0; i < names.size(); ++i) {
-        if (names[i] == fallback_name) {
-          return i;
-        }
-      }
-    }
-    if (arg_index < names.size()) {
-      return arg_index;
-    }
-    return absl::NotFoundError(absl::StrCat(
-        "Input argument ", exact_arg, " exceeds model signature input count (",
-        names.size(), ")."));
+  ABSL_RETURN_IF_ERROR(bind_runner("omnigen2_dit_cap_embedder",
+                                   runners.cap_embedder,
+                                   {{"cap_feats", &indices.cap_embedder.cap}}));
+  ABSL_RETURN_IF_ERROR(bind_runner("omnigen2_dit_context_refiner",
+                                   runners.context_refiner,
+                                   {{"cap", &indices.context_refiner.cap},
+                                    {"cos", &indices.context_refiner.cos},
+                                    {"sin", &indices.context_refiner.sin},
+                                    {"mask", &indices.context_refiner.mask}}));
+  ABSL_RETURN_IF_ERROR(bind_runner(
+      "omnigen2_dit_x_embedder", runners.x_embedder,
+      {{"x", &indices.x_embedder.x}, {"t", &indices.x_embedder.t}}));
+  ABSL_RETURN_IF_ERROR(bind_runner("omnigen2_dit_noise_refiner",
+                                   runners.noise_refiner,
+                                   {{"x", &indices.noise_refiner.x},
+                                    {"cos", &indices.noise_refiner.cos},
+                                    {"sin", &indices.noise_refiner.sin},
+                                    {"temb", &indices.noise_refiner.temb}}));
+  for (size_t i = 0; i < kNumMainBlockShards; ++i) {
+    ABSL_RETURN_IF_ERROR(bind_runner(absl::StrCat("omnigen2_dit_main_", i),
+                                     runners.main_blocks[i],
+                                     {{"joint", &indices.main_blocks[i].joint},
+                                      {"cos", &indices.main_blocks[i].cos},
+                                      {"sin", &indices.main_blocks[i].sin},
+                                      {"mask", &indices.main_blocks[i].mask},
+                                      {"temb", &indices.main_blocks[i].temb}}));
   }
-  return arg_index;
-}
-
-absl::Status RegisterCompiledModelFromTfLiteSection(
-    ::litert::Environment& env, lm::ModelResources& lm_resources,
-    const ModelOptions& options,
-    lm::proto::Text2ImageMetadata::TfLiteModelType model_type,
-    absl::string_view resource_name, ModelResources& resources) {
-  ABSL_ASSIGN_OR_RETURN(absl::string_view buffer,
-                        lm_resources.GetTFLiteModelBuffer(model_type));
-  ABSL_ASSIGN_OR_RETURN(
-      CompiledModel compiled,
-      CreateCompiledModelFromBuffer(env, options, buffer, resource_name));
-  return resources.AddCompiledModel(
-      resource_name, std::make_shared<CompiledModel>(std::move(compiled)));
-}
-
-absl::Status RegisterCompiledModelFromGenericBinarySection(
-    ::litert::Environment& env, lm::ModelResources& lm_resources,
-    const ModelOptions& options, absl::string_view section_name,
-    absl::string_view resource_name, ModelResources& resources) {
-  ABSL_ASSIGN_OR_RETURN(absl::string_view buffer,
-                        lm_resources.GetGenericBinaryDataBuffer(section_name));
-  ABSL_ASSIGN_OR_RETURN(
-      CompiledModel compiled,
-      CreateCompiledModelFromBuffer(env, options, buffer, resource_name));
-  return resources.AddCompiledModel(
-      resource_name, std::make_shared<CompiledModel>(std::move(compiled)));
+  return bind_runner("omnigen2_dit_final", runners.final_stage,
+                     {{"joint", &indices.final_stage.joint},
+                      {"temb", &indices.final_stage.temb}});
 }
 
 }  // namespace
@@ -149,73 +128,52 @@ absl::StatusOr<ModelResources> CreateOmniGen2Resources(
     return absl::InvalidArgumentError("OmniGen2 Environment must not be null.");
   }
 
-  if (lm_resources == nullptr) {
-    if (model_path.empty()) {
-      return absl::NotFoundError(
-          "No .litertlm model container provided for OmniGen2.");
-    }
-    const std::string litertlm_path = ResolveLitertLmPath(model_path);
-    if (litertlm_path.empty()) {
-      return absl::NotFoundError(
-          absl::StrCat("No .litertlm model container found in: ", model_path));
-    }
-    ABSL_ASSIGN_OR_RETURN(lm_resources, CreateLmModelResources(litertlm_path));
-  }
+  ABSL_ASSIGN_OR_RETURN(lm_resources,
+                        ResolveOrOpenLmResources(
+                            model_path, std::move(lm_resources), "OmniGen2"));
 
   ModelResources resources(env);
   resources.SetLmModelResources(lm_resources);
 
-  const lm::Backend textenc_backend = config.textenc_backend.value_or(backend);
-  const lm::Backend dit_backend = config.dit_backend.value_or(backend);
-  const lm::Backend vae_backend = config.vae_backend.value_or(backend);
+  const ModelOptions textenc_options = MakeModelOptions(
+      model_path, cache_dir, config.textenc_backend.value_or(backend),
+      num_threads, /*force_fp32_on_gpu=*/true);
+  const ModelOptions dit_options = MakeModelOptions(
+      model_path, cache_dir, config.dit_backend.value_or(backend), num_threads,
+      /*force_fp32_on_gpu=*/true);
+  const ModelOptions vae_options = MakeModelOptions(
+      model_path, cache_dir, config.vae_backend.value_or(backend), num_threads,
+      /*force_fp32_on_gpu=*/true);
 
-  ModelOptions textenc_options =
-      MakeModelOptions(model_path, cache_dir, textenc_backend, num_threads);
-  ModelOptions dit_options =
-      MakeModelOptions(model_path, cache_dir, dit_backend, num_threads);
-  ModelOptions vae_options =
-      MakeModelOptions(model_path, cache_dir, vae_backend, num_threads);
-
-  ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromTfLiteSection(
-      *env, *lm_resources, textenc_options,
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
+      *env, lm_resources, textenc_options,
       lm::proto::Text2ImageMetadata::TF_LITE_TEXT_ENCODER, "omnigen2_textenc",
       resources));
-
-  ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromGenericBinarySection(
-      *env, *lm_resources, dit_options, kSectionDitCapEmbedder,
-      "omnigen2_dit_cap_embedder", resources));
-
-  ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromGenericBinarySection(
-      *env, *lm_resources, dit_options, kSectionDitContextRefiner,
-      "omnigen2_dit_context_refiner", resources));
-
-  ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromGenericBinarySection(
-      *env, *lm_resources, dit_options, kSectionDitXEmbedder,
-      "omnigen2_dit_x_embedder", resources));
-
-  ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromGenericBinarySection(
-      *env, *lm_resources, dit_options, kSectionDitNoiseRefiner,
-      "omnigen2_dit_noise_refiner", resources));
-
-  for (size_t i = 0; i < kStandardMainBlockTypes.size(); ++i) {
-    ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromTfLiteSection(
-        *env, *lm_resources, dit_options, kStandardMainBlockTypes[i],
-        absl::StrCat("omnigen2_dit_main_", i), resources));
+  for (const auto& [section, key] : {
+           std::pair{kSectionDitCapEmbedder, "omnigen2_dit_cap_embedder"},
+           std::pair{kSectionDitContextRefiner, "omnigen2_dit_context_refiner"},
+           std::pair{kSectionDitXEmbedder, "omnigen2_dit_x_embedder"},
+           std::pair{kSectionDitNoiseRefiner, "omnigen2_dit_noise_refiner"},
+       }) {
+    ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinarySection(
+        *env, lm_resources, dit_options, section, key, resources));
   }
+  ABSL_RETURN_IF_ERROR(CompileIndexedTfLiteSections<
+                       lm::proto::Text2ImageMetadata::TfLiteModelType>(
+      *env, lm_resources, dit_options, kStandardMainBlockTypes,
+      "omnigen2_dit_main_", resources));
   for (size_t i = 0; i < kExtraMainBlockSectionNames.size(); ++i) {
-    const size_t shard_idx = kStandardMainBlockTypes.size() + i;
-    ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromGenericBinarySection(
-        *env, *lm_resources, dit_options, kExtraMainBlockSectionNames[i],
-        absl::StrCat("omnigen2_dit_main_", shard_idx), resources));
+    ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinarySection(
+        *env, lm_resources, dit_options, kExtraMainBlockSectionNames[i],
+        absl::StrCat("omnigen2_dit_main_", kStandardMainBlockTypes.size() + i),
+        resources));
   }
-
-  ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromTfLiteSection(
-      *env, *lm_resources, dit_options,
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
+      *env, lm_resources, dit_options,
       lm::proto::Text2ImageMetadata::TF_LITE_DIFFUSION_TRANSFORMER_FINAL,
       "omnigen2_dit_final", resources));
-
-  ABSL_RETURN_IF_ERROR(RegisterCompiledModelFromTfLiteSection(
-      *env, *lm_resources, vae_options,
+  ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
+      *env, lm_resources, vae_options,
       lm::proto::Text2ImageMetadata::TF_LITE_IMAGE_DECODER, "omnigen2_vae",
       resources));
 
@@ -245,9 +203,9 @@ absl::StatusOr<std::unique_ptr<VaeDecoderStage>> CreateOmniGen2VaeDecoderStage(
        vae_shift_factor =
            config.vae_shift_factor](const DenoisedLatents& denoised)
           -> absl::StatusOr<std::vector<float>> {
-        return UnpackAndScaleOmniGen2Latents(
-            denoised.packed_latents, in_channels, latent_dim, latent_dim,
-            patch_size, vae_scaling_factor, vae_shift_factor);
+        return UnpackPatchLatents(denoised.packed_latents, in_channels,
+                                  latent_dim, latent_dim, patch_size,
+                                  vae_scaling_factor, vae_shift_factor);
       });
 }
 
@@ -279,7 +237,7 @@ absl::StatusOr<Stage<Output>* absl_nonnull> CreateOmniGen2Components(
 
   ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> textenc_model,
                         resources->GetCompiledModel("omnigen2_textenc"));
-  OmniGen2TextEncoderStage::Config textenc_config;
+  TextEncoderStage::Config textenc_config;
   textenc_config.seq_len = config.seq_len;
   textenc_config.pad_token_id = ResolveOmniGen2PadTokenId(tokenizer.get());
   textenc_config.prompt_prefix = "user\n";
@@ -297,98 +255,15 @@ absl::StatusOr<Stage<Output>* absl_nonnull> CreateOmniGen2Components(
 
   ABSL_ASSIGN_OR_RETURN(
       auto text_encoder,
-      OmniGen2TextEncoderStage::Create(
+      TextEncoderStage::Create(
           prompt_source.get(), std::move(tokenizer),
           std::make_unique<LiteRtRunnerImpl>(textenc_model.get()),
           textenc_config));
 
   OmniGen2DenoiserStage::Runners dit_runners;
   OmniGen2DenoiserStage::InputIndices dit_indices;
-
-  ABSL_ASSIGN_OR_RETURN(
-      std::shared_ptr<CompiledModel> cap_emb_model,
-      resources->GetCompiledModel("omnigen2_dit_cap_embedder"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.cap_embedder.cap,
-      ResolveSignatureArgInputIndex(*cap_emb_model, 0, "cap_feats"));
-  dit_runners.cap_embedder =
-      std::make_unique<LiteRtRunnerImpl>(cap_emb_model.get());
-
-  ABSL_ASSIGN_OR_RETURN(
-      std::shared_ptr<CompiledModel> ctx_ref_model,
-      resources->GetCompiledModel("omnigen2_dit_context_refiner"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.context_refiner.cap,
-      ResolveSignatureArgInputIndex(*ctx_ref_model, 0, "cap"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.context_refiner.cos,
-      ResolveSignatureArgInputIndex(*ctx_ref_model, 1, "cos"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.context_refiner.sin,
-      ResolveSignatureArgInputIndex(*ctx_ref_model, 2, "sin"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.context_refiner.mask,
-      ResolveSignatureArgInputIndex(*ctx_ref_model, 3, "mask"));
-  dit_runners.context_refiner =
-      std::make_unique<LiteRtRunnerImpl>(ctx_ref_model.get());
-
-  ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> x_emb_model,
-                        resources->GetCompiledModel("omnigen2_dit_x_embedder"));
-  ABSL_ASSIGN_OR_RETURN(dit_indices.x_embedder.x,
-                        ResolveSignatureArgInputIndex(*x_emb_model, 0, "x"));
-  ABSL_ASSIGN_OR_RETURN(dit_indices.x_embedder.t,
-                        ResolveSignatureArgInputIndex(*x_emb_model, 1, "t"));
-  dit_runners.x_embedder =
-      std::make_unique<LiteRtRunnerImpl>(x_emb_model.get());
-
-  ABSL_ASSIGN_OR_RETURN(
-      std::shared_ptr<CompiledModel> noise_ref_model,
-      resources->GetCompiledModel("omnigen2_dit_noise_refiner"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.noise_refiner.x,
-      ResolveSignatureArgInputIndex(*noise_ref_model, 0, "x"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.noise_refiner.cos,
-      ResolveSignatureArgInputIndex(*noise_ref_model, 1, "cos"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.noise_refiner.sin,
-      ResolveSignatureArgInputIndex(*noise_ref_model, 2, "sin"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.noise_refiner.temb,
-      ResolveSignatureArgInputIndex(*noise_ref_model, 3, "temb"));
-  dit_runners.noise_refiner =
-      std::make_unique<LiteRtRunnerImpl>(noise_ref_model.get());
-
-  for (size_t i = 0; i < kNumMainBlockShards; ++i) {
-    ABSL_ASSIGN_OR_RETURN(
-        std::shared_ptr<CompiledModel> main_model,
-        resources->GetCompiledModel(absl::StrCat("omnigen2_dit_main_", i)));
-    ABSL_ASSIGN_OR_RETURN(
-        dit_indices.main_blocks[i].joint,
-        ResolveSignatureArgInputIndex(*main_model, 0, "joint"));
-    ABSL_ASSIGN_OR_RETURN(dit_indices.main_blocks[i].cos,
-                          ResolveSignatureArgInputIndex(*main_model, 1, "cos"));
-    ABSL_ASSIGN_OR_RETURN(dit_indices.main_blocks[i].sin,
-                          ResolveSignatureArgInputIndex(*main_model, 2, "sin"));
-    ABSL_ASSIGN_OR_RETURN(
-        dit_indices.main_blocks[i].mask,
-        ResolveSignatureArgInputIndex(*main_model, 3, "mask"));
-    ABSL_ASSIGN_OR_RETURN(
-        dit_indices.main_blocks[i].temb,
-        ResolveSignatureArgInputIndex(*main_model, 4, "temb"));
-    dit_runners.main_blocks[i] =
-        std::make_unique<LiteRtRunnerImpl>(main_model.get());
-  }
-
-  ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> final_model,
-                        resources->GetCompiledModel("omnigen2_dit_final"));
-  ABSL_ASSIGN_OR_RETURN(
-      dit_indices.final_stage.joint,
-      ResolveSignatureArgInputIndex(*final_model, 0, "joint"));
-  ABSL_ASSIGN_OR_RETURN(dit_indices.final_stage.temb,
-                        ResolveSignatureArgInputIndex(*final_model, 1, "temb"));
-  dit_runners.final_stage =
-      std::make_unique<LiteRtRunnerImpl>(final_model.get());
+  ABSL_RETURN_IF_ERROR(
+      BuildDitRunnersAndIndices(*resources, dit_runners, dit_indices));
 
   ABSL_ASSIGN_OR_RETURN(
       auto denoiser,

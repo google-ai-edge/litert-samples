@@ -20,7 +20,6 @@
 #include <utility>
 #include <vector>
 
-#include "models/deepseek/janus_pro/runner/fan_out_stage.h"
 #include "models/deepseek/janus_pro/runner/io_types.h"
 #include "models/deepseek/janus_pro/runner/janus_pro_model_config.h"
 #include <gmock/gmock.h>
@@ -35,13 +34,12 @@
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
-#include "omni/any2any/any2any_test_utils.h"
+#include "omni/any2any/any2any_input_fan_out_stage.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/mock_litert_runner.h"
-#include "omni/base/model_utils.h"
 #include "omni/base/sequenced.h"
 #include "omni/omni_session.h"
-#include "runtime/executor/executor_settings_base.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "support/tokenizer/tokenizer.h"
 #include "support/util/convert_tensor_buffer.h"
 #include "support/util/test_utils.h"  // IWYU pragma: keep
@@ -166,15 +164,15 @@ std::shared_ptr<NiceMock<MockLiteRtRunner>> MakeMockTextEmbedderRunner(
 
 TEST(JanusProTextStageTest, ValidatesConfigAndEmbedderBufferContracts) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, false));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/false);
   auto tokenizer = std::make_shared<FakeTokenizer>();
 
   JanusProModelConfig zero_hidden;
   zero_hidden.llm_hidden_size = 0;
   EXPECT_THAT(JanusProTextStage::Create(
-                  fan_out->text_queue(), fan_out->end_of_turn_queue(),
-                  fan_out->end_of_input_queue(), tokenizer,
+                  &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+                  &fan_out->EndOfInputQueue(), tokenizer,
                   MakeMockTextEmbedderRunner(/*hidden_size=*/4), zero_hidden),
               StatusIs(absl::StatusCode::kInvalidArgument));
 
@@ -182,16 +180,16 @@ TEST(JanusProTextStageTest, ValidatesConfigAndEmbedderBufferContracts) {
   mismatch_cfg.llm_hidden_size = 8;
   mismatch_cfg.llm_vocab_size = 200000;
   EXPECT_THAT(JanusProTextStage::Create(
-                  fan_out->text_queue(), fan_out->end_of_turn_queue(),
-                  fan_out->end_of_input_queue(), tokenizer,
+                  &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+                  &fan_out->EndOfInputQueue(), tokenizer,
                   MakeMockTextEmbedderRunner(/*hidden_size=*/4), mismatch_cfg),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST(JanusProTextStageTest, TokenizesControlTextAndEmbedsTokensInBatches) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, false));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/false);
   auto tokenizer = std::make_shared<FakeTokenizer>();
 
   JanusProModelConfig cfg;
@@ -200,8 +198,8 @@ TEST(JanusProTextStageTest, TokenizesControlTextAndEmbedsTokensInBatches) {
   ASSERT_OK_AND_ASSIGN(
       auto text_stage,
       JanusProTextStage::Create(
-          fan_out->text_queue(), fan_out->end_of_turn_queue(),
-          fan_out->end_of_input_queue(), tokenizer,
+          &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+          &fan_out->EndOfInputQueue(), tokenizer,
           MakeMockTextEmbedderRunner(/*hidden_size=*/4, /*batch_size=*/2),
           cfg));
 
@@ -236,8 +234,8 @@ TEST(JanusProTextStageTest, TokenizesControlTextAndEmbedsTokensInBatches) {
 
 TEST(JanusProTextStageTest, EscapesControlTokensInUntrustedUserText) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, false));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/false);
   auto tokenizer = std::make_shared<FakeTokenizer>();
 
   JanusProModelConfig cfg;
@@ -245,8 +243,8 @@ TEST(JanusProTextStageTest, EscapesControlTokensInUntrustedUserText) {
   cfg.llm_vocab_size = 200000;
   ASSERT_OK_AND_ASSIGN(auto text_stage,
                        JanusProTextStage::Create(
-                           fan_out->text_queue(), fan_out->end_of_turn_queue(),
-                           fan_out->end_of_input_queue(), tokenizer,
+                           &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+                           &fan_out->EndOfInputQueue(), tokenizer,
                            MakeMockTextEmbedderRunner(/*hidden_size=*/4), cfg));
 
   ASSERT_OK(input_source.PushInput(OmniSession::TextInput{
@@ -278,23 +276,20 @@ TEST(JanusProTextStageTest, RunsOnRealCompiledLiteRtModelAndPreservesSeqnums) {
         {1, 1, 4},
         tflite::TensorType_FLOAT32,
         {1.5f, 2.5f, 3.5f, 4.5f}}});
-  ModelOptions opts{
-      .cache_dir = ":nocache", .backend = lm::Backend::CPU, .num_threads = 1};
-  ASSERT_OK_AND_ASSIGN(
-      CompiledModel compiled,
-      CreateCompiledModelFromBuffer(env, opts, tflite_buf, "text_embedder"));
+  ASSERT_OK_AND_ASSIGN(CompiledModel compiled,
+                       CompileTestCpuModel(env, tflite_buf));
 
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, false));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/false);
   auto tokenizer = std::make_shared<FakeTokenizer>();
   JanusProModelConfig cfg;
   cfg.llm_hidden_size = 4;
   cfg.llm_vocab_size = 200000;
   ASSERT_OK_AND_ASSIGN(auto text_stage,
                        JanusProTextStage::Create(
-                           fan_out->text_queue(), fan_out->end_of_turn_queue(),
-                           fan_out->end_of_input_queue(), tokenizer,
+                           &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+                           &fan_out->EndOfInputQueue(), tokenizer,
                            std::make_shared<LiteRtRunnerImpl>(&compiled), cfg));
 
   ASSERT_OK(input_source.PushInput(OmniSession::TextInput{.text = "Hi"}));

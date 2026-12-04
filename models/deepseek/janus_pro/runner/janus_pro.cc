@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -63,26 +62,12 @@ constexpr absl::string_view kModelNames[] = {
     "deepseek-ai/janus-pro-7b",
 };
 
-absl::StatusOr<lm::proto::Any2AnyMetadata> ResolveMetadata(
-    const MessageLite* absl_nullable metadata) {
-  lm::proto::Any2AnyMetadata resolved = ResolveAny2AnyMetadata(metadata);
-  ABSL_RETURN_IF_ERROR(EnsureDefaultCustomModel<lm::proto::JanusPro>(
-      *resolved.mutable_any2any_model_type()));
-  return resolved;
-}
-
-absl::Status PopulateJanusProConfigFromProto(
-    const lm::proto::Any2AnyMetadata& metadata, JanusProModelConfig& config) {
+void PopulateJanusProConfigFromProto(const lm::proto::Any2AnyMetadata& metadata,
+                                     const lm::proto::JanusPro& proto,
+                                     JanusProModelConfig& config) {
   if (metadata.has_system_prompt() && !metadata.system_prompt().empty()) {
     config.system_prompt = metadata.system_prompt();
   }
-  ABSL_ASSIGN_OR_RETURN(
-      std::optional<lm::proto::JanusPro> maybe_proto,
-      UnpackCustomModel<lm::proto::JanusPro>(metadata.any2any_model_type()));
-  if (!maybe_proto.has_value()) {
-    return absl::OkStatus();
-  }
-  const lm::proto::JanusPro& proto = *maybe_proto;
   if (proto.has_llm_hidden_size() && proto.llm_hidden_size() > 0) {
     config.llm_hidden_size = proto.llm_hidden_size();
   }
@@ -116,7 +101,6 @@ absl::Status PopulateJanusProConfigFromProto(
   if (proto.has_max_new_tokens() && proto.max_new_tokens() > 0) {
     config.max_new_tokens = proto.max_new_tokens();
   }
-  return absl::OkStatus();
 }
 
 void ApplySessionConfigToModelConfig(
@@ -164,12 +148,16 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetJanusProSessionFactory(
         absl::StrCat("Unexpected model_name: ", model_name));
   }
 
-  ABSL_ASSIGN_OR_RETURN(lm::proto::Any2AnyMetadata resolved_metadata,
-                        ResolveMetadata(metadata));
+  const lm::proto::Any2AnyMetadata base_metadata =
+      ResolveAny2AnyMetadata(metadata);
+  ABSL_ASSIGN_OR_RETURN(
+      auto resolved,
+      (ResolveAndUnpackCustomMetadata<lm::proto::Any2AnyMetadata,
+                                      lm::proto::JanusPro>(&base_metadata)));
+
   JanusProModelConfig config;
   config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
-  ABSL_RETURN_IF_ERROR(
-      PopulateJanusProConfigFromProto(resolved_metadata, config));
+  PopulateJanusProConfigFromProto(resolved.metadata, resolved.custom, config);
   if (session_config != nullptr) {
     lm::proto::Any2AnySessionConfig init_session_cfg;
     init_session_cfg.CheckTypeAndMergeFrom(*session_config);
@@ -203,7 +191,7 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetJanusProSessionFactory(
   };
 
   return std::make_unique<LeasedAny2AnySessionFactory>(
-      settings, session_config, resolved_metadata,
+      settings, session_config, resolved.metadata,
       /*available_voices=*/std::vector<std::string>{}, std::move(resources),
       std::move(component_builder), std::move(lease_options));
 }

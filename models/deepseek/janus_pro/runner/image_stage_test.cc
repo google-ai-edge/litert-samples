@@ -21,9 +21,7 @@
 #include <utility>
 #include <vector>
 
-#include "models/deepseek/janus_pro/runner/fan_out_stage.h"
 #include "models/deepseek/janus_pro/runner/janus_pro_model_config.h"
-#include "models/deepseek/janus_pro/runner/janus_pro_test_utils.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "absl/status/status.h"
@@ -35,12 +33,11 @@
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
-#include "omni/any2any/any2any_test_utils.h"
+#include "omni/any2any/any2any_input_fan_out_stage.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/mock_litert_runner.h"
-#include "omni/base/model_utils.h"
 #include "omni/omni_session.h"
-#include "runtime/executor/executor_settings_base.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "support/util/convert_tensor_buffer.h"
 #include "support/util/test_utils.h"  // IWYU pragma: keep
 #include "tflite/schema/schema_generated.h"
@@ -103,14 +100,14 @@ std::unique_ptr<NiceMock<MockLiteRtRunner>> MakeMockVisionEncoderRunner(
 
 TEST(JanusProImageStageTest, ValidatesConfigAndBufferShapes) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, true));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/true);
 
   JanusProModelConfig bad_cfg;
   bad_cfg.llm_hidden_size = 0;
   EXPECT_THAT(
       JanusProImageStage::Create(
-          fan_out->image_queue(),
+          &fan_out->ImageQueue(),
           MakeMockVisionEncoderRunner(/*image_size=*/16, /*num_image_tokens=*/4,
                                       /*hidden_size=*/4),
           bad_cfg),
@@ -122,7 +119,7 @@ TEST(JanusProImageStageTest, ValidatesConfigAndBufferShapes) {
   wrong_size_cfg.num_image_tokens = 4;
   EXPECT_THAT(
       JanusProImageStage::Create(
-          fan_out->image_queue(),
+          &fan_out->ImageQueue(),
           MakeMockVisionEncoderRunner(/*image_size=*/16, /*num_image_tokens=*/4,
                                       /*hidden_size=*/4),
           wrong_size_cfg),
@@ -131,8 +128,8 @@ TEST(JanusProImageStageTest, ValidatesConfigAndBufferShapes) {
 
 TEST(JanusProImageStageTest, PreprocessesRgbRgbaGrayPngAndExpand2Square) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, true));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/true);
 
   JanusProModelConfig cfg;
   cfg.llm_hidden_size = 4;
@@ -144,7 +141,7 @@ TEST(JanusProImageStageTest, PreprocessesRgbRgbaGrayPngAndExpand2Square) {
   ASSERT_OK_AND_ASSIGN(
       auto image_stage,
       JanusProImageStage::Create(
-          fan_out->image_queue(),
+          &fan_out->ImageQueue(),
           MakeMockVisionEncoderRunner(/*image_size=*/16, /*num_image_tokens=*/4,
                                       /*hidden_size=*/4, &observed_nchw),
           cfg));
@@ -219,15 +216,12 @@ TEST(JanusProImageStageTest, RunsOnRealCompiledLiteRtVisionModel) {
   const std::string tflite_buf = BuildMinimalTfliteModelBuffer(
       {{"pixel_values", {1, 3, 16, 16}, tflite::TensorType_FLOAT32}},
       {{"vision_embeds", {1, 4, 4}, tflite::TensorType_FLOAT32, expected_emb}});
-  ModelOptions opts{
-      .cache_dir = ":nocache", .backend = lm::Backend::CPU, .num_threads = 1};
-  ASSERT_OK_AND_ASSIGN(
-      CompiledModel compiled,
-      CreateCompiledModelFromBuffer(env, opts, tflite_buf, "vision_encoder"));
+  ASSERT_OK_AND_ASSIGN(CompiledModel compiled,
+                       CompileTestCpuModel(env, tflite_buf));
 
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, true));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/true);
   JanusProModelConfig cfg;
   cfg.llm_hidden_size = 4;
   cfg.image_size = 16;
@@ -235,7 +229,7 @@ TEST(JanusProImageStageTest, RunsOnRealCompiledLiteRtVisionModel) {
   cfg.num_image_tokens = 4;
   ASSERT_OK_AND_ASSIGN(auto image_stage,
                        JanusProImageStage::Create(
-                           fan_out->image_queue(),
+                           &fan_out->ImageQueue(),
                            std::make_unique<LiteRtRunnerImpl>(&compiled), cfg));
 
   ASSERT_OK(input_source.PushInput(OmniSession::ImageInput{
