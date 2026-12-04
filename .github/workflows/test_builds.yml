@@ -274,6 +274,7 @@ jobs:
             //models/omnigen/omnigen2/runner:all \
             //models/tongyi/z_image_turbo/runner:all \
             //models/deepseek/janus_pro/runner:all \
+            //models/nemotron/nemotron_3_5_asr_streaming/runner:all \
             //models/cosmos/cosmos3_edge/runner:all \
             //models/voxtral/voxtral_mini_4b_realtime/runner:all
 
