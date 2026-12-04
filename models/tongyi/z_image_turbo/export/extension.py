@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from litert_torch.generative.export_hf.model_ext import extension as extension_lib
+from litert_torch.generative.export_hf.model_ext import extension_utils
 
 from models.tongyi.z_image_turbo.export import z_image_turbo
 
@@ -42,21 +43,18 @@ class ZImageTurboExtension(extension_lib.ModelExtension):
       config_dict: Mapping[str, Any] | None = None,
   ) -> bool:
     """Identifies Z-Image-Turbo Diffusers pipelines and checkpoints."""
-    task_name = getattr(task, 'value', task)
-    if task_name not in (
-        None,
-        'auto',
-        extension_lib.ExportTask.TEXT_TO_IMAGE,
-        extension_lib.ExportTask.TEXT_TO_IMAGE.value,
-    ):
-      return False
-    if config_dict:
-      if config_dict.get('_class_name') == 'ZImagePipeline':
-        return True
-      if config_dict.get('_class_name') or config_dict.get('model_type'):
-        return False
-    lowered_path = (model_path or '').lower()
-    return 'z-image-turbo' in lowered_path or 'z_image_turbo' in lowered_path
+    cfg = config_dict or {}
+    has_explicit_type = bool(cfg.get('_class_name') or cfg.get('model_type'))
+    return extension_utils.match_checkpoint_by_metadata(
+        model_path,
+        task=task,
+        config_dict=cfg,
+        allowed_tasks=(extension_lib.ExportTask.TEXT_TO_IMAGE,),
+        class_names=('ZImagePipeline',),
+        path_substrings=(
+            () if has_explicit_type else ('z-image-turbo', 'z_image_turbo')
+        ),
+    )
 
   def get_export_defaults(
       self,

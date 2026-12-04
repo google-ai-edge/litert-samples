@@ -20,38 +20,11 @@
 #include <vector>
 
 #include "models/tongyi/z_image_turbo/runner/z_image_turbo.pb.h"
-#include "absl/status/status.h"
-#include "absl/strings/str_cat.h"
-#include "absl/types/span.h"
 
 namespace litert::omni::text2image {
 namespace {
 
 constexpr int kAdalnEmbedDim = 256;
-
-absl::Status ValidateLatentLayout(absl::Span<const float> src,
-                                  absl::Span<float> dst, int latent_h,
-                                  int latent_w, int patch_size,
-                                  int in_channels) {
-  if (latent_h <= 0 || latent_w <= 0 || patch_size <= 0 || in_channels <= 0) {
-    return absl::InvalidArgumentError(
-        "Latent dimensions, patch_size, and in_channels must be positive.");
-  }
-  if (latent_h % patch_size != 0 || latent_w % patch_size != 0) {
-    return absl::InvalidArgumentError(
-        absl::StrCat("Latent spatial size (", latent_h, "x", latent_w,
-                     ") must be divisible by patch_size (", patch_size, ")."));
-  }
-  const size_t expected_elems = static_cast<size_t>(in_channels) *
-                                static_cast<size_t>(latent_h) *
-                                static_cast<size_t>(latent_w);
-  if (src.size() != expected_elems || dst.size() != expected_elems) {
-    return absl::InvalidArgumentError(
-        absl::StrCat("Latent buffer size mismatch: expected ", expected_elems,
-                     ", got src=", src.size(), ", dst=", dst.size(), "."));
-  }
-  return absl::OkStatus();
-}
 
 }  // namespace
 
@@ -219,74 +192,6 @@ std::vector<float> ComputeZImageSigmas(const int steps, const int image_tokens,
   }
   sigmas.push_back(0.0f);
   return sigmas;
-}
-
-absl::Status PackZImageLatents(absl::Span<const float> src,
-                               absl::Span<float> dst, const int latent_h,
-                               const int latent_w, const int patch_size,
-                               const int in_channels) {
-  absl::Status status = ValidateLatentLayout(src, dst, latent_h, latent_w,
-                                             patch_size, in_channels);
-  if (!status.ok()) {
-    return status;
-  }
-  const int grid_h = latent_h / patch_size;
-  const int grid_w = latent_w / patch_size;
-  const int packed_ch = patch_size * patch_size * in_channels;
-  for (int gh = 0; gh < grid_h; ++gh) {
-    for (int gw = 0; gw < grid_w; ++gw) {
-      const size_t token_offset =
-          static_cast<size_t>(gh * grid_w + gw) * packed_ch;
-      for (int ph = 0; ph < patch_size; ++ph) {
-        for (int pw = 0; pw < patch_size; ++pw) {
-          const int h = gh * patch_size + ph;
-          const int w = gw * patch_size + pw;
-          const size_t sub_offset =
-              static_cast<size_t>(ph * patch_size + pw) * in_channels;
-          for (int c = 0; c < in_channels; ++c) {
-            const size_t src_idx =
-                static_cast<size_t>((c * latent_h + h) * latent_w + w);
-            dst[token_offset + sub_offset + c] = src[src_idx];
-          }
-        }
-      }
-    }
-  }
-  return absl::OkStatus();
-}
-
-absl::Status UnpackZImageLatents(absl::Span<const float> src,
-                                 absl::Span<float> dst, const int latent_h,
-                                 const int latent_w, const int patch_size,
-                                 const int in_channels) {
-  absl::Status status = ValidateLatentLayout(src, dst, latent_h, latent_w,
-                                             patch_size, in_channels);
-  if (!status.ok()) {
-    return status;
-  }
-  const int grid_h = latent_h / patch_size;
-  const int grid_w = latent_w / patch_size;
-  const int packed_ch = patch_size * patch_size * in_channels;
-  for (int gh = 0; gh < grid_h; ++gh) {
-    for (int gw = 0; gw < grid_w; ++gw) {
-      const size_t token_offset =
-          static_cast<size_t>(gh * grid_w + gw) * packed_ch;
-      for (int ph = 0; ph < patch_size; ++ph) {
-        for (int pw = 0; pw < patch_size; ++pw) {
-          const int h = gh * patch_size + ph;
-          const int w = gw * patch_size + pw;
-          const size_t sub_offset =
-              static_cast<size_t>(ph * patch_size + pw) * in_channels;
-          for (int c = 0; c < in_channels; ++c) {
-            const size_t dst_idx =
-                static_cast<size_t>((c * latent_h + h) * latent_w + w);
-            dst[dst_idx] = src[token_offset + sub_offset + c];
-          }
-        }
-      }
-    }
-  }
-  return absl::OkStatus();
 }
 
 }  // namespace litert::omni::text2image

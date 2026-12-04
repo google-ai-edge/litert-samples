@@ -36,9 +36,9 @@
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/stage.h"
-#include "omni/text2image/io_types.h"
 #include "omni/text2image/text2image_math.h"
 #include "omni/text2image/text_encoder_stage.h"
+#include "omni/utils/diffusion_utils.h"
 
 namespace litert::omni::text2image {
 namespace {
@@ -124,42 +124,6 @@ absl::Status WriteRotaryBuffers(
         block_in[2].Write<float>(absl::MakeConstSpan(unified_sin)));
   }
   return absl::OkStatus();
-}
-
-// Counts active caption tokens by locating the last non-zero row in the
-// `[seq_len, prompt_dim]` text encoder output.
-int CountActiveCaptionTokens(absl::Span<const float> prompt_embeds,
-                             const size_t seq_len, const size_t prompt_dim) {
-  int valid_cap_tokens = 0;
-  for (size_t i = 0; i < seq_len; ++i) {
-    const absl::Span<const float> row =
-        prompt_embeds.subspan(i * prompt_dim, prompt_dim);
-    if (absl::c_any_of(row, [](const float v) { return v != 0.0f; })) {
-      valid_cap_tokens = static_cast<int>(i + 1);
-    }
-  }
-  return valid_cap_tokens;
-}
-
-void ApplyEulerUpdate(absl::Span<float> latents,
-                      absl::Span<const float> velocity, const float dt) {
-  for (size_t j = 0; j < latents.size(); ++j) {
-    latents[j] += dt * velocity[j];
-  }
-}
-
-DenoisedLatents BuildDenoiserOutput(const ImageGenInputMetadata& input_metadata,
-                                    const ZImageTurboModelConfig& config,
-                                    const int steps, const uint64_t seed,
-                                    std::vector<float> latents) {
-  DenoisedLatents output;
-  output.metadata = input_metadata;
-  output.metadata.width = config.img_size;
-  output.metadata.height = config.img_size;
-  output.metadata.num_inference_steps = steps;
-  output.metadata.seed = seed;
-  output.packed_latents = std::move(latents);
-  return output;
 }
 
 }  // namespace
@@ -250,8 +214,10 @@ absl::Status ZImageDenoiserStage::ScheduleInternal() {
   // Round active caption tokens up to `z_image_turbo::kSeqMultiOf` (32) and
   // refresh 3D RoPE tables so padded blocks are masked (`0.0f`) and image
   // temporal coordinates start at `active_cap_len + 1`.
-  const int valid_cap_tokens =
-      CountActiveCaptionTokens(cond->prompt_embeds, seq_len, prompt_dim);
+  ABSL_ASSIGN_OR_RETURN(
+      const int valid_cap_tokens,
+      CountActiveCaptionTokens(cond->prompt_embeds, config_.seq_len,
+                               config_.prompt_dim));
   ABSL_RETURN_IF_ERROR(UpdateRotaryBuffers(
       ComputeZImagePaddedCapLen(valid_cap_tokens, config_.seq_len)));
 
@@ -271,8 +237,9 @@ absl::Status ZImageDenoiserStage::ScheduleInternal() {
   ABSL_ASSIGN_OR_RETURN(std::vector<float> latents,
                         RunEulerDenoisingLoop(cap_refined, steps, seed));
 
-  PushOutput(BuildDenoiserOutput(cond->metadata, config_, steps, seed,
-                                 std::move(latents)));
+  PushOutput(BuildDenoisedLatents(cond->metadata, config_.img_size,
+                                  config_.img_size, steps, seed,
+                                  std::move(latents)));
   return absl::OkStatus();
 }
 
@@ -400,8 +367,7 @@ absl::Status ZImageDenoiserStage::RunDenoisingStep(
   LITERT_RETURN_IF_ERROR(
       buffers_.final_out[0].Read<float>(absl::MakeSpan(scratch.model_out)));
 
-  ApplyEulerUpdate(latents, scratch.model_out, sigma - next_sigma);
-  return absl::OkStatus();
+  return ApplyEulerStep(latents, scratch.model_out, sigma - next_sigma);
 }
 
 }  // namespace litert::omni::text2image

@@ -20,15 +20,10 @@
 #include "models/tongyi/z_image_turbo/runner/z_image_turbo.pb.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include "absl/status/status.h"
-#include "absl/status/status_matchers.h"
-#include "absl/types/span.h"
-#include "support/util/test_utils.h"  // IWYU pragma: keep for ASSERT_OK
 
 namespace litert::omni::text2image {
 namespace {
 
-using ::absl_testing::StatusIs;
 using ::testing::ElementsAre;
 using ::testing::FloatNear;
 using ::testing::IsEmpty;
@@ -176,45 +171,6 @@ TEST(ZImageTurboModelConfigTest, ComputeSigmasDynamicShiftingMonotonic) {
     EXPECT_GT(sigmas_large[i], sigmas_large[i + 1]);
   }
   EXPECT_GT(sigmas_large[4], sigmas_small[4]);
-}
-
-TEST(ZImageTurboModelConfigTest, PackAndUnpackLatentsRoundTripAndValidation) {
-  constexpr int kLatentH = 4;
-  constexpr int kLatentW = 4;
-  constexpr int kPatch = 2;
-  constexpr int kChannels = 3;
-  const size_t total = static_cast<size_t>(kChannels) * kLatentH * kLatentW;
-
-  std::vector<float> nchw(total);
-  for (size_t i = 0; i < total; ++i) {
-    nchw[i] = static_cast<float>(i + 1);
-  }
-  std::vector<float> packed(total, 0.0f);
-  std::vector<float> unpacked(total, 0.0f);
-
-  ASSERT_OK(PackZImageLatents(nchw, absl::MakeSpan(packed), kLatentH, kLatentW,
-                              kPatch, kChannels));
-  // First token `(gh=0, gw=0)` packs `(ph, pw)` outer, `c` inner:
-  // ph=0,pw=0 -> (0,0) across c=0,1,2 -> values 1, 17, 33.
-  EXPECT_FLOAT_EQ(packed[0], 1.0f);
-  EXPECT_FLOAT_EQ(packed[1], 17.0f);
-  EXPECT_FLOAT_EQ(packed[2], 33.0f);
-  // ph=0,pw=1 -> (0,1) across c=0,1,2 -> values 2, 18, 34.
-  EXPECT_FLOAT_EQ(packed[3], 2.0f);
-  EXPECT_FLOAT_EQ(packed[4], 18.0f);
-  EXPECT_FLOAT_EQ(packed[5], 34.0f);
-
-  ASSERT_OK(UnpackZImageLatents(packed, absl::MakeSpan(unpacked), kLatentH,
-                                kLatentW, kPatch, kChannels));
-  EXPECT_EQ(unpacked, nchw);
-
-  EXPECT_THAT(PackZImageLatents(absl::MakeConstSpan(nchw).subspan(0, 4),
-                                absl::MakeSpan(packed), kLatentH, kLatentW,
-                                kPatch, kChannels),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(UnpackZImageLatents(packed, absl::MakeSpan(unpacked),
-                                  /*latent_h=*/3, kLatentW, kPatch, kChannels),
-              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace

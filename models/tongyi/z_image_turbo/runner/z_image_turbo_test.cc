@@ -37,19 +37,20 @@
 #include "litert/cc/litert_environment_options.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
-#include "omni/any2any/any2any_test_utils.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_cache.h"
 #include "omni/base/model_resources.h"
-#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
 #include "omni/omni_engine.h"
 #include "omni/omni_registry.h"
 #include "omni/omni_session.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "omni/text2image/io_types.h"
 #include "omni/text2image/prompt_source.h"
+#include "omni/text2image/text2image_math.h"
 #include "omni/text2image/vae_decoder_stage.h"
+#include "omni/utils/tensor_utils.h"
 #include "runtime/executor/executor_settings_base.h"
 #include "runtime/proto/image_gen_model_type.pb.h"
 #include "runtime/proto/text2image_metadata.pb.h"
@@ -80,26 +81,6 @@ class FakeDenoiserStage : public SingleThreadedStageWithDeque<DenoisedLatents> {
   bool NeedScheduleInternal() const override { return false; }
   absl::Status ScheduleInternal() override { return absl::OkStatus(); }
 };
-
-absl::Status ReadFloatBuffer(const TensorBuffer& buffer,
-                             absl::Span<float> dst) {
-  LITERT_ASSIGN_OR_RETURN(auto lock_and_ptr,
-                          TensorBufferScopedLock::Create<const float>(
-                              buffer, TensorBuffer::LockMode::kRead));
-  absl::c_copy(absl::MakeConstSpan(lock_and_ptr.second, dst.size()),
-               dst.begin());
-  return absl::OkStatus();
-}
-
-absl::Status WriteFloatBuffer(const TensorBuffer& buffer,
-                              absl::Span<const float> src) {
-  LITERT_ASSIGN_OR_RETURN(
-      auto lock_and_ptr,
-      TensorBufferScopedLock::Create<float>(const_cast<TensorBuffer&>(buffer),
-                                            TensorBuffer::LockMode::kWrite));
-  absl::c_copy(src, lock_and_ptr.second);
-  return absl::OkStatus();
-}
 
 class RecordingVaeRunner : public LiteRtRunner {
  public:
@@ -230,9 +211,9 @@ TEST(ZImageVaeDecoderStageTest, UnpatchifiesRescalesAndConvertsRgb888) {
   for (size_t i = 0; i < total_latents; ++i) {
     expected_nchw[i] = static_cast<float>(i) * 0.1f;
   }
-  std::vector<float> packed(total_latents, 0.0f);
-  ASSERT_OK(PackZImageLatents(expected_nchw, absl::MakeSpan(packed), lat, lat,
-                              cfg.patch_size, cfg.in_channels));
+  ASSERT_OK_AND_ASSIGN(std::vector<float> packed,
+                       PackPatchLatents(expected_nchw, cfg.in_channels, lat,
+                                        lat, cfg.patch_size));
 
   std::vector<float> seen_vae_input;
   auto runner = std::make_unique<RecordingVaeRunner>(
@@ -240,9 +221,8 @@ TEST(ZImageVaeDecoderStageTest, UnpatchifiesRescalesAndConvertsRgb888) {
       std::vector<std::vector<int>>{{1, 3, cfg.img_size, cfg.img_size}},
       [&](absl::Span<const TensorBuffer> inputs,
           absl::Span<const TensorBuffer> outputs) -> absl::Status {
-        seen_vae_input.resize(total_latents);
-        ABSL_RETURN_IF_ERROR(
-            ReadFloatBuffer(inputs[0], absl::MakeSpan(seen_vae_input)));
+        ABSL_ASSIGN_OR_RETURN(seen_vae_input,
+                              ReadFloatVector(inputs[0], total_latents));
         // Emit distinct per-channel values: R = -1.0 (0), G = 0.0 (128),
         // B = 1.5 (clamped to 255).
         std::vector<float> rgb(3 * pixels);
@@ -251,9 +231,8 @@ TEST(ZImageVaeDecoderStageTest, UnpatchifiesRescalesAndConvertsRgb888) {
           rgb[pixels + p] = 0.0f;
           rgb[2 * pixels + p] = 1.5f;
         }
-        ABSL_RETURN_IF_ERROR(
-            WriteFloatBuffer(outputs[0], absl::MakeConstSpan(rgb)));
-        return absl::OkStatus();
+        return WriteFloatVector(const_cast<TensorBuffer&>(outputs[0]),
+                                absl::MakeConstSpan(rgb));
       });
 
   FakeDenoiserStage denoiser;
@@ -316,20 +295,15 @@ TEST(ZImageVaeDecoderStageTest, ExecutesWithRealLiteRtCompiledModel) {
       static_cast<size_t>(cfg.img_size) * static_cast<size_t>(cfg.img_size);
 
   std::vector<float> vae_out(3 * pixels, 0.5f);
-  std::string model_buf = any2any::BuildMinimalTfliteModelBuffer(
+  std::string model_buf = BuildMinimalTfliteModelBuffer(
       {{"latents", {1, cfg.in_channels, lat, lat}, tflite::TensorType_FLOAT32}},
       {{"rgb",
         {1, 3, cfg.img_size, cfg.img_size},
         tflite::TensorType_FLOAT32,
         std::move(vae_out)}});
 
-  ModelOptions options;
-  options.cache_dir = std::string(kNoCacheDir);
-  options.backend = lm::Backend::CPU;
-  options.num_threads = 1;
-  ASSERT_OK_AND_ASSIGN(
-      CompiledModel vae_model,
-      CreateCompiledModelFromBuffer(env, options, model_buf, "zvae"));
+  ASSERT_OK_AND_ASSIGN(CompiledModel vae_model,
+                       CompileTestCpuModel(env, model_buf));
 
   FakeDenoiserStage denoiser;
   ASSERT_OK_AND_ASSIGN(
