@@ -15,7 +15,6 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -57,29 +56,6 @@ constexpr absl::string_view kModelNames[] = {
     "OmniGen2/OmniGen2",
 };
 
-absl::StatusOr<lm::proto::Text2ImageMetadata> ResolveMetadata(
-    const MessageLite* absl_nullable metadata) {
-  lm::proto::Text2ImageMetadata resolved;
-  if (metadata != nullptr) {
-    resolved.CheckTypeAndMergeFrom(*metadata);
-  }
-  ABSL_RETURN_IF_ERROR(EnsureDefaultCustomModel<lm::proto::OmniGen2>(
-      *resolved.mutable_image_gen_model_type()));
-  return resolved;
-}
-
-absl::Status PopulateOmniGen2ConfigFromMetadata(
-    const lm::proto::Text2ImageMetadata& metadata,
-    OmniGen2ModelConfig& config) {
-  ABSL_ASSIGN_OR_RETURN(
-      std::optional<lm::proto::OmniGen2> proto,
-      UnpackCustomModel<lm::proto::OmniGen2>(metadata.image_gen_model_type()));
-  if (proto.has_value()) {
-    PopulateOmniGen2ConfigFromProto(*proto, config);
-  }
-  return absl::OkStatus();
-}
-
 absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetOmniGen2SessionFactory(
     absl::string_view model_name, const OmniEngine::Settings& settings,
     const MessageLite* absl_nullable session_config,
@@ -90,11 +66,12 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetOmniGen2SessionFactory(
     return absl::InvalidArgumentError(
         absl::StrCat("Unexpected model_name: ", model_name));
   }
-  ABSL_ASSIGN_OR_RETURN(lm::proto::Text2ImageMetadata resolved_metadata,
-                        ResolveMetadata(metadata));
+  ABSL_ASSIGN_OR_RETURN(
+      auto resolved_metadata,
+      (ResolveAndUnpackCustomMetadata<lm::proto::Text2ImageMetadata,
+                                      lm::proto::OmniGen2>(metadata)));
   OmniGen2ModelConfig config;
-  ABSL_RETURN_IF_ERROR(
-      PopulateOmniGen2ConfigFromMetadata(resolved_metadata, config));
+  PopulateOmniGen2ConfigFromProto(resolved_metadata.custom, config);
   ABSL_RETURN_IF_ERROR(ValidateOmniGen2ModelConfig(config));
 
   auto shared_env = std::make_shared<Environment>(std::move(env));
@@ -144,8 +121,9 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetOmniGen2SessionFactory(
                                     std::move(model_resources), stages);
   };
   return std::make_unique<LeasedText2ImageSessionFactory>(
-      settings, session_config, resolved_metadata, std::move(resources),
-      std::move(component_builder), std::move(lease_options));
+      settings, session_config, std::move(resolved_metadata.metadata),
+      std::move(resources), std::move(component_builder),
+      std::move(lease_options));
 }
 
 [[maybe_unused]] const bool kOmniGen2Registered = [] {

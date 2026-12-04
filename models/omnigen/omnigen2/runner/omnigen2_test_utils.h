@@ -16,8 +16,6 @@
 #define MODELS_OMNIGEN_OMNIGEN2_RUNNER_OMNIGEN2_TEST_UTILS_H_
 
 #include <array>
-#include <cstdint>
-#include <filesystem>  // NOLINT: Required for path manipulation.
 #include <string>
 
 #include "absl/base/nullability.h"
@@ -27,14 +25,6 @@
 #include "tflite/schema/schema_generated.h"
 
 namespace litert::omni::text2image::omnigen2 {
-
-// Parsed PNG signature + IHDR metadata for verifying generated PNG outputs.
-struct ParsedPngHeader {
-  uint32_t width = 0;
-  uint32_t height = 0;
-  uint8_t bit_depth = 0;
-  uint8_t color_type = 0;
-};
 
 // Options controlling the synthetic `.litertlm` OmniGen2 bundle written by
 // `WriteOmniGen2Bundle`.
@@ -58,13 +48,6 @@ struct OmniGen2TestBundleOptions {
   float vae_output_value = 0.0f;
   tflite::TensorType text_input_type = tflite::TensorType_INT32;
 };
-
-// Reads all bytes from `path`.
-absl::StatusOr<std::string> ReadFileBytes(const std::filesystem::path& path);
-
-// Validates a PNG file signature + IHDR chunk and returns parsed dimensions.
-absl::StatusOr<ParsedPngHeader> ParsePngHeader(
-    const std::filesystem::path& path);
 
 // Builds default `Text2ImageMetadata` packing an `OmniGen2` custom_model proto
 // matching `options`.
