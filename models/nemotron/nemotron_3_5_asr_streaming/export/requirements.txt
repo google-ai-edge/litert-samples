@@ -1,0 +1,37 @@
+# Copyright 2026 The LiteRT Torch Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+#
+# Standalone Python dependencies for exporting
+# `nvidia/nemotron-3.5-asr-streaming-0.6b` via
+# `python3 -m models.nemotron.nemotron_3_5_asr_streaming.export.export_main`.
+#
+# NOTE: No `nemo_toolkit` dependency is required — safetensors weights and
+# HuggingFace configs/tokenizers are loaded directly. Requires `transformers`
+# v5+ (with `nemotron3_5_asr` model/config registration).
+#
+# Before running `export_main` or `test_nemotron_3_5_asr_streaming`, also
+# generate Python protobuf bindings from the repository root:
+#   protoc --python_out=. \
+#     models/nemotron/nemotron_3_5_asr_streaming/runner/nemotron_3_5_asr_streaming.proto
+
+litert-torch-nightly
+torch
+transformers>=5.0.0
+safetensors
+fire
+numpy
+huggingface-hub
+protobuf
+absl-py
