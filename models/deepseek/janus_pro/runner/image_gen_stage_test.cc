@@ -35,13 +35,11 @@
 #include "litert/cc/litert_expected.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
-#include "omni/any2any/any2any_test_utils.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/mock_litert_runner.h"
-#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
-#include "runtime/executor/executor_settings_base.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "support/util/convert_tensor_buffer.h"
 #include "support/util/test_utils.h"  // IWYU pragma: keep
 #include "tflite/schema/schema_generated.h"
@@ -243,11 +241,6 @@ TEST(JanusProImageGenStageTest, RejectsInvalidCodeCountRangeAndDimensions) {
 TEST(JanusProImageGenStageTest, DecodesVqCodeGridWithRealCompiledTfliteModel) {
   Expected<Environment> env = Environment::Create({});
   ASSERT_TRUE(env.HasValue());
-  const ModelOptions cpu_opts{
-      .cache_dir = ":nocache",
-      .backend = lm::Backend::CPU,
-      .num_threads = 1,
-  };
 
   // 4x4 image with constant R=-1.0 (0), G=1.0 (255), B=0.0 (127).
   std::vector<float> nchw(3 * 16, 0.0f);
@@ -260,8 +253,7 @@ TEST(JanusProImageGenStageTest, DecodesVqCodeGridWithRealCompiledTfliteModel) {
       {{"vq_codes", {1, 4}, tflite::TensorType_INT32}},
       {{"rgb_image", {1, 3, 4, 4}, tflite::TensorType_FLOAT32, nchw}});
   ASSERT_OK_AND_ASSIGN(CompiledModel model,
-                       CreateCompiledModelFromBuffer(*env, cpu_opts, tflite_buf,
-                                                     "vq_image_decoder"));
+                       CompileTestCpuModel(*env, tflite_buf));
 
   FakeLlmOutputStage llm_stage;
   JanusProModelConfig cfg;

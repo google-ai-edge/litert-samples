@@ -16,24 +16,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-import copy
+from collections.abc import Mapping, Sequence
+import contextlib
 import dataclasses
 import gc
-import json
 import os
-import shutil
+import types
 from typing import Any
 
-import huggingface_hub
-import litert_torch
-from litert_torch._convert import interface as converter_utils
+from litert_torch import converter_v2
 from litert_torch.generative.export_hf.core import attention as _  # pylint: disable=unused-import
 from litert_torch.generative.export_hf.core import cache as _  # pylint: disable=unused-import
+from litert_torch.generative.export_hf.core import checkpoint_utils
+from litert_torch.generative.export_hf.core import export_utils
 from litert_torch.generative.export_hf.core import exportable_module_config
 from litert_torch.generative.export_hf.core import patches as _  # pylint: disable=unused-import
 from litert_torch.generative.export_hf.core import weights_loader as weights_loader_lib
 from litert_torch.generative.export_hf.core.external_emb import exportable_module as external_emb_module
+from litert_torch.generative.export_hf.model_ext import extension_utils
 import safetensors
 import torch
 import transformers
@@ -74,102 +74,102 @@ _ALLOWED_CHECKPOINT_PREFIXES: tuple[str, ...] = (
     "lm_head.",
 )
 
-_SIGLIP_PRESETS: dict[str, dict[str, int]] = {
-    "siglip_large_patch16_384": {
+_SIGLIP_PRESETS: Mapping[str, Mapping[str, int]] = types.MappingProxyType({
+    "siglip_large_patch16_384": types.MappingProxyType({
         "image_size": 384,
         "patch_size": 16,
         "width": 1024,
         "layers": 24,
         "heads": 16,
         "mlp_ratio": 4,
-    },
-    "siglip_so400m_patch14_384": {
+    }),
+    "siglip_so400m_patch14_384": types.MappingProxyType({
         "image_size": 384,
         "patch_size": 14,
         "width": 1152,
         "layers": 27,
         "heads": 16,
         "mlp_ratio": 4,
-    },
-}
+    }),
+})
 
-_DEFAULT_JANUS_PRO_CONFIG: dict[str, Any] = {
-    "model_type": "multi_modality",
-    "architectures": ["MultiModalityCausalLM"],
-    "vision_config": {
-        "cls": "CLIPVisionTower",
-        "params": {
-            "image_size": 384,
-            "patch_size": 16,
-            "width": 1024,
-            "layers": 24,
-            "heads": 16,
-            "mlp_ratio": 4,
-            "model_name": "siglip_large_patch16_384",
-        },
-    },
-    "aligner_config": {
-        "cls": "MlpProjector",
-        "params": {
-            "depth": 2,
-            "input_dim": 1024,
-            "n_embed": 2048,
-            "projector_type": "mlp_gelu",
-        },
-    },
-    "gen_vision_config": {
-        "cls": "VQ-16",
-        "params": {
-            "image_token_size": 16384,
-            "n_embed": 8,
-            "z_channels": 256,
-            "base_channels": 128,
-            "num_res_blocks": 2,
-        },
-    },
-    "gen_aligner_config": {
-        "cls": "MlpProjector",
-        "params": {
-            "depth": 2,
-            "input_dim": 8,
-            "n_embed": 2048,
-            "projector_type": "mlp_gelu",
-        },
-    },
-    "gen_head_config": {
-        "cls": "vision_head",
-        "params": {
-            "image_token_embed": 2048,
-            "image_token_size": 16384,
-            "n_embed": 2048,
-        },
-    },
-    "language_config": {
-        "model_type": "llama",
-        "hidden_size": 2048,
-        "intermediate_size": 5632,
-        "num_hidden_layers": 24,
-        "num_attention_heads": 16,
-        "num_key_value_heads": 16,
-        "vocab_size": 102400,
-        "max_position_embeddings": 16384,
-        "rms_norm_eps": 1e-6,
-        "rope_theta": 10000.0,
-        "bos_token_id": 100000,
-        "eos_token_id": 100001,
-        "tie_word_embeddings": False,
-    },
-}
+
+def _default_janus_pro_config() -> dict[str, Any]:
+  """Returns a fresh default Janus-Pro configuration dictionary."""
+  return {
+      "model_type": "multi_modality",
+      "architectures": ["MultiModalityCausalLM"],
+      "vision_config": {
+          "cls": "CLIPVisionTower",
+          "params": {
+              "image_size": 384,
+              "patch_size": 16,
+              "width": 1024,
+              "layers": 24,
+              "heads": 16,
+              "mlp_ratio": 4,
+              "model_name": "siglip_large_patch16_384",
+          },
+      },
+      "aligner_config": {
+          "cls": "MlpProjector",
+          "params": {
+              "depth": 2,
+              "input_dim": 1024,
+              "n_embed": 2048,
+              "projector_type": "mlp_gelu",
+          },
+      },
+      "gen_vision_config": {
+          "cls": "VQ-16",
+          "params": {
+              "image_token_size": 16384,
+              "n_embed": 8,
+              "z_channels": 256,
+              "base_channels": 128,
+              "num_res_blocks": 2,
+          },
+      },
+      "gen_aligner_config": {
+          "cls": "MlpProjector",
+          "params": {
+              "depth": 2,
+              "input_dim": 8,
+              "n_embed": 2048,
+              "projector_type": "mlp_gelu",
+          },
+      },
+      "gen_head_config": {
+          "cls": "vision_head",
+          "params": {
+              "image_token_embed": 2048,
+              "image_token_size": 16384,
+              "n_embed": 2048,
+          },
+      },
+      "language_config": {
+          "model_type": "llama",
+          "hidden_size": 2048,
+          "intermediate_size": 5632,
+          "num_hidden_layers": 24,
+          "num_attention_heads": 16,
+          "num_key_value_heads": 16,
+          "vocab_size": 102400,
+          "max_position_embeddings": 16384,
+          "rms_norm_eps": 1e-6,
+          "rope_theta": 10000.0,
+          "bos_token_id": 100000,
+          "eos_token_id": 100001,
+          "tie_word_embeddings": False,
+      },
+  }
 
 
 def resolve_targets(
     export_config: exportable_module_config.ExportableModuleConfig,
-) -> set[str]:
-  """Normalizes `extra_kwargs['targets']` into a set of target names."""
-  raw_targets = export_config.extra_kwargs.get("targets", ["all"])
-  if isinstance(raw_targets, str):
-    return {t.strip() for t in raw_targets.split(",") if t.strip()}
-  return set(raw_targets)
+) -> frozenset[str]:
+  """Normalizes `extra_kwargs['targets']` into a frozenset of target names."""
+  return export_utils.resolve_targets(export_config)
 
 
 def resolve_generate_image(
@@ -182,13 +182,16 @@ def resolve_generate_image(
       "gen_head",
       "vq_image_decoder",
   }.issubset(targets)
-  include_hidden = bool(
-      export_config.extra_kwargs.get("include_decode_hidden_states", True)
+  include_hidden = export_utils.parse_bool_flag(
+      export_config.extra_kwargs.get("include_decode_hidden_states"),
+      default=True,
+      flag_name="include_decode_hidden_states",
   )
-  raw_gen_img = export_config.extra_kwargs.get("generate_image")
-  if raw_gen_img is None:
-    return False
-  generate_image = bool(raw_gen_img)
+  generate_image = export_utils.parse_bool_flag(
+      export_config.extra_kwargs.get("generate_image"),
+      default=False,
+      flag_name="generate_image",
+  )
   if generate_image:
     if not include_hidden:
       raise ValueError(
@@ -230,10 +233,10 @@ class _JanusProLlmGenerateModule(_BaseGenerateModule):
       local_mask: torch.Tensor | None = None,
       **kwargs: Any,
   ) -> dict[str, Any]:
-    include_hidden = bool(
-        self.export_config.extra_kwargs.get(
-            "include_decode_hidden_states", True
-        )
+    include_hidden = export_utils.parse_bool_flag(
+        self.export_config.extra_kwargs.get("include_decode_hidden_states"),
+        default=True,
+        flag_name="include_decode_hidden_states",
     )
     if not include_hidden:
       return super().forward(
@@ -256,15 +259,17 @@ class _JanusProLlmGenerateModule(_BaseGenerateModule):
 
 def _export_tflite(
     mod: torch.nn.Module,
-    sample_kwargs: dict[str, torch.Tensor],
+    sample_kwargs: Mapping[str, torch.Tensor],
     out_path: str,
     quant_recipe: str | None,
 ) -> str:
   """Converts `mod` to FP32 `.tflite`, releases memory, and applies quantization."""
-  litert_torch.convert(mod, sample_kwargs=sample_kwargs).export(out_path)
-  del mod
-  gc.collect()
-  return modeling.maybe_quantize(out_path, quant_recipe)
+  return export_utils.export_and_quantize_subgraph(
+      [("serving_default", mod, sample_kwargs)],
+      out_path,
+      quantization_recipe=quant_recipe,
+      use_v2=False,
+  )
 
 
 def _resolve_llm_checkpoint_keys(
@@ -306,13 +311,12 @@ class JanusPro:
       ) = None,
   ):
     self.model_path = model_path
-    self.model_dir = (
-        model_path
-        if os.path.exists(model_path)
-        else huggingface_hub.snapshot_download(model_path)
+    self.model_dir = checkpoint_utils.resolve_checkpoint_dir(
+        model_path,
+        allow_patterns=("*.safetensors", "*.bin", "*.json"),
     )
     self.export_config = export_config
-    self._config: dict[str, Any] = copy.deepcopy(_DEFAULT_JANUS_PRO_CONFIG)
+    self._config: dict[str, Any] = _default_janus_pro_config()
     self._load_config()
     self._state_dict: dict[str, torch.Tensor] = {}
     self._weight_map: dict[str, str] = {}
@@ -322,11 +326,11 @@ class JanusPro:
 
   def _load_config(self) -> None:
     """Loads and deep-merges `config.json` from `self.model_dir` if present."""
-    cfg_path = os.path.join(self.model_dir, "config.json")
-    if not os.path.exists(cfg_path):
+    loaded = checkpoint_utils.read_json_if_exists(
+        os.path.join(self.model_dir, "config.json")
+    )
+    if not loaded:
       return
-    with open(cfg_path, "r") as f:
-      loaded = json.load(f)
     for k, v in loaded.items():
       if isinstance(v, dict) and isinstance(self._config.get(k), dict):
         if "params" in v and isinstance(self._config[k].get("params"), dict):
@@ -343,35 +347,32 @@ class JanusPro:
 
   def _load_weights_if_available(self) -> None:
     """Indexes safetensors or loads PyTorch `.bin` weights from `self.model_dir`."""
-    single_st = os.path.join(self.model_dir, "model.safetensors")
-    index_st = os.path.join(self.model_dir, "model.safetensors.index.json")
+    try:
+      st_shards = checkpoint_utils.list_safetensors_shards(self.model_dir)
+    except FileNotFoundError:
+      st_shards = []
+
+    if st_shards:
+      for shard_path in st_shards:
+        with safetensors.safe_open(
+            shard_path, framework="pt", device="cpu"
+        ) as f:
+          for key in f.keys():
+            self._weight_map[key] = shard_path
+      return
+
     single_bin = os.path.join(self.model_dir, "pytorch_model.bin")
     index_bin = os.path.join(self.model_dir, "pytorch_model.bin.index.json")
-    if os.path.exists(single_st):
-      with safetensors.safe_open(single_st, framework="pt", device="cpu") as f:
-        for k in f.keys():
-          self._weight_map[k] = single_st
-    elif os.path.exists(index_st):
-      with open(index_st, "r") as f:
-        index_data = json.load(f)
-      for k, shard in index_data.get("weight_map", {}).items():
-        shard_path = os.path.join(self.model_dir, shard)
-        if os.path.exists(shard_path):
-          self._weight_map[k] = shard_path
-    elif os.path.exists(single_bin):
-      loaded = torch.load(single_bin, map_location="cpu", weights_only=True)
-      if isinstance(loaded, dict):
-        self._state_dict.update(loaded)
-    elif os.path.exists(index_bin):
-      with open(index_bin, "r") as f:
-        index_data = json.load(f)
-      shards = sorted(set(index_data.get("weight_map", {}).values()))
-      for shard in shards:
-        shard_path = os.path.join(self.model_dir, shard)
-        if os.path.exists(shard_path):
-          loaded = torch.load(shard_path, map_location="cpu", weights_only=True)
-          if isinstance(loaded, dict):
-            self._state_dict.update(loaded)
+    if os.path.exists(single_bin) or os.path.exists(index_bin):
+      bin_shards = checkpoint_utils.list_safetensors_shards(
+          self.model_dir,
+          index_filenames=("pytorch_model.bin.index.json",),
+          single_filenames=("pytorch_model.bin",),
+      )
+      for shard_path in bin_shards:
+        loaded = torch.load(shard_path, map_location="cpu", weights_only=True)
+        if isinstance(loaded, dict):
+          self._state_dict.update(loaded)
 
   def _require_weights_or_random(
       self, export_config: exportable_module_config.ExportableModuleConfig
@@ -452,10 +453,11 @@ class JanusPro:
         if export_config.use_random_weights
         else int(v_params.get("layers", 24))
     )
-    vision_layers = int(
-        export_config.extra_kwargs.get(
-            "vision_num_layers", default_vision_layers
-        )
+    vision_layers = export_utils.parse_int_flag(
+        export_config.extra_kwargs.get("vision_num_layers"),
+        default=default_vision_layers,
+        flag_name="vision_num_layers",
+        min_value=1,
     )
     image_size = int(v_params.get("image_size", 384))
     patch_size = int(v_params.get("patch_size", 16))
@@ -633,23 +635,28 @@ class JanusPro:
       default_base_ch = 32
     else:
       default_base_ch = int(gv_params.get("base_channels", 128))
-    z_channels = int(
-        export_config.extra_kwargs.get("vq_decoder_z_channels", default_z_ch)
+    z_channels = export_utils.parse_int_flag(
+        export_config.extra_kwargs.get("vq_decoder_z_channels"),
+        default=default_z_ch,
+        flag_name="vq_decoder_z_channels",
+        min_value=1,
     )
-    base_channels = int(
-        export_config.extra_kwargs.get(
-            "vq_decoder_base_channels", default_base_ch
-        )
+    base_channels = export_utils.parse_int_flag(
+        export_config.extra_kwargs.get("vq_decoder_base_channels"),
+        default=default_base_ch,
+        flag_name="vq_decoder_base_channels",
+        min_value=1,
     )
     default_res_blocks = (
         1
         if (export_config.use_random_weights and conv_in_w is None)
         else int(gv_params.get("num_res_blocks", 2))
     )
-    num_res_blocks = int(
-        export_config.extra_kwargs.get(
-            "vq_decoder_num_res_blocks", default_res_blocks
-        )
+    num_res_blocks = export_utils.parse_int_flag(
+        export_config.extra_kwargs.get("vq_decoder_num_res_blocks"),
+        default=default_res_blocks,
+        flag_name="vq_decoder_num_res_blocks",
+        min_value=1,
     )
     image_size = int(v_params.get("image_size", 384))
     patch_size = int(v_params.get("patch_size", 16))
@@ -696,16 +703,22 @@ class JanusPro:
         if export_config.use_random_weights
         else int(l_params.get("intermediate_size", 5632))
     )
-    llm_inter = int(
-        export_config.extra_kwargs.get("llm_intermediate_size", default_inter)
+    llm_inter = export_utils.parse_int_flag(
+        export_config.extra_kwargs.get("llm_intermediate_size"),
+        default=default_inter,
+        flag_name="llm_intermediate_size",
+        min_value=1,
     )
     default_layers = (
         min(int(l_params.get("num_hidden_layers", 1)), 1)
         if export_config.use_random_weights
         else int(l_params.get("num_hidden_layers", 24))
     )
-    llm_layers = int(
-        export_config.extra_kwargs.get("llm_num_layers", default_layers)
+    llm_layers = export_utils.parse_int_flag(
+        export_config.extra_kwargs.get("llm_num_layers"),
+        default=default_layers,
+        flag_name="llm_num_layers",
+        min_value=1,
     )
     llm_heads = int(l_params.get("num_attention_heads", 16))
     llm_kv_heads = int(l_params.get("num_key_value_heads", llm_heads))
@@ -713,7 +726,11 @@ class JanusPro:
     rms_norm_eps = float(l_params.get("rms_norm_eps", 1e-6))
     rope_theta = float(l_params.get("rope_theta", 10000.0))
     max_pos = int(l_params.get("max_position_embeddings", 16384))
-    tie_word_embeddings = bool(l_params.get("tie_word_embeddings", False))
+    tie_word_embeddings = export_utils.parse_bool_flag(
+        l_params.get("tie_word_embeddings"),
+        default=False,
+        flag_name="tie_word_embeddings",
+    )
 
     llm_config = transformers.LlamaConfig(
         vocab_size=vocab_size,
@@ -732,9 +749,6 @@ class JanusPro:
         bos_token_id=int(l_params.get("bos_token_id", 100000)),
         eos_token_id=int(l_params.get("eos_token_id", 100001)),
     )
-    # pylint: disable=protected-access
-    llm_config._attn_implementation = "lrt_transposed_attention"
-    # pylint: enable=protected-access
 
     has_st_weights = (
         "language_model.lm_head.weight" in self._weight_map
@@ -747,71 +761,34 @@ class JanusPro:
             )
         )
     )
-    use_v2 = strict and bool(export_config.use_v2) and has_st_weights
-    base_loader = None
-    if use_v2:
-      with weights_loader_lib.init_params_on_meta():
-        llama_model = transformers.LlamaForCausalLM(llm_config)
-      llama_model.eval()
-      base_loader = weights_loader_lib.HFCheckpointWeightsLoader(
-          self.model_dir,
-          tie_word_embeddings=tie_word_embeddings,
-          extra_prefixes=("language_model.model.",),
-      )
-      weights_loader_lib.load_persistent_buffers_(llama_model, base_loader)
-      param_names = [name for name, _ in llama_model.named_parameters()]
-      consumed = _resolve_llm_checkpoint_keys(
-          param_names,
-          set(self._weight_map),
-          tie_word_embeddings=tie_word_embeddings,
-          strict=strict,
-      )
-      modeling.verify_checkpoint_keys_consumed(
-          self._state_dict,
-          self._weight_map,
-          consumed,
-          "llm_backbone",
-          prefixes=("language_model.", "model.", "lm_head."),
-      )
-      self._consumed_keys.update(consumed)
-    else:
-      llama_model = (
-          transformers.LlamaForCausalLM(llm_config).eval().to(torch.float32)
-      )
-      populated: set[int] = set()
-      consumed = set()
-      for name, param in llama_model.model.named_parameters():
-        modeling.copy_weight(
-            param,
-            self._state_dict,
-            self._weight_map,
-            f"language_model.model.{name}",
-            f"model.{name}",
+    use_v2 = (
+        strict
+        and bool(export_config.use_v2)
+        and has_st_weights
+        and converter_v2.is_supported()
+    )
+    with contextlib.ExitStack() as stack:
+      base_loader = None
+      if use_v2:
+        with weights_loader_lib.init_params_on_meta():
+          llama_model = transformers.LlamaForCausalLM(
+              llm_config  # pyrefly: ignore[bad-argument-type]
+          )
+        llama_model.eval()
+        base_loader = stack.enter_context(
+            checkpoint_utils.open_filtered_hf_weights_loader(
+                self.model_dir,
+                tie_word_embeddings=tie_word_embeddings,
+                extra_prefixes=("language_model.model.",),
+            )
+        )
+        weights_loader_lib.load_persistent_buffers_(llama_model, base_loader)
+        param_names = [name for name, _ in llama_model.named_parameters()]
+        consumed = _resolve_llm_checkpoint_keys(
+            param_names,
+            set(self._weight_map),
+            tie_word_embeddings=tie_word_embeddings,
             strict=strict,
-            populated=populated,
-            consumed_keys=consumed,
-        )
-      if tie_word_embeddings:
-        lm_head_keys = (
-            "language_model.lm_head.weight",
-            "language_model.model.embed_tokens.weight",
-            "lm_head.weight",
-            "model.embed_tokens.weight",
-        )
-      else:
-        lm_head_keys = ("language_model.lm_head.weight", "lm_head.weight")
-      modeling.copy_weight(
-          llama_model.lm_head.weight,
-          self._state_dict,
-          self._weight_map,
-          *lm_head_keys,
-          strict=strict,
-          populated=populated,
-          consumed_keys=consumed,
-      )
-      if strict:
-        modeling.verify_all_parameters_populated(
-            llama_model, populated, "llm_backbone"
         )
         modeling.verify_checkpoint_keys_consumed(
             self._state_dict,
@@ -820,72 +797,98 @@ class JanusPro:
             "llm_backbone",
             prefixes=("language_model.", "model.", "lm_head."),
         )
-      self._consumed_keys.update(consumed)
-
-    cache_lengths = export_config.cache_lengths or [export_config.cache_length]
-    prefill_lengths = export_config.prefill_lengths or [128]
-
-    out_path = os.path.join(output_dir, "llm_backbone_fp32.tflite")
-    intermediates_dir = os.path.join(output_dir, "llm_backbone_intermediates")
-
-    llama_model.set_attn_implementation("lrt_transposed_attention")
-    signatures = []
-    for cache_len in cache_lengths:
-      iter_config = dataclasses.replace(
-          export_config,
-          cache_length=cache_len,
-          prefill_lengths=prefill_lengths,
-          externalize_embedder=True,
-      )
-      prefill_module = _BasePrefillModule(llama_model, iter_config)
-      decode_module = _JanusProLlmGenerateModule(llama_model, iter_config)
-      for module in (prefill_module, decode_module):
-        for sig_name, (inputs, dynamic_shapes) in module.get_sample_inputs(
-            llm_config
-        ).items():
-          if len(cache_lengths) > 1:
-            sig_name = f"{sig_name}_cache_{cache_len}"
-          signatures.append((sig_name, module, inputs, dynamic_shapes))
-
-    signature_modules = list({id(s[1]): s[1] for s in signatures}.values())
-    lightweight = export_config.experimental_lightweight_conversion
-    with weights_loader_lib.prepare_for_export(
-        base_loader, *signature_modules
-    ) as weights_loader:
-      converter = converter_utils.Converter()
-      for sig_name, module, inputs, _ in signatures:
-        converter.add_signature(
-            sig_name,
-            module.eval(),
-            sample_kwargs=inputs,
-        )
-      if use_v2:
-        converter.convert(
-            lightweight_conversion=lightweight,
-            strict_export=False,
-            use_v2=True,
-            delete_in_memory_params=True,
-            allow_reuse_intermediates=False,
-            weights_loader=weights_loader,
-            export_dir=intermediates_dir,
-            output_file_path=out_path,
-            _litert_converter_flags={
-                "fold_fp16_casts_into_fully_connected": True,
-            },
-        )
+        self._consumed_keys.update(consumed)
       else:
-        lrt_model = converter.convert(
-            lightweight_conversion=lightweight,
-            strict_export=False,
+        llama_model = (
+            transformers.LlamaForCausalLM(
+                llm_config  # pyrefly: ignore[bad-argument-type]
+            )
+            .eval()
+            .to(torch.float32)
         )
-        lrt_model.export(out_path)
-        del lrt_model
+        populated: set[int] = set()
+        consumed = set()
+        for name, param in llama_model.model.named_parameters():
+          modeling.copy_weight(
+              param,
+              self._state_dict,
+              self._weight_map,
+              f"language_model.model.{name}",
+              f"model.{name}",
+              strict=strict,
+              populated=populated,
+              consumed_keys=consumed,
+          )
+        if tie_word_embeddings:
+          lm_head_keys = (
+              "language_model.lm_head.weight",
+              "language_model.model.embed_tokens.weight",
+              "lm_head.weight",
+              "model.embed_tokens.weight",
+          )
+        else:
+          lm_head_keys = ("language_model.lm_head.weight", "lm_head.weight")
+        modeling.copy_weight(
+            llama_model.lm_head.weight,
+            self._state_dict,
+            self._weight_map,
+            *lm_head_keys,
+            strict=strict,
+            populated=populated,
+            consumed_keys=consumed,
+        )
+        if strict:
+          modeling.verify_all_parameters_populated(
+              llama_model, populated, "llm_backbone"
+          )
+          modeling.verify_checkpoint_keys_consumed(
+              self._state_dict,
+              self._weight_map,
+              consumed,
+              "llm_backbone",
+              prefixes=("language_model.", "model.", "lm_head."),
+          )
+        self._consumed_keys.update(consumed)
 
-    if os.path.exists(intermediates_dir):
-      shutil.rmtree(intermediates_dir, ignore_errors=True)
+      cache_lengths = export_config.cache_lengths or [
+          export_config.cache_length
+      ]
+      prefill_lengths = export_config.prefill_lengths or [128]
+
+      out_path = os.path.join(output_dir, "llm_backbone_fp32.tflite")
+      intermediates_dir = os.path.join(output_dir, "llm_backbone_intermediates")
+
+      llama_model.set_attn_implementation("lrt_transposed_attention")
+      signatures = []
+      for cache_len in cache_lengths:
+        iter_config = dataclasses.replace(
+            export_config,
+            cache_length=cache_len,
+            prefill_lengths=prefill_lengths,
+            externalize_embedder=True,
+        )
+        prefill_module = _BasePrefillModule(llama_model, iter_config)
+        decode_module = _JanusProLlmGenerateModule(llama_model, iter_config)
+        for module in (prefill_module, decode_module):
+          for sig_name, (inputs, _) in module.get_sample_inputs(
+              llm_config
+          ).items():
+            if len(cache_lengths) > 1:
+              sig_name = f"{sig_name}_cache_{cache_len}"
+            signatures.append((sig_name, module, inputs))
+
+      result_path = export_utils.export_and_quantize_subgraph(
+          signatures,
+          out_path,
+          quantization_recipe=export_config.quantization_recipe,
+          use_v2=use_v2,
+          weights_loader=base_loader,
+          intermediates_dir=intermediates_dir if use_v2 else None,
+          strict_export=False,
+      )
     del llama_model
     gc.collect()
-    return modeling.maybe_quantize(out_path, export_config.quantization_recipe)
+    return result_path
 
   def export(
       self, export_config: exportable_module_config.ExportableModuleConfig
@@ -1006,5 +1009,4 @@ class JanusPro:
         ),
         supported_languages=["en-US", "zh-CN"],
     )
-    metadata.any2any_model_type.custom_model.Pack(janus_proto)
-    return metadata
+    return extension_utils.pack_custom_model_metadata(metadata, janus_proto)

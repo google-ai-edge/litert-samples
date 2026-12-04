@@ -15,11 +15,6 @@
 #include "models/deepseek/janus_pro/runner/janus_pro_test_utils.h"
 
 #include <cstddef>
-#include <cstdint>
-#include <filesystem>  // NOLINT: Required for path manipulation.
-#include <fstream>
-#include <ios>
-#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,14 +24,11 @@
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/span.h"
 #include "omni/any2any/any2any_test_utils.h"
 #include "runtime/proto/any2any_metadata.pb.h"
 #include "runtime/proto/any2any_model_type.pb.h"
 #include "schema/core/litertlm_header_schema_generated.h"
-#include "stb_image_write.h"
 #include "tflite/schema/schema_generated.h"
 
 namespace litert::omni::any2any {
@@ -91,58 +83,6 @@ constexpr absl::string_view kMinimalJanusProTokenizerJson = R"json({
 })json";
 
 }  // namespace
-
-absl::StatusOr<std::string> ReadFileBytes(const std::filesystem::path& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in.is_open()) {
-    return absl::InternalError(absl::StrCat("Failed to open: ", path.string()));
-  }
-  return std::string(std::istreambuf_iterator<char>(in),
-                     std::istreambuf_iterator<char>());
-}
-
-absl::StatusOr<std::vector<uint8_t>> EncodePngBytes(
-    absl::Span<const uint8_t> pixels, int width, int height, int channels) {
-  if (width <= 0 || height <= 0 || channels <= 0) {
-    return absl::InvalidArgumentError(
-        "PNG width, height, and channels must be positive.");
-  }
-  const size_t expected_size = static_cast<size_t>(width) * height * channels;
-  if (pixels.size() != expected_size) {
-    return absl::InvalidArgumentError(
-        "Pixel buffer size does not match width * height * channels.");
-  }
-  std::vector<uint8_t> png_bytes;
-  const int ok = stbi_write_png_to_func(
-      +[](void* context, void* data, int size) {
-        auto* out = static_cast<std::vector<uint8_t>*>(context);
-        const auto* bytes = static_cast<const uint8_t*>(data);
-        out->insert(out->end(), bytes, bytes + size);
-      },
-      &png_bytes, width, height, channels, pixels.data(), width * channels);
-  if (ok == 0 || png_bytes.empty()) {
-    return absl::InternalError("stbi_write_png_to_func failed.");
-  }
-  return png_bytes;
-}
-
-absl::Status WriteTestPngFile(const std::filesystem::path& path,
-                              absl::Span<const uint8_t> pixels, int width,
-                              int height, int channels) {
-  ABSL_ASSIGN_OR_RETURN(std::vector<uint8_t> png_bytes,
-                        EncodePngBytes(pixels, width, height, channels));
-  std::ofstream out(path, std::ios::binary);
-  if (!out.is_open()) {
-    return absl::InternalError(
-        absl::StrCat("Failed to open PNG file for writing: ", path.string()));
-  }
-  out.write(reinterpret_cast<const char*>(png_bytes.data()), png_bytes.size());
-  if (!out.good()) {
-    return absl::InternalError(
-        absl::StrCat("Failed to write PNG file: ", path.string()));
-  }
-  return absl::OkStatus();
-}
 
 absl::StatusOr<lm::proto::Any2AnyMetadata> BuildDefaultTestMetadata(
     const JanusProTestBundleOptions& options) {
