@@ -15,9 +15,11 @@
 """Out-of-tree `ModelExtension` for OmniGen2 (`OmniGen2/OmniGen2`)."""
 
 from collections.abc import Mapping
+import types
 from typing import Any
 
 from litert_torch.generative.export_hf.model_ext import extension as extension_lib
+from litert_torch.generative.export_hf.model_ext import extension_utils
 
 from models.omnigen.omnigen2.export import omnigen2 as omnigen2_lib
 
@@ -26,7 +28,7 @@ from models.omnigen.omnigen2.export import omnigen2 as omnigen2_lib
 # `dit_x_embedder`, `dit_noise_refiner`, `dit_single_block_4`,
 # `dit_single_block_5`) are emitted as `.tflite.bin` artifacts and packed as
 # named `GenericBinaryData` sections by `package_image_gen_model`.
-OMNIGEN2_SECTION_TYPES = {
+OMNIGEN2_SECTION_TYPES: Mapping[str, str] = types.MappingProxyType({
     'text_encoder': 'tf_lite_text_encoder',
     'dit_single_block_0': 'tf_lite_diffusion_transformer_single_block_0',
     'dit_single_block_1': 'tf_lite_diffusion_transformer_single_block_1',
@@ -34,7 +36,7 @@ OMNIGEN2_SECTION_TYPES = {
     'dit_single_block_3': 'tf_lite_diffusion_transformer_single_block_3',
     'dit_final': 'tf_lite_diffusion_transformer_final',
     'vae_decoder': 'tf_lite_image_decoder',
-}
+})
 
 
 @extension_lib.register_model_extension()
@@ -85,19 +87,11 @@ class OmniGen2Extension(extension_lib.ModelExtension):
       config_dict: Mapping[str, Any] | None = None,
   ) -> bool:
     """Identifies OmniGen2 Diffusers checkpoints (`OmniGen2Pipeline`)."""
-    task_name = getattr(task, 'value', task)
-    if task_name not in (
-        None,
-        'auto',
-        extension_lib.ExportTask.TEXT_TO_IMAGE,
-        extension_lib.ExportTask.TEXT_TO_IMAGE.value,
-    ):
-      return False
-    if config_dict and config_dict.get('_class_name') == 'OmniGen2Pipeline':
-      return True
-    lowered_path = (model_path or '').lower()
-    return (
-        'omnigen2' in lowered_path
-        or 'omnigen-2' in lowered_path
-        or 'omnigen_2' in lowered_path
+    return extension_utils.match_checkpoint_by_metadata(
+        model_path,
+        task=task,
+        config_dict=config_dict,
+        allowed_tasks=(extension_lib.ExportTask.TEXT_TO_IMAGE,),
+        class_names=('OmniGen2Pipeline',),
+        path_substrings=('omnigen2', 'omnigen-2', 'omnigen_2'),
     )
