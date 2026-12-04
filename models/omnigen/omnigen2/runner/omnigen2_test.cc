@@ -40,18 +40,18 @@
 #include "litert/cc/litert_ranked_tensor_type.h"
 #include "litert/cc/litert_tensor_buffer.h"
 #include "litert/cc/litert_tensor_buffer_types.h"
-#include "omni/any2any/any2any_test_utils.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/mock_litert_runner.h"
 #include "omni/base/model_resources.h"
-#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
 #include "omni/omni_engine.h"
 #include "omni/omni_registry.h"
 #include "omni/omni_session.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "omni/text2image/io_types.h"
 #include "omni/text2image/prompt_source.h"
+#include "omni/text2image/text2image_math.h"
 #include "omni/text2image/vae_decoder_stage.h"
 #include "runtime/executor/executor_settings_base.h"
 #include "runtime/proto/image_gen_model_type.pb.h"
@@ -420,8 +420,8 @@ TEST(OmniGen2FactoryTest,
   }
   ASSERT_OK_AND_ASSIGN(
       std::vector<float> packed,
-      PackOmniGen2Latents(nchw_expected, config.in_channels, kLatentDim,
-                          kLatentDim, config.patch_size));
+      PackPatchLatents(nchw_expected, config.in_channels, kLatentDim,
+                       kLatentDim, config.patch_size));
 
   EXPECT_CALL(*runner, Run(absl::string_view(""), _, _))
       .WillOnce([&](absl::string_view, absl::Span<const TensorBuffer> inputs,
@@ -486,7 +486,7 @@ TEST(OmniGen2FactoryTest,
   constexpr int kImgPixels = 32 * 32;
 
   std::vector<float> decoded_vals(3 * kImgPixels, 1.0f);
-  const std::string tflite_buf = any2any::BuildMinimalTfliteModelBuffer(
+  const std::string tflite_buf = BuildMinimalTfliteModelBuffer(
       {{"args_0",
         {1, config.in_channels, kLatentDim, kLatentDim},
         tflite::TensorType_FLOAT32}},
@@ -494,13 +494,8 @@ TEST(OmniGen2FactoryTest,
         {1, 3, config.img_size, config.img_size},
         tflite::TensorType_FLOAT32,
         decoded_vals}});
-  ModelOptions options;
-  options.backend = lm::Backend::CPU;
-  options.num_threads = 1;
-  options.cache_dir = ":nocache";
-  ASSERT_OK_AND_ASSIGN(
-      CompiledModel compiled,
-      CreateCompiledModelFromBuffer(env, options, tflite_buf, "test_vae"));
+  ASSERT_OK_AND_ASSIGN(CompiledModel compiled,
+                       CompileTestCpuModel(env, tflite_buf));
 
   StubDenoiserStage denoiser;
   ASSERT_OK_AND_ASSIGN(

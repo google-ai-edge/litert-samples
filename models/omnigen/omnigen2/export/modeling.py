@@ -33,16 +33,15 @@ math of `OmniGen2/OmniGen2`, reusing common components from `transformers` and
 from __future__ import annotations
 
 import inspect
-import json
 import math
 import os
 import sys
 import types
 from typing import Any
 
-from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import bonsai_flux2
+from litert_torch.generative.export_hf.core import checkpoint_utils
+from litert_torch.generative.export_hf.core import layers
 from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import modeling_flux2
-import safetensors
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -53,44 +52,9 @@ TIMESTEP_CHANNELS = 256
 MAX_REF_IMAGES = 5
 
 
-def _resolve_safetensors_files(directory: str) -> list[str]:
-  """Resolves single or sharded safetensors file paths inside `directory`."""
-  for index_name in (
-      'diffusion_pytorch_model.safetensors.index.json',
-      'model.safetensors.index.json',
-  ):
-    index_path = os.path.join(directory, index_name)
-    if os.path.exists(index_path):
-      with open(index_path, 'r') as f:
-        index_data = json.load(f)
-      shard_files = sorted(set(index_data.get('weight_map', {}).values()))
-      return [os.path.join(directory, shard) for shard in shard_files]
-
-  for single_name in (
-      'diffusion_pytorch_model.safetensors',
-      'model.safetensors',
-  ):
-    single_path = os.path.join(directory, single_name)
-    if os.path.exists(single_path):
-      return [single_path]
-  return []
-
-
 def load_safetensors_state_dict(directory: str) -> dict[str, torch.Tensor]:
   """Loads single or sharded safetensors weights from `directory` as float32."""
-  return modeling_flux2._load_safetensors_state_dict(directory)  # pylint: disable=protected-access
-
-
-def _read_safetensors_keys(directory: str) -> set[str]:
-  """Reads tensor key names from safetensors headers without loading weights."""
-  files = _resolve_safetensors_files(directory)
-  if not files:
-    raise FileNotFoundError(f'No safetensors files found in {directory}.')
-  keys: set[str] = set()
-  for file_path in files:
-    with safetensors.safe_open(file_path, framework='pt') as handle:
-      keys.update(handle.keys())
-  return keys
+  return checkpoint_utils.load_safetensors_state_dict(directory)
 
 
 def build_omnigen2_3d_rope_cos_sin(
@@ -101,9 +65,7 @@ def build_omnigen2_3d_rope_cos_sin(
   """Computes 3D Omni-RoPE `(cos, sin)` tensors of shape `[seq_len, head_dim]`.
 
   Matches `OmniGen2RotaryPosEmbed` in `omnigen2/models/transformers/repo.py`
-  where each axis `a` of dimension `d_a` uses
-  `modeling_flux2.get_1d_rotary_pos_embed(d_a, ...)` with `theta=10000.0` and
-  complex pair rotation (`use_real=False`).
+  where each axis `a` of dimension `d_a` uses complex pair rotation.
 
   Args:
     ids: Position ID tensor of shape `[seq_len, 3]` with `(id, h, w)`
@@ -114,15 +76,7 @@ def build_omnigen2_3d_rope_cos_sin(
   Returns:
     Tuple `(cos, sin)` each of shape `[seq_len, sum(axes_dim_rope)]`.
   """
-  cos_parts = []
-  sin_parts = []
-  for axis_idx, axis_dim in enumerate(axes_dim_rope):
-    c, s = modeling_flux2.get_1d_rotary_pos_embed(
-        axis_dim, ids[:, axis_idx], theta=theta
-    )
-    cos_parts.append(c)
-    sin_parts.append(s)
-  return torch.cat(cos_parts, dim=-1), torch.cat(sin_parts, dim=-1)
+  return layers.build_axial_rope_3d(ids, axes_dim_rope, theta=theta)
 
 
 def configure_qwen2_for_gpu_export(module: nn.Module) -> None:
@@ -132,11 +86,7 @@ def configure_qwen2_for_gpu_export(module: nn.Module) -> None:
     qwen2_mod = getattr(getattr(transformers, 'models', None), 'qwen2', None)
     modeling_qwen2 = getattr(qwen2_mod, 'modeling_qwen2', None)
   if modeling_qwen2 is not None and hasattr(modeling_qwen2, 'repeat_kv'):
-    setattr(
-        modeling_qwen2,
-        'repeat_kv',
-        bonsai_flux2._repeat_kv_4d,  # pylint: disable=protected-access
-    )
+    setattr(modeling_qwen2, 'repeat_kv', layers.repeat_kv_rank4)
 
   if hasattr(module, 'config') and module.config is not None:
     setattr(module.config, '_attn_implementation', 'eager')
@@ -277,12 +227,13 @@ class OmniGen2TextEncoder(nn.Module):
     return normalized
 
   @classmethod
-  def _read_init_kwargs(cls, model_dir: str) -> dict[str, Any]:
-    config_path = os.path.join(model_dir, 'config.json')
+  def read_init_kwargs(cls, model_dir: str) -> dict[str, Any]:
+    """Reads constructor keyword arguments from `config.json` in `model_dir`."""
+    cfg = checkpoint_utils.read_json_if_exists(
+        os.path.join(model_dir, 'config.json')
+    )
     init_kwargs: dict[str, Any] = {}
-    if os.path.exists(config_path):
-      with open(config_path, 'r') as f:
-        cfg = json.load(f)
+    if cfg:
       text_cfg = cfg.get('text_config', cfg)
       valid_params = set(inspect.signature(cls.__init__).parameters.keys()) - {
           'self'
@@ -308,7 +259,7 @@ class OmniGen2TextEncoder(nn.Module):
       candidate_dir = os.path.join(pretrained_model_name_or_path, subfolder)
       if os.path.exists(candidate_dir):
         model_dir = candidate_dir
-    init_kwargs = cls._read_init_kwargs(model_dir)
+    init_kwargs = cls.read_init_kwargs(model_dir)
     model = cls(**init_kwargs)
     if not use_random_weights:
       raw_sd = load_safetensors_state_dict(model_dir)
@@ -498,23 +449,26 @@ class OmniGen2Attention(nn.Module):
     k = modeling_flux2.apply_rotary_emb(k, (cos, sin), sequence_dim=1)
 
     q = q.transpose(1, 2)
-    k = bonsai_flux2._repeat_kv_4d(k.transpose(1, 2), self.num_kv_groups)  # pylint: disable=protected-access
-    v = bonsai_flux2._repeat_kv_4d(v.transpose(1, 2), self.num_kv_groups)  # pylint: disable=protected-access
+    k = k.transpose(1, 2)
+    v = v.transpose(1, 2)
 
-    scores = torch.matmul(q, k.transpose(-2, -1)) * self.scale
-    if attention_mask is not None:
-      if attention_mask.dtype == torch.bool:
-        scores = scores.masked_fill(~attention_mask.view(b, 1, 1, s), -1e9)
-      elif attention_mask.ndim == 2:
-        scores = (
-            scores
-            + (1.0 - attention_mask.to(scores.dtype)).view(b, 1, 1, s) * -1e9
-        )
-      else:
-        scores = scores + attention_mask.to(scores.dtype)
-    probs = F.softmax(scores.float(), dim=-1).to(v.dtype)
+    attn_mask = attention_mask
+    if attn_mask is not None:
+      if attn_mask.dtype == torch.bool:
+        attn_mask = attn_mask.view(b, 1, 1, s)
+      elif attn_mask.ndim == 2:
+        attn_mask = (1.0 - attn_mask.to(dtype=torch.float32)).view(
+            b, 1, 1, s
+        ) * -1e9
     out = (
-        torch.matmul(probs, v)
+        layers.sdpa_rank4(
+            q,
+            k,
+            v,
+            attention_mask=attn_mask,
+            num_kv_groups=self.num_kv_groups,
+            scale=self.scale,
+        )
         .transpose(1, 2)
         .reshape(b, s, self.heads * self.head_dim)
     )
@@ -797,7 +751,7 @@ class OmniGen2Transformer2DModel(nn.Module):
       ref_image_hidden_states: list[list[torch.Tensor]] | None = None,
   ) -> torch.Tensor:
     """Full reference-compatible forward pass of `OmniGen2Transformer2DModel`."""
-    b, c, h, w = latents.shape
+    b, _, h, w = latents.shape
     if b != 1:
       raise ValueError(f'OmniGen2Transformer2DModel expects batch=1, got {b}.')
     p = self.patch_size
@@ -825,16 +779,13 @@ class OmniGen2Transformer2DModel(nn.Module):
       cap_ids[:active_cap_len] = arange_cap.unsqueeze(-1).expand(
           active_cap_len, 3
       )
-    cap_cos, cap_sin = build_omnigen2_3d_rope_cos_sin(
-        cap_ids, axes_dim_rope=self.axes_dim_rope, theta=self.rope_theta
+    cap_cos_4d, cap_sin_4d = layers.build_axial_rope_3d(
+        cap_ids,
+        self.axes_dim_rope,
+        theta=self.rope_theta,
+        active_len=active_cap_len,
+        expand_for_attention=True,
     )
-    if active_cap_len < seq_len:
-      cap_cos = cap_cos.clone()
-      cap_sin = cap_sin.clone()
-      cap_cos[active_cap_len:] = 0.0
-      cap_sin[active_cap_len:] = 0.0
-    cap_cos_4d = cap_cos.unsqueeze(0).unsqueeze(2)
-    cap_sin_4d = cap_sin.unsqueeze(0).unsqueeze(2)
 
     cap_mask_4d = (1.0 - text_attention_mask.to(latents.dtype)).view(
         1, 1, 1, seq_len
@@ -855,23 +806,20 @@ class OmniGen2Transformer2DModel(nn.Module):
       for j, ref_img in enumerate(ref_image_hidden_states[0]):
         _, ref_h, ref_w = ref_img.shape
         ref_gh, ref_gw = ref_h // p, ref_w // p
-        packed_ref = (
-            ref_img.unsqueeze(0)
-            .view(1, c, ref_gh, p, ref_gw, p)
-            .permute(0, 2, 4, 3, 5, 1)
-            .contiguous()
-            .view(1, ref_gh * ref_gw, p * p * c)
+        packed_ref = layers.pack_patch_latents_2x2(
+            ref_img.unsqueeze(0), patch_size=p
         )
         rh = torch.arange(ref_gh, dtype=torch.float32, device=latents.device)
         rw = torch.arange(ref_gw, dtype=torch.float32, device=latents.device)
         r_grid_h, r_grid_w = torch.meshgrid(rh, rw, indexing='ij')
         r_t = torch.full_like(r_grid_h, float(pe_shift))
         ref_ids = torch.stack([r_t, r_grid_h, r_grid_w], dim=-1).reshape(-1, 3)
-        r_cos, r_sin = build_omnigen2_3d_rope_cos_sin(
-            ref_ids, axes_dim_rope=self.axes_dim_rope, theta=self.rope_theta
+        r_cos_4d, r_sin_4d = layers.build_axial_rope_3d(
+            ref_ids,
+            self.axes_dim_rope,
+            theta=self.rope_theta,
+            expand_for_attention=True,
         )
-        r_cos_4d = r_cos.unsqueeze(0).unsqueeze(2)
-        r_sin_4d = r_sin.unsqueeze(0).unsqueeze(2)
         ref_refined = self.embed_and_refine_ref_image(
             packed_ref, r_cos_4d, r_sin_4d, temb, image_index=j
         )
@@ -880,22 +828,18 @@ class OmniGen2Transformer2DModel(nn.Module):
         ref_sin_list.append(r_sin_4d)
         pe_shift += max(ref_gh, ref_gw)
 
-    packed_x = (
-        latents.view(1, c, grid_h, p, grid_w, p)
-        .permute(0, 2, 4, 3, 5, 1)
-        .contiguous()
-        .view(1, img_tokens, p * p * c)
-    )
+    packed_x = layers.pack_patch_latents_2x2(latents, patch_size=p)
     ih = torch.arange(grid_h, dtype=torch.float32, device=latents.device)
     iw = torch.arange(grid_w, dtype=torch.float32, device=latents.device)
     i_grid_h, i_grid_w = torch.meshgrid(ih, iw, indexing='ij')
     i_t = torch.full_like(i_grid_h, float(pe_shift))
     img_ids = torch.stack([i_t, i_grid_h, i_grid_w], dim=-1).reshape(-1, 3)
-    img_cos, img_sin = build_omnigen2_3d_rope_cos_sin(
-        img_ids, axes_dim_rope=self.axes_dim_rope, theta=self.rope_theta
+    img_cos_4d, img_sin_4d = layers.build_axial_rope_3d(
+        img_ids,
+        self.axes_dim_rope,
+        theta=self.rope_theta,
+        expand_for_attention=True,
     )
-    img_cos_4d = img_cos.unsqueeze(0).unsqueeze(2)
-    img_sin_4d = img_sin.unsqueeze(0).unsqueeze(2)
 
     x_hidden = self.x_embedder(packed_x)
     for layer in self.noise_refiner:
@@ -934,25 +878,22 @@ class OmniGen2Transformer2DModel(nn.Module):
 
     out_hidden = self.norm_out(joint_hidden, temb)
     img_out = out_hidden[:, -img_tokens:, :]
-    return (
-        img_out.view(1, grid_h, grid_w, p, p, self.out_channels)
-        .permute(0, 5, 1, 3, 2, 4)
-        .contiguous()
-        .view(1, self.out_channels, h, w)
+    return layers.unpack_patch_latents_2x2(
+        img_out, h, w, patch_size=p, channels=self.out_channels
     )
 
   @classmethod
-  def _read_init_kwargs(cls, model_dir: str) -> dict[str, Any]:
-    config_path = os.path.join(model_dir, 'config.json')
-    init_kwargs: dict[str, Any] = {}
-    if os.path.exists(config_path):
-      with open(config_path, 'r') as f:
-        cfg = json.load(f)
-      valid_params = set(inspect.signature(cls.__init__).parameters.keys()) - {
-          'self'
-      }
-      init_kwargs = {k: v for k, v in cfg.items() if k in valid_params}
-    return init_kwargs
+  def read_init_kwargs(cls, model_dir: str) -> dict[str, Any]:
+    """Reads constructor keyword arguments from `config.json` in `model_dir`."""
+    cfg = checkpoint_utils.read_json_if_exists(
+        os.path.join(model_dir, 'config.json')
+    )
+    if not cfg:
+      return {}
+    valid_params = set(inspect.signature(cls.__init__).parameters.keys()) - {
+        'self'
+    }
+    return {k: v for k, v in cfg.items() if k in valid_params}
 
   @classmethod
   def from_pretrained(
@@ -970,7 +911,7 @@ class OmniGen2Transformer2DModel(nn.Module):
         if subfolder
         else pretrained_model_name_or_path
     )
-    init_kwargs = cls._read_init_kwargs(model_dir)
+    init_kwargs = cls.read_init_kwargs(model_dir)
     state_dict: dict[str, torch.Tensor] = {}
     if not use_random_weights:
       state_dict = load_safetensors_state_dict(model_dir)
@@ -1027,22 +968,22 @@ class OmniGen2AutoencoderKL(modeling_flux2.AutoencoderKLFlux2):
     del self.bn
 
   @classmethod
-  def _read_init_kwargs(cls, model_dir: str) -> dict[str, Any]:
-    config_path = os.path.join(model_dir, 'config.json')
-    init_kwargs: dict[str, Any] = {}
-    if os.path.exists(config_path):
-      with open(config_path, 'r') as f:
-        cfg = json.load(f)
-      valid_params = (
-          set(
-              inspect.signature(
-                  modeling_flux2.AutoencoderKLFlux2.__init__
-              ).parameters.keys()
-          )
-          | set(inspect.signature(cls.__init__).parameters.keys())
-      ) - {'self', 'args', 'kwargs'}
-      init_kwargs = {k: v for k, v in cfg.items() if k in valid_params}
-    return init_kwargs
+  def read_init_kwargs(cls, model_dir: str) -> dict[str, Any]:
+    """Reads constructor keyword arguments from `config.json` in `model_dir`."""
+    cfg = checkpoint_utils.read_json_if_exists(
+        os.path.join(model_dir, 'config.json')
+    )
+    if not cfg:
+      return {}
+    valid_params = (
+        set(
+            inspect.signature(
+                modeling_flux2.AutoencoderKLFlux2.__init__
+            ).parameters.keys()
+        )
+        | set(inspect.signature(cls.__init__).parameters.keys())
+    ) - {'self', 'args', 'kwargs'}
+    return {k: v for k, v in cfg.items() if k in valid_params}
 
   @classmethod
   def from_pretrained(
@@ -1060,7 +1001,7 @@ class OmniGen2AutoencoderKL(modeling_flux2.AutoencoderKLFlux2):
         if subfolder
         else pretrained_model_name_or_path
     )
-    init_kwargs = cls._read_init_kwargs(model_dir)
+    init_kwargs = cls.read_init_kwargs(model_dir)
     state_dict: dict[str, torch.Tensor] = {}
     if not use_random_weights:
       state_dict = load_safetensors_state_dict(model_dir)
@@ -1098,42 +1039,38 @@ def verify_checkpoint_keys(model_dir: str) -> dict[str, int]:
   dit_dir = os.path.join(model_dir, 'transformer')
   vae_dir = os.path.join(model_dir, 'vae')
 
-  mllm_raw_keys = _read_safetensors_keys(mllm_dir)
+  mllm_raw_keys = checkpoint_utils.list_checkpoint_keys(mllm_dir)
   placeholder = torch.empty(0, device='meta')
   mllm_norm = OmniGen2TextEncoder.normalize_mllm_state_dict(
       {k: placeholder for k in mllm_raw_keys}
   )
   with torch.device('meta'):
     te_meta = OmniGen2TextEncoder(
-        **OmniGen2TextEncoder._read_init_kwargs(mllm_dir)  # pylint: disable=protected-access
+        **OmniGen2TextEncoder.read_init_kwargs(mllm_dir)
     )
     dit_meta = OmniGen2Transformer2DModel(
-        **OmniGen2Transformer2DModel._read_init_kwargs(dit_dir)  # pylint: disable=protected-access
+        **OmniGen2Transformer2DModel.read_init_kwargs(dit_dir)
     )
     vae_meta = OmniGen2AutoencoderKL(
-        **OmniGen2AutoencoderKL._read_init_kwargs(vae_dir)  # pylint: disable=protected-access
+        **OmniGen2AutoencoderKL.read_init_kwargs(vae_dir)
     )
 
-  counts: dict[str, int] = {}
-  for name, expected, actual in (
-      ('mllm', set(te_meta.state_dict().keys()), set(mllm_norm.keys())),
-      (
-          'transformer',
-          set(dit_meta.state_dict().keys()),
-          _read_safetensors_keys(dit_dir),
-      ),
-      (
-          'vae',
-          set(vae_meta.state_dict().keys()),
-          _read_safetensors_keys(vae_dir),
-      ),
-  ):
-    missing = sorted(expected - actual)
-    unexpected = sorted(actual - expected)
-    if missing or unexpected:
-      raise ValueError(
-          f'OmniGen2 checkpoint key mismatch in {name}: '
-          f'missing={missing[:10]} unexpected={unexpected[:10]}'
-      )
-    counts[name] = len(expected)
-  return counts
+  mllm_expected = set(te_meta.state_dict().keys())
+  mllm_actual = set(mllm_norm.keys())
+  missing = sorted(mllm_expected - mllm_actual)
+  unexpected = sorted(mllm_actual - mllm_expected)
+  if missing or unexpected:
+    raise ValueError(
+        'OmniGen2 checkpoint key mismatch in mllm: '
+        f'missing={missing[:10]} unexpected={unexpected[:10]}'
+    )
+
+  dit_expected = set(dit_meta.state_dict().keys())
+  vae_expected = set(vae_meta.state_dict().keys())
+  checkpoint_utils.verify_checkpoint_keys(dit_dir, dit_expected)
+  checkpoint_utils.verify_checkpoint_keys(vae_dir, vae_expected)
+  return {
+      'mllm': len(mllm_expected),
+      'transformer': len(dit_expected),
+      'vae': len(vae_expected),
+  }

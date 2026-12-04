@@ -32,12 +32,11 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/span.h"
-#include "litert/cc/litert_tensor_buffer.h"
 #include "omni/base/fan_in_stage.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/sequenced.h"
 #include "omni/base/stage.h"
+#include "omni/utils/token_embedder_utils.h"
 #include "support/tokenizer/tokenizer.h"
 
 namespace litert::omni::any2any {
@@ -49,17 +48,12 @@ bool IsImageSegment(const JanusProEmbeddingSegment& segment) {
 }
 
 absl::StatusOr<JanusProEmbeddingSegment> EmbedControlSnippet(
-    support::Tokenizer& tokenizer, LiteRtRunner& runner,
-    absl::Span<TensorBuffer> input_buffers,
-    absl::Span<TensorBuffer> output_buffers, int vocab_size, int hidden_dim,
-    int max_batch, absl::string_view text) {
+    support::Tokenizer& tokenizer, LiteRtTokenEmbedder& embedder,
+    absl::string_view text) {
   ABSL_ASSIGN_OR_RETURN(std::vector<int> token_ids,
                         janus_pro::TokenizeControlText(tokenizer, text));
-  ABSL_ASSIGN_OR_RETURN(
-      std::vector<float> embeddings,
-      janus_pro::EmbedTokenSequence(token_ids, vocab_size, hidden_dim,
-                                    max_batch, runner, input_buffers,
-                                    output_buffers, "JanusProFrontendStage"));
+  ABSL_ASSIGN_OR_RETURN(std::vector<float> embeddings,
+                        embedder.EmbedTokens(token_ids));
   const int num_tokens = static_cast<int>(token_ids.size());
   return JanusProEmbeddingSegment{
       .embeddings = std::move(embeddings),
@@ -67,6 +61,82 @@ absl::StatusOr<JanusProEmbeddingSegment> EmbedControlSnippet(
       .num_tokens = num_tokens,
       .raw_text = std::string(text),
   };
+}
+
+absl::Status PopulateTurnTemplates(support::Tokenizer& tokenizer,
+                                   LiteRtTokenEmbedder& embedder,
+                                   const JanusProModelConfig& config,
+                                   JanusProEmbeddingSegment& first_turn_prefix,
+                                   JanusProEmbeddingSegment& next_turn_prefix,
+                                   JanusProEmbeddingSegment& turn_end_suffix) {
+  if (config.generate_image) {
+    // Visual generation mode uses `system_prompt = ""` and starts with BOS +
+    // `<|User|>: `.
+    ABSL_ASSIGN_OR_RETURN(
+        first_turn_prefix,
+        EmbedControlSnippet(
+            tokenizer, embedder,
+            absl::StrCat(janus_pro::kBosToken, janus_pro::kUserToken, ": ")));
+    next_turn_prefix = first_turn_prefix;
+    ABSL_ASSIGN_OR_RETURN(
+        turn_end_suffix,
+        EmbedControlSnippet(tokenizer, embedder,
+                            absl::StrCat("\n\n", janus_pro::kAssistantToken,
+                                         ":", janus_pro::kBeginOfImageToken)));
+    return absl::OkStatus();
+  }
+
+  std::string first_prefix(janus_pro::kBosToken);
+  if (!config.system_prompt.empty()) {
+    absl::StrAppend(&first_prefix, config.system_prompt, "\n\n");
+  }
+  absl::StrAppend(&first_prefix, janus_pro::kUserToken, ": ");
+  ABSL_ASSIGN_OR_RETURN(first_turn_prefix,
+                        EmbedControlSnippet(tokenizer, embedder, first_prefix));
+  ABSL_ASSIGN_OR_RETURN(
+      next_turn_prefix,
+      EmbedControlSnippet(
+          tokenizer, embedder,
+          absl::StrCat(janus_pro::kEosToken, janus_pro::kUserToken, ": ")));
+  ABSL_ASSIGN_OR_RETURN(
+      turn_end_suffix,
+      EmbedControlSnippet(
+          tokenizer, embedder,
+          absl::StrCat("\n\n", janus_pro::kAssistantToken, ":")));
+  return absl::OkStatus();
+}
+
+absl::Status ValidateImageSegment(const JanusProEmbeddingSegment& image,
+                                  int hidden_dim) {
+  if (image.embeddings.empty() ||
+      image.embeddings.size() % static_cast<size_t>(hidden_dim) != 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("JanusProFrontendStage image segment embedding size (",
+                     image.embeddings.size(),
+                     ") must be a positive multiple of llm_hidden_size (",
+                     hidden_dim, ")."));
+  }
+  size_t placeholder_count = 0;
+  for (int tok : image.token_ids) {
+    if (tok == janus_pro::kImageEmbedPlaceholderTokenId) {
+      ++placeholder_count;
+    } else if (tok != janus_pro::kBeginOfImageTokenId &&
+               tok != janus_pro::kEndOfImageTokenId) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("JanusProFrontendStage image segment contains "
+                       "unexpected token ID (",
+                       tok, ")."));
+    }
+  }
+  const size_t total_image_tokens =
+      image.embeddings.size() / static_cast<size_t>(hidden_dim);
+  if (placeholder_count != total_image_tokens) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "JanusProFrontendStage image segment placeholder token count (",
+        placeholder_count, ") does not match image embedding token count (",
+        total_image_tokens, ")."));
+  }
+  return absl::OkStatus();
 }
 
 }  // namespace
@@ -97,65 +167,24 @@ JanusProFrontendStage::Create(
     std::shared_ptr<support::Tokenizer> absl_nonnull tokenizer,
     std::shared_ptr<LiteRtRunner> absl_nonnull text_embedder_runner,
     const JanusProModelConfig& config) {
-  if (config.llm_hidden_size <= 0 || config.llm_vocab_size <= 0) {
-    return absl::InvalidArgumentError(
-        "JanusProFrontendStage config.llm_hidden_size and "
-        "config.llm_vocab_size must be positive.");
-  }
-
   ABSL_ASSIGN_OR_RETURN(
-      std::vector<TensorBuffer> embed_inputs,
-      text_embedder_runner->CreateInputBuffers(/*signature_name=*/""));
-  ABSL_ASSIGN_OR_RETURN(
-      std::vector<TensorBuffer> embed_outputs,
-      text_embedder_runner->CreateOutputBuffers(/*signature_name=*/""));
-  ABSL_ASSIGN_OR_RETURN(int max_batch,
-                        janus_pro::ValidateTextEmbedderBuffers(
-                            embed_inputs, embed_outputs, config.llm_hidden_size,
-                            "JanusProFrontendStage"));
-
-  auto embed_control =
-      [&](absl::string_view text) -> absl::StatusOr<JanusProEmbeddingSegment> {
-    return EmbedControlSnippet(
-        *tokenizer, *text_embedder_runner, absl::MakeSpan(embed_inputs),
-        absl::MakeSpan(embed_outputs), config.llm_vocab_size,
-        config.llm_hidden_size, max_batch, text);
-  };
+      std::shared_ptr<LiteRtTokenEmbedder> embedder,
+      LiteRtTokenEmbedder::Create(std::move(text_embedder_runner),
+                                  LiteRtTokenEmbedder::Options{
+                                      .hidden_size = config.llm_hidden_size,
+                                      .vocab_size = config.llm_vocab_size,
+                                  }));
 
   PrecomputedTemplates templates;
-  if (config.generate_image) {
-    // Visual generation mode uses `system_prompt = ""` and starts with BOS +
-    // `<|User|>: `.
-    ABSL_ASSIGN_OR_RETURN(
-        templates.first_turn_prefix,
-        embed_control(
-            absl::StrCat(janus_pro::kBosToken, janus_pro::kUserToken, ": ")));
-    templates.next_turn_prefix = templates.first_turn_prefix;
-    ABSL_ASSIGN_OR_RETURN(
-        templates.turn_end_suffix,
-        embed_control(absl::StrCat("\n\n", janus_pro::kAssistantToken, ":",
-                                   janus_pro::kBeginOfImageToken)));
-  } else {
-    std::string first_prefix(janus_pro::kBosToken);
-    if (!config.system_prompt.empty()) {
-      absl::StrAppend(&first_prefix, config.system_prompt, "\n\n");
-    }
-    absl::StrAppend(&first_prefix, janus_pro::kUserToken, ": ");
-    ABSL_ASSIGN_OR_RETURN(templates.first_turn_prefix,
-                          embed_control(first_prefix));
-    ABSL_ASSIGN_OR_RETURN(
-        templates.next_turn_prefix,
-        embed_control(
-            absl::StrCat(janus_pro::kEosToken, janus_pro::kUserToken, ": ")));
-    ABSL_ASSIGN_OR_RETURN(
-        templates.turn_end_suffix,
-        embed_control(absl::StrCat("\n\n", janus_pro::kAssistantToken, ":")));
-  }
+  ABSL_RETURN_IF_ERROR(PopulateTurnTemplates(
+      *tokenizer, *embedder, config, templates.first_turn_prefix,
+      templates.next_turn_prefix, templates.turn_end_suffix));
 
   ABSL_ASSIGN_OR_RETURN(
       JanusProEmbeddingSegment boundary,
-      embed_control(absl::StrCat(janus_pro::kBeginOfImageToken,
-                                 janus_pro::kEndOfImageToken, "\n")));
+      EmbedControlSnippet(*tokenizer, *embedder,
+                          absl::StrCat(janus_pro::kBeginOfImageToken,
+                                       janus_pro::kEndOfImageToken, "\n")));
   const size_t hidden = static_cast<size_t>(config.llm_hidden_size);
   if (boundary.token_ids.size() < 2 ||
       boundary.embeddings.size() != boundary.token_ids.size() * hidden) {
@@ -173,18 +202,13 @@ JanusProFrontendStage::Create(
   templates.image_newline_embeddings.assign(
       boundary.embeddings.begin() + 2 * hidden, boundary.embeddings.end());
 
-  templates.bos_token_id = janus_pro::ResolveSpecialTokenId(
+  templates.bos_token_id = ResolveSpecialTokenId(
       *tokenizer, janus_pro::kBosToken, janus_pro::kBosTokenId);
-  templates.pad_token_id = janus_pro::ResolveSpecialTokenId(
+  templates.pad_token_id = ResolveSpecialTokenId(
       *tokenizer, janus_pro::kPadToken, janus_pro::kPadTokenId);
-  const std::vector<int> bos_pad_ids = {templates.bos_token_id,
-                                        templates.pad_token_id};
   ABSL_ASSIGN_OR_RETURN(
       std::vector<float> bos_pad_embs,
-      janus_pro::EmbedTokenSequence(
-          bos_pad_ids, config.llm_vocab_size, config.llm_hidden_size, max_batch,
-          *text_embedder_runner, absl::MakeSpan(embed_inputs),
-          absl::MakeSpan(embed_outputs), "JanusProFrontendStage"));
+      embedder->EmbedTokens({templates.bos_token_id, templates.pad_token_id}));
   templates.bos_embedding.assign(bos_pad_embs.begin(),
                                  bos_pad_embs.begin() + hidden);
   templates.pad_embedding.assign(bos_pad_embs.begin() + hidden,
@@ -224,34 +248,7 @@ absl::Status JanusProFrontendStage::ScheduleInternal() {
 absl::StatusOr<JanusProEmbeddingSegment>
 JanusProFrontendStage::FrameImageSegment(
     const JanusProEmbeddingSegment& image) const {
-  if (image.embeddings.empty() ||
-      image.embeddings.size() % static_cast<size_t>(hidden_dim_) != 0) {
-    return absl::InvalidArgumentError(
-        absl::StrCat("JanusProFrontendStage image segment embedding size (",
-                     image.embeddings.size(),
-                     ") must be a positive multiple of llm_hidden_size (",
-                     hidden_dim_, ")."));
-  }
-  size_t placeholder_count = 0;
-  for (int tok : image.token_ids) {
-    if (tok == janus_pro::kImageEmbedPlaceholderTokenId) {
-      ++placeholder_count;
-    } else if (tok != janus_pro::kBeginOfImageTokenId &&
-               tok != janus_pro::kEndOfImageTokenId) {
-      return absl::InvalidArgumentError(
-          absl::StrCat("JanusProFrontendStage image segment contains "
-                       "unexpected token ID (",
-                       tok, ")."));
-    }
-  }
-  const size_t total_image_tokens =
-      image.embeddings.size() / static_cast<size_t>(hidden_dim_);
-  if (placeholder_count != total_image_tokens) {
-    return absl::InvalidArgumentError(absl::StrCat(
-        "JanusProFrontendStage image segment placeholder token count (",
-        placeholder_count, ") does not match image embedding token count (",
-        total_image_tokens, ")."));
-  }
+  ABSL_RETURN_IF_ERROR(ValidateImageSegment(image, hidden_dim_));
 
   std::vector<float> framed_embeddings;
   std::vector<int> framed_token_ids;

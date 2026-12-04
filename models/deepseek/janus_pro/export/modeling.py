@@ -41,7 +41,6 @@ from transformers.models.janus import modeling_janus
 # Re-export shared `export_hf` helpers.
 get_weight = weights_utils.get_weight
 make_embedding = weights_utils.make_embedding
-maybe_quantize = weights_utils.maybe_quantize
 verify_all_parameters_populated = weights_utils.verify_all_parameters_populated
 
 # Checkpoint key prefixes in `deepseek-ai/Janus-Pro-1B` / `Janus-Pro-7B` that

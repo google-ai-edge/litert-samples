@@ -20,7 +20,6 @@
 #include <memory>
 #include <vector>
 
-#include "models/omnigen/omnigen2/runner/io_types.h"
 #include "models/omnigen/omnigen2/runner/omnigen2_model_config.h"
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
@@ -31,6 +30,7 @@
 #include "omni/base/litert_runner.h"
 #include "omni/base/stage.h"
 #include "omni/text2image/io_types.h"
+#include "omni/text2image/text_encoder_stage.h"
 
 namespace litert::omni::text2image::omnigen2 {
 
@@ -96,13 +96,9 @@ class OmniGen2DenoiserStage
   };
 
   static absl::StatusOr<std::unique_ptr<OmniGen2DenoiserStage>> Create(
-      Stage<OmniGen2TextEncoderOutput>* absl_nonnull text_encoder,
+      Stage<TextEncoderOutput>* absl_nonnull text_encoder,
       const OmniGen2ModelConfig& config, Runners runners,
       InputIndices input_indices);
-
-  static absl::StatusOr<std::unique_ptr<OmniGen2DenoiserStage>> Create(
-      Stage<OmniGen2TextEncoderOutput>* absl_nonnull text_encoder,
-      const OmniGen2ModelConfig& config, Runners runners);
 
   ~OmniGen2DenoiserStage() override = default;
 
@@ -148,10 +144,10 @@ class OmniGen2DenoiserStage
     std::vector<float> uncond_velocity;
   };
 
-  OmniGen2DenoiserStage(
-      Stage<OmniGen2TextEncoderOutput>* absl_nonnull text_encoder,
-      OmniGen2ModelConfig config, Runners runners, InputIndices input_indices,
-      Buffers buffers, int temb_dim);
+  OmniGen2DenoiserStage(Stage<TextEncoderOutput>* absl_nonnull text_encoder,
+                        OmniGen2ModelConfig config, Runners runners,
+                        InputIndices input_indices, Buffers buffers,
+                        int temb_dim);
 
   // Validates `prompt_embeds`, builds per-branch 3D Omni-RoPE and masks, and
   // runs `cap_embedder` + `context_refiner`.
@@ -182,7 +178,7 @@ class OmniGen2DenoiserStage
       const PreparedBranch* absl_nullable uncond_branch,
       std::vector<float>& latents);
 
-  Stage<OmniGen2TextEncoderOutput>& text_encoder_;
+  Stage<TextEncoderOutput>& text_encoder_;
   const OmniGen2ModelConfig config_;
   Runners runners_;
   const InputIndices input_indices_;

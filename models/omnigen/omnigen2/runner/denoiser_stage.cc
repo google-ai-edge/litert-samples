@@ -15,7 +15,6 @@
 #include "models/omnigen/omnigen2/runner/denoiser_stage.h"
 
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -24,7 +23,6 @@
 #include <utility>
 #include <vector>
 
-#include "models/omnigen/omnigen2/runner/io_types.h"
 #include "models/omnigen/omnigen2/runner/omnigen2_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
@@ -43,8 +41,9 @@
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/stage.h"
-#include "omni/text2image/io_types.h"
 #include "omni/text2image/text2image_math.h"
+#include "omni/text2image/text_encoder_stage.h"
+#include "omni/utils/diffusion_utils.h"
 #include "omni/utils/tensor_utils.h"
 
 namespace litert::omni::text2image::omnigen2 {
@@ -69,52 +68,51 @@ absl::StatusOr<size_t> GetBufferNumElements(const TensorBuffer& buffer) {
   return num_elements;
 }
 
-absl::Status ValidateDistinctIndices(absl::Span<const size_t> indices,
-                                     size_t num_buffers,
-                                     absl::string_view stage_name) {
-  if (num_buffers < indices.size()) {
-    return absl::InvalidArgumentError(
-        absl::StrFormat("%s expected at least %d input buffers, got %d.",
-                        stage_name, indices.size(), num_buffers));
+struct ExpectedFloatInput {
+  size_t index;
+  size_t num_elements;
+  absl::string_view suffix;
+};
+
+absl::Status InitAndValidateSubgraph(
+    LiteRtRunner& runner, absl::Span<const ExpectedFloatInput> expected_inputs,
+    size_t expected_num_outputs, absl::string_view label,
+    std::vector<TensorBuffer>& in_buffers,
+    std::vector<TensorBuffer>& out_buffers) {
+  ABSL_ASSIGN_OR_RETURN(in_buffers, runner.CreateInputBuffers(""));
+  ABSL_ASSIGN_OR_RETURN(out_buffers, runner.CreateOutputBuffers(""));
+  std::vector<size_t> indices;
+  indices.reserve(expected_inputs.size());
+  for (const ExpectedFloatInput& spec : expected_inputs) {
+    indices.push_back(spec.index);
   }
-  for (size_t i = 0; i < indices.size(); ++i) {
-    if (indices[i] >= num_buffers) {
-      return absl::InvalidArgumentError(absl::StrFormat(
-          "%s input index %d out of bounds for %d input buffers.", stage_name,
-          indices[i], num_buffers));
-    }
-    for (size_t j = i + 1; j < indices.size(); ++j) {
-      if (indices[i] == indices[j]) {
-        return absl::InvalidArgumentError(absl::StrFormat(
-            "%s input indices must be distinct, got duplicate %d.", stage_name,
-            indices[i]));
-      }
-    }
+  if (in_buffers.size() < indices.size()) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("%s expected at least %d input buffers, got %d.", label,
+                        indices.size(), in_buffers.size()));
+  }
+  ABSL_RETURN_IF_ERROR(
+      ValidateDistinctIndices(indices, in_buffers.size(), label));
+  if (out_buffers.size() != expected_num_outputs) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("%s expected %d output buffer(s), got %d.", label,
+                        expected_num_outputs, out_buffers.size()));
+  }
+  for (const ExpectedFloatInput& spec : expected_inputs) {
+    ABSL_RETURN_IF_ERROR(
+        ValidateFloatBuffer(in_buffers[spec.index], spec.num_elements,
+                            absl::StrCat(label, " ", spec.suffix)));
   }
   return absl::OkStatus();
 }
 
-int InferActiveCaptionLength(absl::Span<const float> prompt_embeds, int seq_len,
-                             int text_hidden_size) {
-  for (int s = seq_len - 1; s >= 0; --s) {
-    const size_t row_offset =
-        static_cast<size_t>(s) * static_cast<size_t>(text_hidden_size);
-    for (int d = 0; d < text_hidden_size; ++d) {
-      if (std::abs(prompt_embeds[row_offset + d]) > 0.0f) {
-        return s + 1;
-      }
-    }
-  }
-  return seq_len;
-}
-
-int ResolveActiveCaptionLength(absl::Span<const float> prompt_embeds,
-                               int requested_active_len, int seq_len,
-                               int text_hidden_size) {
+absl::StatusOr<int> ResolveActiveCaptionLength(
+    absl::Span<const float> prompt_embeds, int requested_active_len,
+    int seq_len, int text_hidden_size) {
   if (requested_active_len > 0 && requested_active_len <= seq_len) {
     return requested_active_len;
   }
-  return InferActiveCaptionLength(prompt_embeds, seq_len, text_hidden_size);
+  return CountActiveCaptionTokens(prompt_embeds, seq_len, text_hidden_size);
 }
 
 std::vector<float> ConcatFloatVectors(absl::Span<const float> first,
@@ -160,41 +158,11 @@ absl::StatusOr<BranchRopeAndMasks> BuildBranchRopeAndMasks(
   return result;
 }
 
-void ApplyClassifierFreeGuidance(absl::Span<float> velocity,
-                                 absl::Span<const float> uncond_velocity,
-                                 float guidance_scale) {
-  for (size_t i = 0; i < velocity.size(); ++i) {
-    velocity[i] = uncond_velocity[i] +
-                  guidance_scale * (velocity[i] - uncond_velocity[i]);
-  }
-}
-
-void ApplyEulerStep(absl::Span<float> latents, absl::Span<const float> velocity,
-                    float dt) {
-  for (size_t i = 0; i < latents.size(); ++i) {
-    latents[i] += dt * velocity[i];
-  }
-}
-
-DenoisedLatents BuildDenoiserOutput(const ImageGenInputMetadata& input_metadata,
-                                    int width, int height, int steps,
-                                    uint64_t seed,
-                                    std::vector<float> packed_latents) {
-  DenoisedLatents output;
-  output.metadata = input_metadata;
-  output.metadata.width = width;
-  output.metadata.height = height;
-  output.metadata.num_inference_steps = steps;
-  output.metadata.seed = seed;
-  output.packed_latents = std::move(packed_latents);
-  return output;
-}
-
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<OmniGen2DenoiserStage>>
 OmniGen2DenoiserStage::Create(
-    Stage<OmniGen2TextEncoderOutput>* absl_nonnull text_encoder,
+    Stage<TextEncoderOutput>* absl_nonnull text_encoder,
     const OmniGen2ModelConfig& config, Runners runners,
     InputIndices input_indices) {
   ABSL_RETURN_IF_ERROR(ValidateOmniGen2ModelConfig(config));
@@ -212,111 +180,55 @@ OmniGen2DenoiserStage::Create(
     }
   }
 
-  const size_t latent_dim = static_cast<size_t>(config.img_size / 8);
-  const size_t grid_dim = latent_dim / static_cast<size_t>(config.patch_size);
+  const size_t grid_dim =
+      static_cast<size_t>(config.img_size / 8) / config.patch_size;
   const size_t img_tokens = grid_dim * grid_dim;
   const size_t seq_len = static_cast<size_t>(config.seq_len);
   const size_t joint_tokens = seq_len + img_tokens;
-  const size_t text_hidden_size = static_cast<size_t>(config.text_hidden_size);
-  const size_t dit_hidden_size = static_cast<size_t>(config.dit_hidden_size);
-  const size_t head_dim = static_cast<size_t>(config.dit_head_dim);
-  const size_t packed_ch = static_cast<size_t>(config.packed_ch);
-
-  const size_t prompt_elements = seq_len * text_hidden_size;
-  const size_t cap_hidden_elements = seq_len * dit_hidden_size;
-  const size_t img_hidden_elements = img_tokens * dit_hidden_size;
-  const size_t joint_hidden_elements = joint_tokens * dit_hidden_size;
-  const size_t latent_elements = img_tokens * packed_ch;
-  const size_t cap_rope_elements = seq_len * head_dim;
-  const size_t img_rope_elements = img_tokens * head_dim;
-  const size_t joint_rope_elements = joint_tokens * head_dim;
+  const size_t cap_hidden = seq_len * config.dit_hidden_size;
+  const size_t img_hidden = img_tokens * config.dit_hidden_size;
+  const size_t joint_hidden = joint_tokens * config.dit_hidden_size;
+  const size_t latent_elements = img_tokens * config.packed_ch;
+  const size_t cap_rope = seq_len * config.dit_head_dim;
+  const size_t img_rope = img_tokens * config.dit_head_dim;
+  const size_t joint_rope = joint_tokens * config.dit_head_dim;
 
   Buffers buffers;
-
-  // 1. Validate `cap_embedder`.
-  ABSL_ASSIGN_OR_RETURN(buffers.cap_emb_in,
-                        runners.cap_embedder->CreateInputBuffers(""));
-  ABSL_ASSIGN_OR_RETURN(buffers.cap_emb_out,
-                        runners.cap_embedder->CreateOutputBuffers(""));
-  const std::array<size_t, 1> cap_emb_indices = {
-      input_indices.cap_embedder.cap};
+  const ExpectedFloatInput cap_in[] = {
+      {input_indices.cap_embedder.cap, seq_len * config.text_hidden_size,
+       "cap"},
+  };
+  ABSL_RETURN_IF_ERROR(InitAndValidateSubgraph(
+      *runners.cap_embedder, cap_in, 1, "OmniGen2DenoiserStage cap_embedder",
+      buffers.cap_emb_in, buffers.cap_emb_out));
   ABSL_RETURN_IF_ERROR(
-      ValidateDistinctIndices(cap_emb_indices, buffers.cap_emb_in.size(),
-                              "OmniGen2DenoiserStage cap_embedder"));
-  if (buffers.cap_emb_out.size() != 1) {
-    return absl::InvalidArgumentError(absl::StrFormat(
-        "OmniGen2DenoiserStage cap_embedder expected 1 output buffer, got %d.",
-        buffers.cap_emb_out.size()));
-  }
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.cap_emb_in[input_indices.cap_embedder.cap], prompt_elements,
-      "OmniGen2DenoiserStage cap_embedder cap"));
-  ABSL_RETURN_IF_ERROR(
-      ValidateFloatBuffer(buffers.cap_emb_out[0], cap_hidden_elements,
+      ValidateFloatBuffer(buffers.cap_emb_out[0], cap_hidden,
                           "OmniGen2DenoiserStage cap_embedder output"));
 
-  // 2. Validate `context_refiner`.
-  ABSL_ASSIGN_OR_RETURN(buffers.ctx_ref_in,
-                        runners.context_refiner->CreateInputBuffers(""));
-  ABSL_ASSIGN_OR_RETURN(buffers.ctx_ref_out,
-                        runners.context_refiner->CreateOutputBuffers(""));
-  const std::array<size_t, 4> ctx_ref_indices = {
-      input_indices.context_refiner.cap,
-      input_indices.context_refiner.cos,
-      input_indices.context_refiner.sin,
-      input_indices.context_refiner.mask,
+  const auto& ctx_idx = input_indices.context_refiner;
+  const ExpectedFloatInput ctx_in[] = {
+      {ctx_idx.cap, cap_hidden, "cap"},
+      {ctx_idx.cos, cap_rope, "cos"},
+      {ctx_idx.sin, cap_rope, "sin"},
+      {ctx_idx.mask, seq_len, "mask"},
   };
   ABSL_RETURN_IF_ERROR(
-      ValidateDistinctIndices(ctx_ref_indices, buffers.ctx_ref_in.size(),
-                              "OmniGen2DenoiserStage context_refiner"));
-  if (buffers.ctx_ref_out.size() != 1) {
-    return absl::InvalidArgumentError(absl::StrFormat(
-        "OmniGen2DenoiserStage context_refiner expected 1 output buffer, got "
-        "%d.",
-        buffers.ctx_ref_out.size()));
-  }
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.ctx_ref_in[input_indices.context_refiner.cap],
-      cap_hidden_elements, "OmniGen2DenoiserStage context_refiner cap"));
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.ctx_ref_in[input_indices.context_refiner.cos], cap_rope_elements,
-      "OmniGen2DenoiserStage context_refiner cos"));
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.ctx_ref_in[input_indices.context_refiner.sin], cap_rope_elements,
-      "OmniGen2DenoiserStage context_refiner sin"));
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.ctx_ref_in[input_indices.context_refiner.mask], seq_len,
-      "OmniGen2DenoiserStage context_refiner mask"));
+      InitAndValidateSubgraph(*runners.context_refiner, ctx_in, 1,
+                              "OmniGen2DenoiserStage context_refiner",
+                              buffers.ctx_ref_in, buffers.ctx_ref_out));
   ABSL_RETURN_IF_ERROR(
-      ValidateFloatBuffer(buffers.ctx_ref_out[0], cap_hidden_elements,
+      ValidateFloatBuffer(buffers.ctx_ref_out[0], cap_hidden,
                           "OmniGen2DenoiserStage context_refiner output"));
 
-  // 3. Validate `x_embedder`.
-  ABSL_ASSIGN_OR_RETURN(buffers.x_emb_in,
-                        runners.x_embedder->CreateInputBuffers(""));
-  ABSL_ASSIGN_OR_RETURN(buffers.x_emb_out,
-                        runners.x_embedder->CreateOutputBuffers(""));
-  const std::array<size_t, 2> x_emb_indices = {
-      input_indices.x_embedder.x,
-      input_indices.x_embedder.t,
+  const ExpectedFloatInput x_in[] = {
+      {input_indices.x_embedder.x, latent_elements, "x"},
+      {input_indices.x_embedder.t, 1, "t"},
   };
+  ABSL_RETURN_IF_ERROR(InitAndValidateSubgraph(
+      *runners.x_embedder, x_in, 2, "OmniGen2DenoiserStage x_embedder",
+      buffers.x_emb_in, buffers.x_emb_out));
   ABSL_RETURN_IF_ERROR(
-      ValidateDistinctIndices(x_emb_indices, buffers.x_emb_in.size(),
-                              "OmniGen2DenoiserStage x_embedder"));
-  if (buffers.x_emb_out.size() != 2) {
-    return absl::InvalidArgumentError(absl::StrFormat(
-        "OmniGen2DenoiserStage x_embedder expected 2 output buffers "
-        "(x_emb, temb), got %d.",
-        buffers.x_emb_out.size()));
-  }
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.x_emb_in[input_indices.x_embedder.x], latent_elements,
-      "OmniGen2DenoiserStage x_embedder x"));
-  ABSL_RETURN_IF_ERROR(
-      ValidateFloatBuffer(buffers.x_emb_in[input_indices.x_embedder.t], 1,
-                          "OmniGen2DenoiserStage x_embedder t"));
-  ABSL_RETURN_IF_ERROR(
-      ValidateFloatBuffer(buffers.x_emb_out[0], img_hidden_elements,
+      ValidateFloatBuffer(buffers.x_emb_out[0], img_hidden,
                           "OmniGen2DenoiserStage x_embedder x_emb"));
   ABSL_ASSIGN_OR_RETURN(const size_t temb_elements,
                         GetBufferNumElements(buffers.x_emb_out[1]));
@@ -328,102 +240,43 @@ OmniGen2DenoiserStage::Create(
       ValidateFloatBuffer(buffers.x_emb_out[1], temb_elements,
                           "OmniGen2DenoiserStage x_embedder temb"));
 
-  // 4. Validate `noise_refiner`.
-  ABSL_ASSIGN_OR_RETURN(buffers.noise_ref_in,
-                        runners.noise_refiner->CreateInputBuffers(""));
-  ABSL_ASSIGN_OR_RETURN(buffers.noise_ref_out,
-                        runners.noise_refiner->CreateOutputBuffers(""));
-  const std::array<size_t, 4> noise_ref_indices = {
-      input_indices.noise_refiner.x,
-      input_indices.noise_refiner.cos,
-      input_indices.noise_refiner.sin,
-      input_indices.noise_refiner.temb,
+  const auto& nr_idx = input_indices.noise_refiner;
+  const ExpectedFloatInput nr_in[] = {
+      {nr_idx.x, img_hidden, "x"},
+      {nr_idx.cos, img_rope, "cos"},
+      {nr_idx.sin, img_rope, "sin"},
+      {nr_idx.temb, temb_elements, "temb"},
   };
+  ABSL_RETURN_IF_ERROR(InitAndValidateSubgraph(
+      *runners.noise_refiner, nr_in, 1, "OmniGen2DenoiserStage noise_refiner",
+      buffers.noise_ref_in, buffers.noise_ref_out));
   ABSL_RETURN_IF_ERROR(
-      ValidateDistinctIndices(noise_ref_indices, buffers.noise_ref_in.size(),
-                              "OmniGen2DenoiserStage noise_refiner"));
-  if (buffers.noise_ref_out.size() != 1) {
-    return absl::InvalidArgumentError(absl::StrFormat(
-        "OmniGen2DenoiserStage noise_refiner expected 1 output buffer, got "
-        "%d.",
-        buffers.noise_ref_out.size()));
-  }
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.noise_ref_in[input_indices.noise_refiner.x], img_hidden_elements,
-      "OmniGen2DenoiserStage noise_refiner x"));
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.noise_ref_in[input_indices.noise_refiner.cos], img_rope_elements,
-      "OmniGen2DenoiserStage noise_refiner cos"));
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.noise_ref_in[input_indices.noise_refiner.sin], img_rope_elements,
-      "OmniGen2DenoiserStage noise_refiner sin"));
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.noise_ref_in[input_indices.noise_refiner.temb], temb_elements,
-      "OmniGen2DenoiserStage noise_refiner temb"));
-  ABSL_RETURN_IF_ERROR(
-      ValidateFloatBuffer(buffers.noise_ref_out[0], img_hidden_elements,
+      ValidateFloatBuffer(buffers.noise_ref_out[0], img_hidden,
                           "OmniGen2DenoiserStage noise_refiner output"));
 
-  // 5. Validate `main_blocks[0..kNumMainBlockShards-1]`.
   for (size_t i = 0; i < kNumMainBlockShards; ++i) {
     const std::string label =
         absl::StrCat("OmniGen2DenoiserStage main_block_", i);
-    ABSL_ASSIGN_OR_RETURN(buffers.main_in[i],
-                          runners.main_blocks[i]->CreateInputBuffers(""));
-    ABSL_ASSIGN_OR_RETURN(buffers.main_out[i],
-                          runners.main_blocks[i]->CreateOutputBuffers(""));
     const auto& idx = input_indices.main_blocks[i];
-    const std::array<size_t, 5> main_indices = {idx.joint, idx.cos, idx.sin,
-                                                idx.mask, idx.temb};
-    ABSL_RETURN_IF_ERROR(ValidateDistinctIndices(
-        main_indices, buffers.main_in[i].size(), label));
-    if (buffers.main_out[i].size() != 1) {
-      return absl::InvalidArgumentError(
-          absl::StrFormat("%s expected 1 output buffer, got %d.", label,
-                          buffers.main_out[i].size()));
-    }
-    ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(buffers.main_in[i][idx.joint],
-                                             joint_hidden_elements,
-                                             absl::StrCat(label, " joint")));
-    ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(buffers.main_in[i][idx.cos],
-                                             joint_rope_elements,
-                                             absl::StrCat(label, " cos")));
-    ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(buffers.main_in[i][idx.sin],
-                                             joint_rope_elements,
-                                             absl::StrCat(label, " sin")));
-    ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(buffers.main_in[i][idx.mask],
-                                             joint_tokens,
-                                             absl::StrCat(label, " mask")));
-    ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(buffers.main_in[i][idx.temb],
-                                             temb_elements,
-                                             absl::StrCat(label, " temb")));
-    ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(buffers.main_out[i][0],
-                                             joint_hidden_elements,
-                                             absl::StrCat(label, " output")));
+    const ExpectedFloatInput main_in[] = {
+        {idx.joint, joint_hidden, "joint"}, {idx.cos, joint_rope, "cos"},
+        {idx.sin, joint_rope, "sin"},       {idx.mask, joint_tokens, "mask"},
+        {idx.temb, temb_elements, "temb"},
+    };
+    ABSL_RETURN_IF_ERROR(
+        InitAndValidateSubgraph(*runners.main_blocks[i], main_in, 1, label,
+                                buffers.main_in[i], buffers.main_out[i]));
+    ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
+        buffers.main_out[i][0], joint_hidden, absl::StrCat(label, " output")));
   }
 
-  // 6. Validate `final_stage`.
-  ABSL_ASSIGN_OR_RETURN(buffers.final_in,
-                        runners.final_stage->CreateInputBuffers(""));
-  ABSL_ASSIGN_OR_RETURN(buffers.final_out,
-                        runners.final_stage->CreateOutputBuffers(""));
-  const std::array<size_t, 2> final_indices = {
-      input_indices.final_stage.joint,
-      input_indices.final_stage.temb,
+  const ExpectedFloatInput final_in[] = {
+      {input_indices.final_stage.joint, joint_hidden, "joint"},
+      {input_indices.final_stage.temb, temb_elements, "temb"},
   };
-  ABSL_RETURN_IF_ERROR(ValidateDistinctIndices(
-      final_indices, buffers.final_in.size(), "OmniGen2DenoiserStage final"));
-  if (buffers.final_out.size() != 1) {
-    return absl::InvalidArgumentError(absl::StrFormat(
-        "OmniGen2DenoiserStage final expected 1 output buffer, got %d.",
-        buffers.final_out.size()));
-  }
-  ABSL_RETURN_IF_ERROR(ValidateFloatBuffer(
-      buffers.final_in[input_indices.final_stage.joint], joint_hidden_elements,
-      "OmniGen2DenoiserStage final joint"));
-  ABSL_RETURN_IF_ERROR(
-      ValidateFloatBuffer(buffers.final_in[input_indices.final_stage.temb],
-                          temb_elements, "OmniGen2DenoiserStage final temb"));
+  ABSL_RETURN_IF_ERROR(InitAndValidateSubgraph(
+      *runners.final_stage, final_in, 1, "OmniGen2DenoiserStage final",
+      buffers.final_in, buffers.final_out));
   ABSL_RETURN_IF_ERROR(
       ValidateFloatBuffer(buffers.final_out[0], latent_elements,
                           "OmniGen2DenoiserStage final output"));
@@ -433,15 +286,8 @@ OmniGen2DenoiserStage::Create(
       std::move(buffers), static_cast<int>(temb_elements)));
 }
 
-absl::StatusOr<std::unique_ptr<OmniGen2DenoiserStage>>
-OmniGen2DenoiserStage::Create(
-    Stage<OmniGen2TextEncoderOutput>* absl_nonnull text_encoder,
-    const OmniGen2ModelConfig& config, Runners runners) {
-  return Create(text_encoder, config, std::move(runners), InputIndices{});
-}
-
 OmniGen2DenoiserStage::OmniGen2DenoiserStage(
-    Stage<OmniGen2TextEncoderOutput>* absl_nonnull text_encoder,
+    Stage<TextEncoderOutput>* absl_nonnull text_encoder,
     OmniGen2ModelConfig config, Runners runners, InputIndices input_indices,
     Buffers buffers, int temb_dim)
     : text_encoder_(*text_encoder),
@@ -458,7 +304,7 @@ bool OmniGen2DenoiserStage::NeedScheduleInternal() const {
 absl::Status OmniGen2DenoiserStage::ScheduleInternal() {
   absl::Cleanup cleanup = [this] { SetState(State::kIdle); };
 
-  absl::StatusOr<OmniGen2TextEncoderOutput> cond = text_encoder_.GetOutput();
+  absl::StatusOr<TextEncoderOutput> cond = text_encoder_.GetOutput();
   if (absl::IsNotFound(cond.status())) {
     return absl::OkStatus();
   }
@@ -483,18 +329,17 @@ absl::Status OmniGen2DenoiserStage::ScheduleInternal() {
 
   ABSL_ASSIGN_OR_RETURN(
       PreparedBranch cond_branch,
-      PrepareBranchConditioning(cond->prompt_embeds, cond->active_seq_len,
-                                grid_h, grid_w, "prompt_embeds"));
+      PrepareBranchConditioning(cond->prompt_embeds, cond->active_len, grid_h,
+                                grid_w, "prompt_embeds"));
 
   const bool use_cfg = config_.text_guidance_scale > 1.0f &&
                        !cond->negative_prompt_embeds.empty();
   std::optional<PreparedBranch> uncond_branch;
   if (use_cfg) {
-    ABSL_ASSIGN_OR_RETURN(
-        uncond_branch,
-        PrepareBranchConditioning(cond->negative_prompt_embeds,
-                                  cond->negative_active_seq_len, grid_h, grid_w,
-                                  "negative_prompt_embeds"));
+    ABSL_ASSIGN_OR_RETURN(uncond_branch, PrepareBranchConditioning(
+                                             cond->negative_prompt_embeds,
+                                             cond->negative_active_len, grid_h,
+                                             grid_w, "negative_prompt_embeds"));
   }
 
   ABSL_RETURN_IF_ERROR(WriteBranchRopeAndMask(cond_branch));
@@ -506,8 +351,8 @@ absl::Status OmniGen2DenoiserStage::ScheduleInternal() {
   std::vector<float> nchw_noise = SampleGaussianLatents(latent_elements, seed);
   ABSL_ASSIGN_OR_RETURN(
       std::vector<float> latents,
-      PackOmniGen2Latents(nchw_noise, config_.in_channels, latent_h, latent_w,
-                          config_.patch_size));
+      PackPatchLatents(nchw_noise, config_.in_channels, latent_h, latent_w,
+                       config_.patch_size));
   ABSL_ASSIGN_OR_RETURN(std::vector<float> timesteps,
                         ComputeOmniGen2Timesteps(steps, height, width,
                                                  config_.dynamic_time_shift));
@@ -516,8 +361,8 @@ absl::Status OmniGen2DenoiserStage::ScheduleInternal() {
       steps, timesteps, cond_branch,
       uncond_branch.has_value() ? &*uncond_branch : nullptr, latents));
 
-  PushOutput(BuildDenoiserOutput(cond->metadata, width, height, steps, seed,
-                                 std::move(latents)));
+  PushOutput(BuildDenoisedLatents(cond->metadata, width, height, steps, seed,
+                                  std::move(latents)));
   return absl::OkStatus();
 }
 
@@ -533,9 +378,10 @@ OmniGen2DenoiserStage::PrepareBranchConditioning(
                         field_name, prompt_elements, prompt_embeds.size()));
   }
 
-  const int active_cap_len =
+  ABSL_ASSIGN_OR_RETURN(
+      const int active_cap_len,
       ResolveActiveCaptionLength(prompt_embeds, requested_active_len,
-                                 config_.seq_len, config_.text_hidden_size);
+                                 config_.seq_len, config_.text_hidden_size));
   ABSL_ASSIGN_OR_RETURN(
       BranchRopeAndMasks rope_and_masks,
       BuildBranchRopeAndMasks(config_, active_cap_len, grid_h, grid_w));
@@ -696,11 +542,12 @@ absl::Status OmniGen2DenoiserStage::RunFlowMatchEulerLoop(
       ABSL_RETURN_IF_ERROR(RunDenoiserBranch(
           *uncond_branch, /*write_branch_rope=*/true, workspace,
           absl::MakeSpan(workspace.uncond_velocity)));
-      ApplyClassifierFreeGuidance(absl::MakeSpan(workspace.velocity),
-                                  workspace.uncond_velocity,
-                                  config_.text_guidance_scale);
+      ABSL_RETURN_IF_ERROR(ApplyClassifierFreeGuidance(
+          absl::MakeSpan(workspace.velocity), workspace.uncond_velocity,
+          config_.text_guidance_scale));
     }
-    ApplyEulerStep(absl::MakeSpan(latents), workspace.velocity, dt);
+    ABSL_RETURN_IF_ERROR(
+        ApplyEulerStep(absl::MakeSpan(latents), workspace.velocity, dt));
   }
   return absl::OkStatus();
 }

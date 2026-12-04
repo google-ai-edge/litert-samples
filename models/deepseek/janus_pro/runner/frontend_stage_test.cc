@@ -21,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-#include "models/deepseek/janus_pro/runner/fan_out_stage.h"
 #include "models/deepseek/janus_pro/runner/image_stage.h"
 #include "models/deepseek/janus_pro/runner/io_types.h"
 #include "models/deepseek/janus_pro/runner/janus_pro_model_config.h"
@@ -35,6 +34,7 @@
 #include "absl/types/span.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
+#include "omni/any2any/any2any_input_fan_out_stage.h"
 #include "omni/base/mock_litert_runner.h"
 #include "omni/omni_session.h"
 #include "support/tokenizer/tokenizer.h"
@@ -179,8 +179,8 @@ std::unique_ptr<NiceMock<MockLiteRtRunner>> MakeMockVisionRunner(
 TEST(JanusProFrontendStageTest,
      FormatsMultiTurnUnderstandingWithoutRuntimeEmbedderCalls) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, true));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/true);
   auto tokenizer = std::make_shared<FakeTokenizer>();
 
   JanusProModelConfig cfg;
@@ -197,13 +197,13 @@ TEST(JanusProFrontendStageTest,
 
   ASSERT_OK_AND_ASSIGN(auto text_stage,
                        JanusProTextStage::Create(
-                           fan_out->text_queue(), fan_out->end_of_turn_queue(),
-                           fan_out->end_of_input_queue(), tokenizer,
+                           &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+                           &fan_out->EndOfInputQueue(), tokenizer,
                            MakeCountingEmbedderRunner(/*hidden_size=*/4), cfg));
   ASSERT_OK_AND_ASSIGN(
       auto image_stage,
       JanusProImageStage::Create(
-          fan_out->image_queue(),
+          &fan_out->ImageQueue(),
           MakeMockVisionRunner(/*image_size=*/16, /*num_image_tokens=*/4,
                                /*hidden_size=*/4),
           cfg));
@@ -257,8 +257,8 @@ TEST(JanusProFrontendStageTest,
 TEST(JanusProFrontendStageTest,
      FormatsVisualGenerationPromptWithPrecomputedUncondCfgEmbeddings) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, false));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/false);
   auto tokenizer = std::make_shared<FakeTokenizer>();
 
   JanusProModelConfig gen_cfg;
@@ -273,8 +273,8 @@ TEST(JanusProFrontendStageTest,
   ASSERT_OK_AND_ASSIGN(
       auto text_stage,
       JanusProTextStage::Create(
-          fan_out->text_queue(), fan_out->end_of_turn_queue(),
-          fan_out->end_of_input_queue(), tokenizer,
+          &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+          &fan_out->EndOfInputQueue(), tokenizer,
           MakeCountingEmbedderRunner(/*hidden_size=*/4), gen_cfg));
   ASSERT_OK_AND_ASSIGN(
       auto frontend,
@@ -316,8 +316,8 @@ TEST(JanusProFrontendStageTest,
 
 TEST(JanusProFrontendStageTest, RejectsInvalidConfigAtCreate) {
   PushInputSource input_source;
-  ASSERT_OK_AND_ASSIGN(auto fan_out,
-                       JanusProInputFanOutStage::Create(&input_source, false));
+  auto fan_out = std::make_unique<Any2AnyInputFanOutStage>(
+      &input_source, /*has_audio_encoder=*/false, /*has_vision_encoder=*/false);
   auto tokenizer = std::make_shared<FakeTokenizer>();
   JanusProModelConfig valid_cfg;
   valid_cfg.llm_hidden_size = 4;
@@ -325,8 +325,8 @@ TEST(JanusProFrontendStageTest, RejectsInvalidConfigAtCreate) {
   ASSERT_OK_AND_ASSIGN(
       auto text_stage,
       JanusProTextStage::Create(
-          fan_out->text_queue(), fan_out->end_of_turn_queue(),
-          fan_out->end_of_input_queue(), tokenizer,
+          &fan_out->TextQueue(), &fan_out->EndOfTurnQueue(),
+          &fan_out->EndOfInputQueue(), tokenizer,
           MakeCountingEmbedderRunner(/*hidden_size=*/4), valid_cfg));
 
   JanusProModelConfig bad_cfg = valid_cfg;

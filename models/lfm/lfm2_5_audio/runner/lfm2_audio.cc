@@ -14,7 +14,6 @@
 
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,22 +56,9 @@ constexpr absl::string_view kModelNames[] = {
     "lfm2-audio",
 };
 
-absl::StatusOr<lm::proto::Any2AnyMetadata> ResolveMetadata(
-    const MessageLite* absl_nullable metadata) {
-  lm::proto::Any2AnyMetadata resolved;
-  if (metadata != nullptr) {
-    resolved.CheckTypeAndMergeFrom(*metadata);
-  }
-  ABSL_RETURN_IF_ERROR(EnsureDefaultCustomModel<lm::proto::Lfm2Audio>(
-      *resolved.mutable_any2any_model_type()));
-  if (resolved.supported_languages().empty()) {
-    resolved.add_supported_languages("en-US");
-  }
-  return resolved;
-}
-
-absl::Status PopulateLfm2AudioConfigFromProto(
-    const lm::proto::Any2AnyMetadata& metadata, Lfm2AudioModelConfig& config) {
+void PopulateLfm2AudioConfigFromProto(
+    const lm::proto::Any2AnyMetadata& metadata,
+    const lm::proto::Lfm2Audio& proto, Lfm2AudioModelConfig& config) {
   if (metadata.has_input_sample_rate_hz() &&
       metadata.input_sample_rate_hz() > 0) {
     config.audio_input_sample_rate_hz = metadata.input_sample_rate_hz();
@@ -84,13 +70,6 @@ absl::Status PopulateLfm2AudioConfigFromProto(
   if (metadata.has_system_prompt() && !metadata.system_prompt().empty()) {
     config.system_prompt = metadata.system_prompt();
   }
-  ABSL_ASSIGN_OR_RETURN(
-      std::optional<lm::proto::Lfm2Audio> maybe_proto,
-      UnpackCustomModel<lm::proto::Lfm2Audio>(metadata.any2any_model_type()));
-  if (!maybe_proto.has_value()) {
-    return absl::OkStatus();
-  }
-  const lm::proto::Lfm2Audio& proto = *maybe_proto;
   if (proto.has_llm_hidden_size() && proto.llm_hidden_size() > 0) {
     config.llm_hidden_size = proto.llm_hidden_size();
   }
@@ -128,7 +107,6 @@ absl::Status PopulateLfm2AudioConfigFromProto(
   if (proto.has_language() && !proto.language().empty()) {
     config.language = proto.language();
   }
-  return absl::OkStatus();
 }
 
 void ApplySessionConfigToModelConfig(
@@ -175,11 +153,25 @@ void ApplySessionConfigToModelConfig(
   }
 }
 
+std::vector<std::string> BuildAvailableVoices(absl::string_view default_voice) {
+  std::vector<std::string> available_voices;
+  if (!default_voice.empty()) {
+    available_voices.emplace_back(default_voice);
+  }
+  for (absl::string_view preset_voice :
+       {"default", "us_male", "us_female", "uk_male", "uk_female"}) {
+    if (!absl::c_linear_search(available_voices, preset_voice)) {
+      available_voices.emplace_back(preset_voice);
+    }
+  }
+  return available_voices;
+}
+
 absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetLfm2AudioSessionFactory(
     absl::string_view model_name, const OmniEngine::Settings& settings,
     const MessageLite* absl_nullable session_config,
-    const MessageLite* absl_nullable metadata, ::litert::Environment& env,
-    ::litert::Options& /*options*/,
+    const MessageLite* absl_nullable metadata, Environment& env,
+    Options& /*options*/,
     std::shared_ptr<lm::ModelResources> absl_nullable lm_resources) {
   if (!absl::c_linear_search(kModelNames, model_name)) {
     return absl::InvalidArgumentError(
@@ -191,12 +183,19 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetLfm2AudioSessionFactory(
                           CreateLmModelResources(settings.model_path));
   }
 
-  ABSL_ASSIGN_OR_RETURN(lm::proto::Any2AnyMetadata resolved_metadata,
-                        ResolveMetadata(metadata));
+  using Lfm2ResolvedMetadata =
+      ResolvedCustomMetadata<lm::proto::Any2AnyMetadata, lm::proto::Lfm2Audio>;
+  ABSL_ASSIGN_OR_RETURN(
+      Lfm2ResolvedMetadata resolved,
+      (ResolveAndUnpackCustomMetadata<lm::proto::Any2AnyMetadata,
+                                      lm::proto::Lfm2Audio>(metadata)));
+  if (resolved.metadata.supported_languages().empty()) {
+    resolved.metadata.add_supported_languages("en-US");
+  }
+
   Lfm2AudioModelConfig config;
   config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
-  ABSL_RETURN_IF_ERROR(
-      PopulateLfm2AudioConfigFromProto(resolved_metadata, config));
+  PopulateLfm2AudioConfigFromProto(resolved.metadata, resolved.custom, config);
   if (session_config != nullptr) {
     lm::proto::Any2AnySessionConfig init_session_cfg;
     init_session_cfg.CheckTypeAndMergeFrom(*session_config);
@@ -212,21 +211,12 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetLfm2AudioSessionFactory(
                                std::move(shared_env), std::move(lm_resources)));
   auto resources = std::make_shared<ModelResources>(std::move(model_resources));
 
-  std::vector<std::string> available_voices;
-  if (!config.voice_name.empty()) {
-    available_voices.push_back(config.voice_name);
-  }
-  for (absl::string_view preset_voice :
-       {"default", "us_male", "us_female", "uk_male", "uk_female"}) {
-    if (!absl::c_linear_search(available_voices, preset_voice)) {
-      available_voices.emplace_back(preset_voice);
-    }
-  }
-
   LeasedAny2AnySessionOptions lease_options{
       .model_display_name = "LFM2.5-Audio",
       .fallback_default_voice = config.voice_name,
   };
+  std::vector<std::string> available_voices =
+      BuildAvailableVoices(config.voice_name);
   LeasedAny2AnySessionFactory::ComponentBuilder component_builder =
       [base_config = std::move(config)](
           const lm::proto::Any2AnySessionConfig& effective_config,
@@ -242,7 +232,7 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetLfm2AudioSessionFactory(
   };
 
   return std::make_unique<LeasedAny2AnySessionFactory>(
-      settings, session_config, resolved_metadata, std::move(available_voices),
+      settings, session_config, resolved.metadata, std::move(available_voices),
       std::move(resources), std::move(component_builder),
       std::move(lease_options));
 }

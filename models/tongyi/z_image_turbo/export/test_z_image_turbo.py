@@ -28,6 +28,7 @@ from litert_torch.generative.export_hf import export as export_script
 from litert_torch.generative.export_hf.core import exportable_module_config
 from litert_torch.generative.export_hf.core import quantization
 from litert_torch.generative.export_hf.model_ext import extension as extension_lib
+from litert_torch.generative.export_hf.model_ext import omni_testing
 from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import bonsai_flux2
 from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import modeling_flux2
 import numpy as np
@@ -38,188 +39,20 @@ import transformers
 from models.tongyi.z_image_turbo.export import export_main as _  # pylint: disable=unused-import
 from models.tongyi.z_image_turbo.export import extension as z_image_ext
 from models.tongyi.z_image_turbo.export import modeling
+from models.tongyi.z_image_turbo.export import test_fixtures
 from models.tongyi.z_image_turbo.export import z_image_turbo
 from models.tongyi.z_image_turbo.runner import z_image_turbo_pb2
 from ai_edge_litert import compiled_model
-from litert_lm_builder import litertlm_peek
 from litert_lm_builder.runtime.proto import text2image_metadata_pb2
 from ai_edge_litert import schema_py_generated as schema_fb
 
-_FORBIDDEN_GPU_OPS = {
-    schema_fb.BuiltinOperator.BROADCAST_TO: 'BROADCAST_TO',
-    schema_fb.BuiltinOperator.GATHER_ND: 'GATHER_ND',
-    schema_fb.BuiltinOperator.COMPLEX_ABS: 'COMPLEX_ABS',
-    schema_fb.BuiltinOperator.REAL: 'REAL',
-    schema_fb.BuiltinOperator.IMAG: 'IMAG',
-}
-
-
-def _tiny_qwen_cfg_dict() -> dict[str, Any]:
-  return {
-      'model_type': 'qwen3',
-      'vocab_size': 64,
-      'hidden_size': 32,
-      'intermediate_size': 64,
-      'num_hidden_layers': 3,
-      'num_attention_heads': 4,
-      'num_key_value_heads': 2,
-      'head_dim': 8,
-      'tie_word_embeddings': False,
-  }
-
-
-def _tiny_dit_cfg_dict() -> dict[str, Any]:
-  return {
-      'all_patch_size': [2],
-      'all_f_patch_size': [1],
-      'in_channels': 4,
-      'dim': 24,
-      'n_layers': 6,
-      'n_refiner_layers': 1,
-      'n_heads': 2,
-      'n_kv_heads': 2,
-      'norm_eps': 1e-5,
-      'qk_norm': True,
-      'cap_feat_dim': 32,
-      'rope_theta': 256.0,
-      't_scale': 1000.0,
-      'axes_dims': [4, 4, 4],
-      'axes_lens': [64, 32, 32],
-  }
-
-
-def _tiny_vae_cfg_dict() -> dict[str, Any]:
-  return {
-      'in_channels': 3,
-      'out_channels': 3,
-      'down_block_types': [
-          'DownEncoderBlock2D',
-          'DownEncoderBlock2D',
-          'DownEncoderBlock2D',
-          'DownEncoderBlock2D',
-      ],
-      'up_block_types': [
-          'UpDecoderBlock2D',
-          'UpDecoderBlock2D',
-          'UpDecoderBlock2D',
-          'UpDecoderBlock2D',
-      ],
-      'block_out_channels': [8, 16, 32, 32],
-      'layers_per_block': 1,
-      'latent_channels': 4,
-      'norm_num_groups': 4,
-      'scaling_factor': 0.3611,
-      'shift_factor': 0.1159,
-      'use_quant_conv': False,
-      'use_post_quant_conv': False,
-  }
-
-
-def _write_tiny_wordlevel_tokenizer(tokenizer_dir: str, vocab_size: int = 64):
-  """Writes a minimal WordLevel tokenizer with Qwen3 framing tokens."""
-  os.makedirs(tokenizer_dir, exist_ok=True)
-  vocab: dict[str, int] = {
-      '<|endoftext|>': 0,
-      '<|im_start|>': 1,
-      '<|im_end|>': 2,
-      '\n': 3,
-      'assistant': 4,
-      'user': 5,
-      'a': 6,
-      'red': 7,
-      'fox': 8,
-  }
-  for tid in range(vocab_size):
-    if tid not in vocab.values():
-      vocab[f'tok_{tid}'] = tid
-  with open(os.path.join(tokenizer_dir, 'tokenizer_config.json'), 'w') as f:
-    json.dump({'tokenizer_class': 'PreTrainedTokenizerFast'}, f)
-  with open(os.path.join(tokenizer_dir, 'tokenizer.json'), 'w') as f:
-    json.dump(
-        {
-            'version': '1.0',
-            'truncation': None,
-            'padding': None,
-            'added_tokens': [
-                {
-                    'id': tid,
-                    'content': tok,
-                    'single_word': False,
-                    'lstrip': False,
-                    'rstrip': False,
-                    'normalized': False,
-                    'special': True,
-                }
-                for tok, tid in (
-                    ('<|endoftext|>', 0),
-                    ('<|im_start|>', 1),
-                    ('<|im_end|>', 2),
-                    ('\n', 3),
-                )
-            ],
-            'normalizer': None,
-            'pre_tokenizer': {'type': 'Whitespace'},
-            'post_processor': None,
-            'decoder': None,
-            'model': {
-                'type': 'WordLevel',
-                'vocab': vocab,
-                'unk_token': '<|endoftext|>',
-            },
-        },
-        f,
-    )
-
-
-def _write_split_checkpoint(model_dir: str) -> tuple[
-    transformers.Qwen3ForCausalLM,
-    modeling.ZImageTransformer2DModel,
-    modeling.ZImageAutoencoderKL,
-]:
-  """Writes a valid Diffusers split-directory Z-Image-Turbo checkpoint."""
-  for sub in ('tokenizer', 'text_encoder', 'transformer', 'vae', 'scheduler'):
-    os.makedirs(os.path.join(model_dir, sub), exist_ok=True)
-  with open(os.path.join(model_dir, 'model_index.json'), 'w') as f:
-    json.dump({'_class_name': 'ZImagePipeline'}, f)
-  with open(
-      os.path.join(model_dir, 'scheduler', 'scheduler_config.json'), 'w'
-  ) as f:
-    json.dump({'shift': 3.0, 'use_dynamic_shifting': False}, f)
-  _write_tiny_wordlevel_tokenizer(os.path.join(model_dir, 'tokenizer'))
-
-  torch.manual_seed(0)
-  qwen_cfg_dict = _tiny_qwen_cfg_dict()
-  with open(os.path.join(model_dir, 'text_encoder', 'config.json'), 'w') as f:
-    json.dump(qwen_cfg_dict, f)
-  qwen_cfg = transformers.Qwen3Config(
-      **{k: v for k, v in qwen_cfg_dict.items() if k != 'model_type'}
-  )
-  qwen_lm = transformers.Qwen3ForCausalLM(qwen_cfg).eval()
-  safetensors.torch.save_file(
-      {k: v.contiguous() for k, v in qwen_lm.state_dict().items()},
-      os.path.join(model_dir, 'text_encoder', 'model.safetensors'),
-  )
-
-  dit_cfg_dict = _tiny_dit_cfg_dict()
-  with open(os.path.join(model_dir, 'transformer', 'config.json'), 'w') as f:
-    json.dump(dit_cfg_dict, f)
-  dit = modeling.ZImageTransformer2DModel(**dit_cfg_dict).eval()
-  safetensors.torch.save_file(
-      {k: v.contiguous() for k, v in dit.state_dict().items()},
-      os.path.join(
-          model_dir, 'transformer', 'diffusion_pytorch_model.safetensors'
-      ),
-  )
-
-  vae_cfg_dict = _tiny_vae_cfg_dict()
-  with open(os.path.join(model_dir, 'vae', 'config.json'), 'w') as f:
-    json.dump(vae_cfg_dict, f)
-  vae = modeling.ZImageAutoencoderKL(**vae_cfg_dict).eval()
-  safetensors.torch.save_file(
-      {k: v.contiguous() for k, v in vae.state_dict().items()},
-      os.path.join(model_dir, 'vae', 'diffusion_pytorch_model.safetensors'),
-  )
-  return qwen_lm, dit, vae
+_FORBIDDEN_GPU_OPS: tuple[int, ...] = (
+    schema_fb.BuiltinOperator.BROADCAST_TO,
+    schema_fb.BuiltinOperator.GATHER_ND,
+    schema_fb.BuiltinOperator.COMPLEX_ABS,
+    schema_fb.BuiltinOperator.REAL,
+    schema_fb.BuiltinOperator.IMAG,
+)
 
 
 def _build_tiny_z_image_turbo(
@@ -240,15 +73,19 @@ def _build_tiny_z_image_turbo(
       use_cache=False,
   )
   setattr(qwen_cfg, '_attn_implementation', 'eager')
-  causal_lm = transformers.Qwen3ForCausalLM(qwen_cfg).eval()
+  causal_lm = transformers.Qwen3ForCausalLM(
+      qwen_cfg  # pyrefly: ignore[bad-argument-type]
+  ).eval()
   qwen_model = causal_lm.model
 
-  dit = modeling.ZImageTransformer2DModel(**_tiny_dit_cfg_dict()).eval()
+  dit = modeling.ZImageTransformer2DModel(
+      **test_fixtures.tiny_dit_cfg_dict()
+  ).eval()
   with torch.no_grad():
     dit.cap_pad_token.copy_(torch.randn_like(dit.cap_pad_token))
     dit.x_pad_token.copy_(torch.randn_like(dit.x_pad_token))
 
-  vae = modeling.ZImageAutoencoderKL(**_tiny_vae_cfg_dict()).eval()
+  vae = modeling.ZImageAutoencoderKL(**test_fixtures.tiny_vae_cfg_dict()).eval()
   return z_image_turbo.ZImageTurboModel(
       text_encoder=qwen_model,
       dit=dit,
@@ -319,28 +156,9 @@ class ZImageTurboTest(parameterized.TestCase):
 
   def _assert_gpu_compatible_tflite(self, tflite_path: str) -> None:
     """Asserts TFLite tensors have rank <= 4 and contain no forbidden GPU ops."""
-    with open(tflite_path, 'rb') as f:
-      buf = f.read()
-    model = schema_fb.Model.GetRootAsModel(buf, 0)
-    for sg_idx in range(model.SubgraphsLength()):
-      sg = model.Subgraphs(sg_idx)
-      for t_idx in range(sg.TensorsLength()):
-        t = sg.Tensors(t_idx)
-        self.assertLess(
-            t.ShapeLength(),
-            5,
-            f'Tensor {t.Name()} in sg[{sg_idx}] has rank'
-            f' {t.ShapeLength()} >= 5',
-        )
-      for op_idx in range(sg.OperatorsLength()):
-        op = sg.Operators(op_idx)
-        oc = model.OperatorCodes(op.OpcodeIndex())
-        code = max(oc.BuiltinCode(), oc.DeprecatedBuiltinCode())
-        self.assertNotIn(
-            code,
-            _FORBIDDEN_GPU_OPS,
-            f'Forbidden GPU op {_FORBIDDEN_GPU_OPS.get(code)} in sg[{sg_idx}]',
-        )
+    omni_testing.assert_gpu_compatible_tflite(
+        tflite_path, forbidden_ops=_FORBIDDEN_GPU_OPS
+    )
 
   def _run_tflite(
       self,
@@ -368,7 +186,7 @@ class ZImageTurboTest(parameterized.TestCase):
     ext = z_image_ext.ZImageTurboExtension()
     self.assertEqual(
         ext.get_litert_lm_section_types(),
-        z_image_turbo.Z_IMAGE_TURBO_STANDARD_SECTION_TYPES,
+        dict(z_image_turbo.Z_IMAGE_TURBO_STANDARD_SECTION_TYPES),
     )
     self.assertIs(
         ext.get_image_gen_model_cls('z_image_turbo'), z_image_turbo.ZImageTurbo
@@ -429,7 +247,7 @@ class ZImageTurboTest(parameterized.TestCase):
   def test_dry_run_auto_detects_z_image_turbo(self):
     tmpdir = self.create_tempdir().full_path
     model_dir = os.path.join(tmpdir, 'z_image_ckpt')
-    _write_split_checkpoint(model_dir)
+    test_fixtures.write_split_checkpoint(model_dir)
     plan = export_script.export(model=model_dir, task='auto', dry_run=True)
     self.assertEqual(plan.task, 'text_to_image')
     self.assertEqual(plan.model_type, 'ZImagePipeline')
@@ -438,7 +256,7 @@ class ZImageTurboTest(parameterized.TestCase):
     """Checks strict key validation for split-directory checkpoints."""
     tmpdir = self.create_tempdir().full_path
     model_dir = os.path.join(tmpdir, 'split_ckpt')
-    qwen_lm, dit, vae = _write_split_checkpoint(model_dir)
+    qwen_lm, dit, vae = test_fixtures.write_split_checkpoint(model_dir)
 
     z_image_turbo.verify_checkpoint_keys(model_dir, dit, vae, qwen_lm)
 
@@ -465,7 +283,7 @@ class ZImageTurboTest(parameterized.TestCase):
     """Requires `text_encoder/` unless `text_encoder_lm` is `None`."""
     tmpdir = self.create_tempdir().full_path
     model_dir = os.path.join(tmpdir, 'split_missing_te')
-    qwen_lm, dit, vae = _write_split_checkpoint(model_dir)
+    qwen_lm, dit, vae = test_fixtures.write_split_checkpoint(model_dir)
     shutil.rmtree(os.path.join(model_dir, 'text_encoder'))
 
     with self.assertRaisesRegex(
@@ -485,7 +303,7 @@ class ZImageTurboTest(parameterized.TestCase):
     tmpdir = self.create_tempdir().full_path
     model_dir = os.path.join(tmpdir, 'split_missing_te')
     out_dir = os.path.join(tmpdir, 'out')
-    _write_split_checkpoint(model_dir)
+    test_fixtures.write_split_checkpoint(model_dir)
     shutil.rmtree(os.path.join(model_dir, 'text_encoder'))
 
     with self.assertRaisesRegex(
@@ -518,9 +336,9 @@ class ZImageTurboTest(parameterized.TestCase):
     with open(os.path.join(model_dir, 'config.json'), 'w') as f:
       json.dump(
           {
-              'text_encoder': _tiny_qwen_cfg_dict(),
-              'transformer': _tiny_dit_cfg_dict(),
-              'vae': _tiny_vae_cfg_dict(),
+              'text_encoder': test_fixtures.tiny_qwen_cfg_dict(),
+              'transformer': test_fixtures.tiny_dit_cfg_dict(),
+              'vae': test_fixtures.tiny_vae_cfg_dict(),
           },
           f,
       )
@@ -542,7 +360,7 @@ class ZImageTurboTest(parameterized.TestCase):
     """Allows random initialization on split checkpoints without weights."""
     tmpdir = self.create_tempdir().full_path
     model_dir = os.path.join(tmpdir, 'split_random')
-    _write_split_checkpoint(model_dir)
+    test_fixtures.write_split_checkpoint(model_dir)
     os.remove(os.path.join(model_dir, 'text_encoder', 'model.safetensors'))
     os.remove(
         os.path.join(
@@ -560,10 +378,10 @@ class ZImageTurboTest(parameterized.TestCase):
     self.assertIsNotNone(loaded.text_encoder_lm)
 
     shutil.rmtree(os.path.join(model_dir, 'text_encoder'))
-    random_lm = z_image_turbo._load_text_encoder_lm(  # pylint: disable=protected-access
+    random_lm = z_image_turbo.load_text_encoder_lm(
         model_dir,
         has_split_dirs=True,
-        root_config={'text_encoder': _tiny_qwen_cfg_dict()},
+        root_config={'text_encoder': test_fixtures.tiny_qwen_cfg_dict()},
         single_file_sd=None,
         use_random_weights=True,
     )
@@ -577,13 +395,15 @@ class ZImageTurboTest(parameterized.TestCase):
     os.makedirs(model_dir, exist_ok=True)
 
     torch.manual_seed(1)
-    qwen_cfg_dict = _tiny_qwen_cfg_dict()
-    dit_cfg_dict = _tiny_dit_cfg_dict()
-    vae_cfg_dict = _tiny_vae_cfg_dict()
+    qwen_cfg_dict = test_fixtures.tiny_qwen_cfg_dict()
+    dit_cfg_dict = test_fixtures.tiny_dit_cfg_dict()
+    vae_cfg_dict = test_fixtures.tiny_vae_cfg_dict()
     qwen_cfg = transformers.Qwen3Config(
         **{k: v for k, v in qwen_cfg_dict.items() if k != 'model_type'}
     )
-    qwen_lm = transformers.Qwen3ForCausalLM(qwen_cfg).eval()
+    qwen_lm = transformers.Qwen3ForCausalLM(
+        qwen_cfg  # pyrefly: ignore[bad-argument-type]
+    ).eval()
     dit = modeling.ZImageTransformer2DModel(**dit_cfg_dict).eval()
     vae = modeling.ZImageAutoencoderKL(**vae_cfg_dict).eval()
 
@@ -616,6 +436,16 @@ class ZImageTurboTest(parameterized.TestCase):
     safetensors.torch.save_file(combined, safetensors_path)
     with self.assertRaisesRegex(ValueError, 'unexpected'):
       z_image_turbo.verify_checkpoint_keys(model_dir, dit, vae, qwen_lm)
+
+    # Path traversal in safetensors index must be rejected.
+    traversal_dir = os.path.join(tmpdir, 'traversal_ckpt')
+    os.makedirs(traversal_dir, exist_ok=True)
+    with open(
+        os.path.join(traversal_dir, 'model.safetensors.index.json'), 'w'
+    ) as f:
+      json.dump({'weight_map': {'a': '../escape.safetensors'}}, f)
+    with self.assertRaisesRegex(ValueError, 'escapes'):
+      z_image_turbo.verify_checkpoint_keys(traversal_dir, dit, vae, qwen_lm)
 
   def test_rope_matches_diffusers_complex_rope_and_sigmas(self):
     """Verifies 3D RoPE parity with complex64 RoPE and static shift=3.0."""
@@ -875,7 +705,7 @@ class ZImageTurboTest(parameterized.TestCase):
     tmp_dir = self.create_tempdir().full_path
     model_dir = os.path.join(tmp_dir, 'z_image_ckpt')
     out_dir = os.path.join(tmp_dir, 'out')
-    _write_split_checkpoint(model_dir)
+    test_fixtures.write_split_checkpoint(model_dir)
 
     export_script.export(
         model=model_dir,
@@ -893,11 +723,9 @@ class ZImageTurboTest(parameterized.TestCase):
 
     dump_dir = os.path.join(tmp_dir, 'unpacked')
     os.makedirs(dump_dir, exist_ok=True)
-    peek_path = os.path.join(tmp_dir, 'peek.txt')
-    with open(peek_path, 'w') as peek_out:
-      litertlm_peek.peek_litertlm_file(litertlm_path, dump_dir, peek_out)
-    with open(peek_path, 'r') as peek_in:
-      peek_text = peek_in.read()
+    peek_text = omni_testing.inspect_litertlm_bundle(
+        litertlm_path, dump_files_dir=dump_dir
+    )
 
     self.assertIn('Data Type:    Text2ImageMetadataProto', peek_text)
     self.assertIn('custom_model {', peek_text)
@@ -945,7 +773,7 @@ class ZImageTurboTest(parameterized.TestCase):
     """Falls back to PreTrainedTokenizerFast without tokenizer_config.json."""
     tmpdir = self.create_tempdir().full_path
     model_dir = os.path.join(tmpdir, 'z_image_ckpt')
-    _write_split_checkpoint(model_dir)
+    test_fixtures.write_split_checkpoint(model_dir)
     os.remove(os.path.join(model_dir, 'tokenizer', 'tokenizer_config.json'))
 
     exporter = z_image_turbo.ZImageTurbo(model_dir)
@@ -966,7 +794,7 @@ class ZImageTurboTest(parameterized.TestCase):
     """Non-default quantization recipes delegate to export_hf quantization."""
     tmpdir = self.create_tempdir().full_path
     model_dir = os.path.join(tmpdir, 'z_image_ckpt')
-    _write_split_checkpoint(model_dir)
+    test_fixtures.write_split_checkpoint(model_dir)
     exporter = z_image_turbo.ZImageTurbo(model_dir)
 
     out_dir = os.path.join(tmpdir, 'quant_check')
@@ -987,7 +815,7 @@ class ZImageTurboTest(parameterized.TestCase):
         autospec=True,
         side_effect=_fake_quant,
     ) as mock_maybe_quant:
-      result_path = exporter._export_single_tflite(  # pylint: disable=protected-access
+      result_path = exporter.export_single_tflite(
           tiny_linear,
           sample,
           out_dir,
@@ -1000,6 +828,33 @@ class ZImageTurboTest(parameterized.TestCase):
     mock_maybe_quant.assert_called_once()
     self.assertEqual(mock_maybe_quant.call_args.args[1], 'dynamic_wi8_afp32')
     self.assertTrue(result_path.endswith('_quantized.tflite'))
+    self.assertFalse(
+        os.path.exists(os.path.join(out_dir, 'sample_shard_fp32.tflite'))
+    )
+
+    keep_dir = os.path.join(tmpdir, 'quant_keep_check')
+    os.makedirs(keep_dir, exist_ok=True)
+    with mock.patch.object(
+        quantization,
+        'maybe_quantize_model',
+        autospec=True,
+        side_effect=_fake_quant,
+    ):
+      kept_result_path = exporter.export_single_tflite(
+          tiny_linear,
+          sample,
+          keep_dir,
+          'sample_shard',
+          quantize=True,
+          quantization_recipe='dynamic_wi8_afp32',
+          keep_temporary_files=True,
+          default_quant_fn=bonsai_flux2.quantize_dit,
+      )
+    self.assertTrue(kept_result_path.endswith('_quantized.tflite'))
+    self.assertTrue(os.path.exists(kept_result_path))
+    self.assertTrue(
+        os.path.exists(os.path.join(keep_dir, 'sample_shard_fp32.tflite'))
+    )
 
 
 if __name__ == '__main__':

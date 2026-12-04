@@ -24,16 +24,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import inspect
-import json
-import math
 import os
 import types
 from typing import Any, TypeVar
 
+from litert_torch.generative.export_hf.core import checkpoint_utils
+from litert_torch.generative.export_hf.core import layers
 from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import modeling_flux2
 import torch
 from torch import nn
-import torch.nn.functional as F
 
 ADALN_EMBED_DIM = 256
 _ModuleT = TypeVar('_ModuleT', bound=nn.Module)
@@ -56,14 +55,12 @@ def _load_module_from_pretrained(
       if subfolder
       else pretrained_model_name_or_path
   )
-  cfg: Mapping[str, Any] = {}
   if config_override is not None:
-    cfg = config_override
+    cfg: Mapping[str, Any] = config_override
   else:
-    config_path = os.path.join(model_dir, 'config.json')
-    if os.path.exists(config_path):
-      with open(config_path, 'r') as f:
-        cfg = json.load(f)
+    cfg = checkpoint_utils.read_json_if_exists(
+        os.path.join(model_dir, 'config.json')
+    )
   valid_params: set[str] = set()
   for param_cls in param_classes:
     valid_params |= set(inspect.signature(param_cls.__init__).parameters.keys())
@@ -74,7 +71,7 @@ def _load_module_from_pretrained(
     if state_dict_override is not None:
       state_dict = state_dict_override
     else:
-      state_dict = modeling_flux2._load_safetensors_state_dict(model_dir)  # pylint: disable=protected-access
+      state_dict = checkpoint_utils.load_safetensors_state_dict(model_dir)
     if not state_dict:
       raise FileNotFoundError(
           f'No safetensors weights found for {cls.__name__} in {model_dir}.'
@@ -114,17 +111,11 @@ class ZImageTimestepEmbedder(nn.Module):
     return self.mlp(t_freq.to(t.dtype))
 
 
-class ZImageFeedForward(nn.Module):
+class ZImageFeedForward(layers.SwiGLUFeedForward):
   """SwiGLU feed-forward network (`w1`, `w2`, `w3`) matching Z-Image."""
 
   def __init__(self, dim: int, hidden_dim: int):
-    super().__init__()
-    self.w1 = nn.Linear(dim, hidden_dim, bias=False)
-    self.w2 = nn.Linear(hidden_dim, dim, bias=False)
-    self.w3 = nn.Linear(dim, hidden_dim, bias=False)
-
-  def forward(self, x: torch.Tensor) -> torch.Tensor:
-    return self.w2(F.silu(self.w1(x)) * self.w3(x))
+    super().__init__(dim, hidden_dim, bias=False, naming='w123')
 
 
 class ZImageAttention(nn.Module):
@@ -170,14 +161,15 @@ class ZImageAttention(nn.Module):
     k = k.transpose(1, 2)
     v = v.transpose(1, 2)
 
-    scale = 1.0 / math.sqrt(self.head_dim)
     key_norm = cos[:, :, :, :2].abs().sum(dim=-1, keepdim=True) + sin[
         :, :, :, :2
     ].abs().sum(dim=-1, keepdim=True)
     attn_bias = torch.where(key_norm > 0, 0.0, -1e4).permute(0, 2, 3, 1)
-    scores = torch.matmul(q, k.transpose(-2, -1)) * scale + attn_bias
-    probs = F.softmax(scores.float(), dim=-1).to(v.dtype)
-    out = torch.matmul(probs, v).transpose(1, 2).reshape(b, s, -1)
+    out = (
+        layers.sdpa_rank4(q, k, v, attention_mask=attn_bias)
+        .transpose(1, 2)
+        .reshape(b, s, -1)
+    )
     return self.to_out[0](out)
 
 
