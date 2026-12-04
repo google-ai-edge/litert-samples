@@ -135,7 +135,7 @@ pip install -r models/nemotron/nemotron_3_5_asr_streaming/export/requirements.tx
 protoc --python_out=. models/nemotron/nemotron_3_5_asr_streaming/runner/nemotron_3_5_asr_streaming.proto
 
 # Default INT8 weight-quantized export (dynamic_wi8_afp32, ~640 MB, r = 3 -> 320 ms chunks)
-HF_HOME=/tmp/hf_cache python3 -m models.nemotron.nemotron_3_5_asr_streaming.export.export_main \
+python3 -m models.nemotron.nemotron_3_5_asr_streaming.export.export_main \
   --model=nvidia/nemotron-3.5-asr-streaming-0.6b \
   --output_dir=/tmp/nemotron_3_5_asr_streaming_out \
   --num_lookahead_tokens=3 \

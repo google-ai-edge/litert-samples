@@ -379,8 +379,20 @@ absl::Status DelayedStreamsDecoderStage::ConsumeAudioToken(
   }
 
   if (!prefill_completed_) {
-    float* dst = prefill_audio_embeds_.data() +
-                 static_cast<size_t>(buffered_prefill_tokens_) * hidden_dim;
+    if (buffered_prefill_tokens_ < 0 ||
+        buffered_prefill_tokens_ >= config_.prefill_tokens()) {
+      return absl::FailedPreconditionError(
+          "Prefill audio buffer is already full while prefill has not "
+          "completed; call Reset() before consuming additional audio tokens.");
+    }
+    const size_t offset =
+        static_cast<size_t>(buffered_prefill_tokens_) * hidden_dim;
+    if (offset > prefill_audio_embeds_.size() ||
+        prefill_audio_embeds_.size() - offset < hidden_dim) {
+      return absl::InternalError(
+          "Prefill audio buffer capacity exceeded for buffered token index.");
+    }
+    float* dst = prefill_audio_embeds_.data() + offset;
     absl::c_copy(audio_token.embedding, dst);
     ++buffered_prefill_tokens_;
     if (buffered_prefill_tokens_ == config_.prefill_tokens()) {
@@ -418,6 +430,12 @@ absl::Status DelayedStreamsDecoderStage::FlushInternal() {
     ABSL_ASSIGN_OR_RETURN(VoxtralAudioToken audio_token,
                           upstream_->GetOutput());
     ABSL_RETURN_IF_ERROR(ConsumeAudioToken(audio_token));
+  }
+  if (!prefill_completed_ &&
+      buffered_prefill_tokens_ >= config_.prefill_tokens()) {
+    return absl::FailedPreconditionError(
+        "Prefill did not complete after filling the prefill audio buffer; "
+        "call Reset() before flushing.");
   }
   if (prefill_completed_ && !utterance_flushed_) {
     ABSL_RETURN_IF_ERROR(FinishUtterance());

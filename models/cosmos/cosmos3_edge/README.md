@@ -93,7 +93,7 @@ pip install -r models/cosmos/cosmos3_edge/export/requirements.txt
 
 protoc --python_out=. models/cosmos/cosmos3_edge/runner/cosmos3_edge.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.cosmos.cosmos3_edge.export.export_main \
+python3 -m models.cosmos.cosmos3_edge.export.export_main \
   --model=nvidia/Cosmos3-Edge \
   --output_dir=/tmp/cosmos3_edge_out \
   --use_v2=True \

@@ -52,6 +52,7 @@ namespace {
 
 using ::absl_testing::StatusIs;
 using ::testing::_;
+using ::testing::DoDefault;
 using ::testing::ElementsAre;
 using ::testing::FloatNear;
 using ::testing::NiceMock;
@@ -410,6 +411,191 @@ TEST(DelayedStreamsDecoderStageTest,
   const int resets_before = cap.reset_calls;
   stage->Reset();
   EXPECT_GT(cap.reset_calls, resets_before);
+}
+
+TEST(DelayedStreamsDecoderStageTest,
+     GuardsPrefillBufferAfterPrefillFailureAndRecoversOnReset) {
+  auto env_or = Environment::Create({});
+  ASSERT_TRUE(env_or.HasValue());
+  Environment env = std::move(env_or.Value());
+
+  VoxtralRealtimeModelConfig cfg = BuildCompactTestConfig();
+  cfg.left_pad_tokens = 1;
+  cfg.delay_tokens = 1;
+  ASSERT_EQ(cfg.prefill_tokens(), 3);
+
+  const std::string embed_fb = BuildSyntheticTextEmbedderFlatBuffer(4);
+  ASSERT_OK_AND_ASSIGN(CompiledModel embedder,
+                       CompileTestCpuModel(env, embed_fb));
+
+  std::vector<std::string> vocab(32, "");
+  vocab[4] = " Hello";
+  vocab[5] = " world";
+  auto tokenizer = std::make_shared<MapTokenizer>(vocab);
+
+  RunnerCapture cap;
+  auto runner = MakeScriptedMockRunner(
+      /*vocab_size=*/32, std::deque<int32_t>{4, 5, 2}, &cap);
+
+  EXPECT_CALL(*runner, Prefill(_))
+      .WillOnce([&cap](const lm::ExecutorInputs&) -> absl::Status {
+        ++cap.prefill_calls;
+        return absl::UnavailableError("simulated prefill failure");
+      })
+      .WillRepeatedly(DoDefault());
+
+  FakeAudioTokenStage audio_stage;
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<DelayedStreamsDecoderStage> stage,
+                       DelayedStreamsDecoderStage::Create(
+                           cfg, &audio_stage, &embedder, runner, tokenizer));
+
+  // Fill the prefill buffer up to `prefill_tokens() - 1` tokens.
+  for (int t = 0; t < 2; ++t) {
+    audio_stage.Push(VoxtralAudioToken{
+        .embedding = {10.0f + static_cast<float>(t), 1.0f, 2.0f, 3.0f},
+        .token_index = t,
+        .is_last = false,
+    });
+    ASSERT_OK(stage->Schedule());
+  }
+  EXPECT_EQ(cap.prefill_calls, 0);
+  // Flushing while fewer than `prefill_tokens()` have been buffered is valid
+  // for short utterances and must not be rejected as a failed prefill.
+  EXPECT_OK(stage->Flush());
+
+  // Final prefill token triggers `RunPrefillAndInitialDecode`, which fails
+  // leaving `buffered_prefill_tokens_ == config_.prefill_tokens()` and
+  // `prefill_completed_ == false`.
+  audio_stage.Push(VoxtralAudioToken{
+      .embedding = {12.0f, 1.0f, 2.0f, 3.0f},
+      .token_index = 2,
+      .is_last = false,
+  });
+  EXPECT_THAT(stage->Schedule(), StatusIs(absl::StatusCode::kUnavailable));
+  EXPECT_EQ(cap.prefill_calls, 1);
+  EXPECT_EQ(cap.decode_calls, 0);
+
+  // Retrying `Flush()` (empty upstream) or consuming more tokens without
+  // `Reset()` must fail with `FAILED_PRECONDITION` instead of writing past
+  // `prefill_audio_embeds_`.
+  EXPECT_THAT(stage->Flush(), StatusIs(absl::StatusCode::kFailedPrecondition));
+
+  audio_stage.Push(VoxtralAudioToken{
+      .embedding = {13.0f, 1.0f, 2.0f, 3.0f},
+      .token_index = 3,
+      .is_last = false,
+  });
+  EXPECT_THAT(stage->Schedule(),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+
+  audio_stage.Push(VoxtralAudioToken{
+      .embedding = {14.0f, 1.0f, 2.0f, 3.0f},
+      .token_index = 4,
+      .is_last = true,
+  });
+  EXPECT_THAT(stage->Flush(), StatusIs(absl::StatusCode::kFailedPrecondition));
+  EXPECT_EQ(cap.prefill_calls, 1);
+  EXPECT_EQ(cap.decode_calls, 0);
+
+  // Calling `Reset()` clears the failed prefill state and allows subsequent
+  // utterances to decode normally.
+  audio_stage.Reset();
+  stage->Reset();
+  for (int t = 0; t < 4; ++t) {
+    audio_stage.Push(VoxtralAudioToken{
+        .embedding = {20.0f + static_cast<float>(t), 0.5f, 0.5f, 0.5f},
+        .token_index = t,
+        .is_last = (t == 3),
+    });
+    ASSERT_OK(stage->Schedule());
+  }
+  ASSERT_OK(stage->Flush());
+  EXPECT_EQ(cap.prefill_calls, 2);
+  EXPECT_EQ(cap.decode_calls, 2);
+  EXPECT_THAT(DrainTextChunks(*stage), ElementsAre("Hello", "world"));
+}
+
+TEST(DelayedStreamsDecoderStageTest,
+     GuardsPrefillBufferAfterInitialDecodeFailureAndRecoversOnReset) {
+  auto env_or = Environment::Create({});
+  ASSERT_TRUE(env_or.HasValue());
+  Environment env = std::move(env_or.Value());
+
+  VoxtralRealtimeModelConfig cfg = BuildCompactTestConfig();
+  cfg.left_pad_tokens = 1;
+  cfg.delay_tokens = 1;
+  ASSERT_EQ(cfg.prefill_tokens(), 3);
+
+  const std::string embed_fb = BuildSyntheticTextEmbedderFlatBuffer(4);
+  ASSERT_OK_AND_ASSIGN(CompiledModel embedder,
+                       CompileTestCpuModel(env, embed_fb));
+
+  std::vector<std::string> vocab(32, "");
+  vocab[4] = " Recovered";
+  auto tokenizer = std::make_shared<MapTokenizer>(vocab);
+
+  RunnerCapture cap;
+  auto runner = MakeScriptedMockRunner(
+      /*vocab_size=*/32, std::deque<int32_t>{4, 2}, &cap);
+
+  EXPECT_CALL(*runner, Decode(_))
+      .WillOnce(
+          [&cap](const lm::ExecutorInputs&) -> absl::StatusOr<TensorBuffer> {
+            ++cap.decode_calls;
+            return absl::InternalError("simulated initial decode failure");
+          })
+      .WillRepeatedly(DoDefault());
+
+  FakeAudioTokenStage audio_stage;
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<DelayedStreamsDecoderStage> stage,
+                       DelayedStreamsDecoderStage::Create(
+                           cfg, &audio_stage, &embedder, runner, tokenizer));
+
+  for (int t = 0; t < 2; ++t) {
+    audio_stage.Push(VoxtralAudioToken{
+        .embedding = {1.0f, 2.0f, 3.0f, 4.0f},
+        .token_index = t,
+        .is_last = false,
+    });
+    ASSERT_OK(stage->Schedule());
+  }
+
+  // Prefill succeeds, but initial `Decode` inside `RunPrefillAndInitialDecode`
+  // fails, leaving `prefill_completed_ == false` with a full prefill buffer.
+  audio_stage.Push(VoxtralAudioToken{
+      .embedding = {1.0f, 2.0f, 3.0f, 4.0f},
+      .token_index = 2,
+      .is_last = false,
+  });
+  EXPECT_THAT(stage->Schedule(), StatusIs(absl::StatusCode::kInternal));
+  EXPECT_EQ(cap.prefill_calls, 1);
+  EXPECT_EQ(cap.decode_calls, 1);
+
+  audio_stage.Push(VoxtralAudioToken{
+      .embedding = {1.0f, 2.0f, 3.0f, 4.0f},
+      .token_index = 3,
+      .is_last = false,
+  });
+  EXPECT_THAT(stage->Schedule(),
+              StatusIs(absl::StatusCode::kFailedPrecondition));
+  EXPECT_THAT(stage->Flush(), StatusIs(absl::StatusCode::kFailedPrecondition));
+  EXPECT_EQ(cap.prefill_calls, 1);
+  EXPECT_EQ(cap.decode_calls, 1);
+
+  audio_stage.Reset();
+  stage->Reset();
+  for (int t = 0; t < 4; ++t) {
+    audio_stage.Push(VoxtralAudioToken{
+        .embedding = {1.0f, 2.0f, 3.0f, 4.0f},
+        .token_index = t,
+        .is_last = (t == 3),
+    });
+    ASSERT_OK(stage->Schedule());
+  }
+  ASSERT_OK(stage->Flush());
+  EXPECT_EQ(cap.prefill_calls, 2);
+  EXPECT_EQ(cap.decode_calls, 3);
+  EXPECT_THAT(DrainTextChunks(*stage), ElementsAre("Recovered"));
 }
 
 }  // namespace

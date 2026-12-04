@@ -136,7 +136,7 @@ pip install -r models/voxtral/voxtral_mini_4b_realtime/export/requirements.txt
 
 protoc --python_out=. models/voxtral/voxtral_mini_4b_realtime/runner/voxtral_mini_4b_realtime.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.voxtral.voxtral_mini_4b_realtime.export.export_main \
+python3 -m models.voxtral.voxtral_mini_4b_realtime.export.export_main \
   --model=mistralai/Voxtral-Mini-4B-Realtime-2602 \
   --output_dir=/tmp/voxtral_export \
   --output_name=voxtral_mini_4b_realtime.litertlm \
