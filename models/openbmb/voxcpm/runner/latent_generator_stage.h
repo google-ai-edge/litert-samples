@@ -154,7 +154,8 @@ class LatentGeneratorStage : public SingleThreadedStageWithDeque<LatentPatch> {
   };
 
   // Builds the UnifiedCFM sway-warped reverse time schedule of length
-  // `num_timesteps + 1` spanning `1.0` down to `0.0`:
+  // `num_timesteps + 1` spanning `1.0` down to `0.0` (clamped to
+  // `kMaxCfmNumTimesteps`; returns empty if `num_timesteps <= 0`):
   // `t_raw[i] = 1 - i / num_timesteps`,
   // `t[i] = t_raw[i] + sway_coef * (cos(pi/2 * t_raw[i]) - 1 + t_raw[i])`.
   static std::vector<float> BuildSwayTimeSchedule(int num_timesteps,

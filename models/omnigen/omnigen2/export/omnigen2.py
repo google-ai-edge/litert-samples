@@ -16,15 +16,18 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 from typing import Any
 
 import litert_torch
+from litert_torch.generative.export_hf.core import checkpoint_utils
+from litert_torch.generative.export_hf.core import export_utils
 from litert_torch.generative.export_hf.core import exportable_module_config
+from litert_torch.generative.export_hf.core import layers
 from litert_torch.generative.export_hf.core import quantization
 from litert_torch.generative.export_hf.core.image_gen import image_gen_model
+from litert_torch.generative.export_hf.model_ext import extension_utils
 from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import bonsai_flux2
 import numpy as np
 import torch
@@ -75,7 +78,12 @@ GENERIC_BINARY_SHARD_NAMES = frozenset({
 })
 
 
-def _quantize_channelwise_int8(fp32_path: str, out_path: str) -> str:
+def quantize_channelwise_int8(
+    fp32_path: str,
+    out_path: str,
+    *,
+    keep_temporary_files: bool = False,
+) -> str:
   """Quantizes a TFLite model with channelwise INT8 (`dynamic_wi8_afp32`).
 
   OmniGen2's `hidden_size = 2520` and `kv_dim = 840` are not divisible by 32,
@@ -84,13 +92,17 @@ def _quantize_channelwise_int8(fp32_path: str, out_path: str) -> str:
   Args:
     fp32_path: Path to the float32 `.tflite` model.
     out_path: Destination path for the quantized `.tflite` model.
+    keep_temporary_files: Whether to preserve `fp32_path` after quantization.
 
   Returns:
     `out_path`.
   """
-  q_tmp = quantization.maybe_quantize_model(fp32_path, 'dynamic_wi8_afp32')
-  if q_tmp != out_path:
-    shutil.move(q_tmp, out_path)
+  quantization.quantize_and_cleanup(
+      fp32_path,
+      'dynamic_wi8_afp32',
+      keep_temporary_files=keep_temporary_files,
+      output_path=out_path,
+  )
   bonsai_flux2.fix_zero_block_scales(out_path)
   return out_path
 
@@ -127,9 +139,9 @@ def _pack_omnigen2_metadata(
       dynamic_time_shift=dynamic_time_shift,
       text_guidance_scale=text_guidance_scale,
   )
-  metadata = text2image_metadata_pb2.Text2ImageMetadata()
-  metadata.image_gen_model_type.custom_model.Pack(omnigen2_proto)
-  return metadata
+  return extension_utils.pack_custom_model_metadata(
+      text2image_metadata_pb2.Text2ImageMetadata(), omnigen2_proto
+  )
 
 
 def build_omnigen2_cap_ids(
@@ -178,23 +190,20 @@ def build_omnigen2_rope(
   )
   cap_ids = build_omnigen2_cap_ids(seq_len, active_cap_len=eff_cap_len)
   img_ids = build_omnigen2_img_ids(grid_h, grid_w, pe_shift=eff_cap_len)
-  cap_cos, cap_sin = modeling.build_omnigen2_3d_rope_cos_sin(
-      cap_ids, axes_dim_rope=axes_dim_rope, theta=theta
+  cap_cos, cap_sin = layers.build_axial_rope_3d(
+      cap_ids,
+      axes_dim_rope,
+      theta=theta,
+      active_len=eff_cap_len,
+      expand_for_attention=True,
   )
-  if eff_cap_len < seq_len:
-    cap_cos = cap_cos.clone()
-    cap_sin = cap_sin.clone()
-    cap_cos[eff_cap_len:] = 0.0
-    cap_sin[eff_cap_len:] = 0.0
-  img_cos, img_sin = modeling.build_omnigen2_3d_rope_cos_sin(
-      img_ids, axes_dim_rope=axes_dim_rope, theta=theta
+  img_cos, img_sin = layers.build_axial_rope_3d(
+      img_ids,
+      axes_dim_rope,
+      theta=theta,
+      expand_for_attention=True,
   )
-  return (
-      cap_cos.unsqueeze(0).unsqueeze(2),
-      cap_sin.unsqueeze(0).unsqueeze(2),
-      img_cos.unsqueeze(0).unsqueeze(2),
-      img_sin.unsqueeze(0).unsqueeze(2),
-  )
+  return cap_cos, cap_sin, img_cos, img_sin
 
 
 def build_omnigen2_masks(
@@ -240,13 +249,7 @@ def pack_omnigen2_latents(
     patch_size: int = DEFAULT_PATCH_SIZE,
 ) -> torch.Tensor:
   """Patchifies NCHW latents `[B, C, H, W]` into `[B, (H/p)*(W/p), p*p*C]`."""
-  b, c, h, w = z.shape
-  p = patch_size
-  h_t = h // p
-  w_t = w // p
-  z = z.view(b, c, h_t, p, w_t, p)
-  z = z.permute(0, 2, 4, 3, 5, 1).contiguous()
-  return z.view(b, h_t * w_t, p * p * c)
+  return layers.pack_patch_latents_2x2(z, patch_size=patch_size)
 
 
 def unpack_omnigen2_latents(
@@ -257,13 +260,9 @@ def unpack_omnigen2_latents(
     in_channels: int = DEFAULT_IN_CHANNELS,
 ) -> torch.Tensor:
   """Unpatchifies `[B, (H/p)*(W/p), p*p*C]` into NCHW `[B, C, H, W]`."""
-  b = packed.shape[0]
-  p = patch_size
-  h_t = latent_h // p
-  w_t = latent_w // p
-  z = packed.view(b, h_t, w_t, p, p, in_channels)
-  z = z.permute(0, 5, 1, 3, 2, 4).contiguous()
-  return z.view(b, in_channels, latent_h, latent_w)
+  return layers.unpack_patch_latents_2x2(
+      packed, latent_h, latent_w, patch_size=patch_size, channels=in_channels
+  )
 
 
 class OmniGen2CapEmbedderShard(nn.Module):
@@ -513,16 +512,14 @@ class OmniGen2Model(nn.Module):
         use_random_weights=use_random_weights,
     ).eval()
 
-    dynamic_time_shift = DEFAULT_DYNAMIC_TIME_SHIFT
-    sched_cfg_path = os.path.join(
-        model_dir, 'scheduler', 'scheduler_config.json'
+    sched_cfg = checkpoint_utils.read_json_if_exists(
+        os.path.join(model_dir, 'scheduler', 'scheduler_config.json')
     )
-    if os.path.exists(sched_cfg_path):
-      with open(sched_cfg_path, 'r') as f:
-        sched_cfg = json.load(f)
-      dynamic_time_shift = bool(
-          sched_cfg.get('dynamic_time_shift', DEFAULT_DYNAMIC_TIME_SHIFT)
-      )
+    dynamic_time_shift = export_utils.parse_bool_flag(
+        sched_cfg.get('dynamic_time_shift'),
+        default=DEFAULT_DYNAMIC_TIME_SHIFT,
+        flag_name='dynamic_time_shift',
+    )
 
     return cls(
         text_encoder=text_encoder,
@@ -591,40 +588,49 @@ class OmniGen2(image_gen_model.ImageGenModel):
     self._load_configs()
 
   def _load_configs(self) -> None:
-    dit_cfg_path = os.path.join(
-        self._checkpoint_dir, 'transformer', 'config.json'
+    self._dit_config = checkpoint_utils.read_json_if_exists(
+        os.path.join(self._checkpoint_dir, 'transformer', 'config.json')
     )
-    if os.path.exists(dit_cfg_path):
-      with open(dit_cfg_path, 'r') as f:
-        self._dit_config = json.load(f)
-    vae_cfg_path = os.path.join(self._checkpoint_dir, 'vae', 'config.json')
-    if os.path.exists(vae_cfg_path):
-      with open(vae_cfg_path, 'r') as f:
-        self._vae_config = json.load(f)
-    sched_cfg_path = os.path.join(
-        self._checkpoint_dir, 'scheduler', 'scheduler_config.json'
+    self._vae_config = checkpoint_utils.read_json_if_exists(
+        os.path.join(self._checkpoint_dir, 'vae', 'config.json')
     )
-    if os.path.exists(sched_cfg_path):
-      with open(sched_cfg_path, 'r') as f:
-        self._scheduler_config = json.load(f)
+    self._scheduler_config = checkpoint_utils.read_json_if_exists(
+        os.path.join(self._checkpoint_dir, 'scheduler', 'scheduler_config.json')
+    )
 
   def _get_max_seq_len(self, export_config: ExportableModuleConfig) -> int:
     if 'seq_len' in export_config.extra_kwargs:
-      return int(export_config.extra_kwargs['seq_len'])
+      return export_utils.parse_int_flag(
+          export_config.extra_kwargs['seq_len'],
+          flag_name='seq_len',
+          min_value=1,
+      )
     if 'max_seq_len' in export_config.extra_kwargs:
-      return int(export_config.extra_kwargs['max_seq_len'])
+      return export_utils.parse_int_flag(
+          export_config.extra_kwargs['max_seq_len'],
+          flag_name='max_seq_len',
+          min_value=1,
+      )
     if export_config.prefill_lengths and export_config.prefill_lengths != [128]:
       return int(export_config.prefill_lengths[0])
     return DEFAULT_SEQ_LEN
 
   def _get_image_size(self, export_config: ExportableModuleConfig) -> int:
     if 'image_size' in export_config.extra_kwargs:
-      return int(export_config.extra_kwargs['image_size'])
+      return export_utils.parse_int_flag(
+          export_config.extra_kwargs['image_size'],
+          flag_name='image_size',
+          min_value=16,
+      )
     return export_config.t2i_output_image_size or DEFAULT_IMG_SIZE
 
   def _get_default_steps(self, export_config: ExportableModuleConfig) -> int:
     if 'steps' in export_config.extra_kwargs:
-      return int(export_config.extra_kwargs['steps'])
+      return export_utils.parse_int_flag(
+          export_config.extra_kwargs['steps'],
+          flag_name='steps',
+          min_value=1,
+      )
     return DEFAULT_STEPS
 
   def _get_text_guidance_scale(
@@ -635,17 +641,9 @@ class OmniGen2(image_gen_model.ImageGenModel):
     return DEFAULT_TEXT_GUIDANCE_SCALE
 
   def _should_quantize(self, export_config: ExportableModuleConfig) -> bool:
-    recipe = export_config.quantization_recipe
-    if not recipe or str(recipe).strip().lower() in (
-        'none',
-        'null',
-        'false',
-        '',
-    ):
-      return False
-    return True
+    return not quantization.is_quant_disabled(export_config.quantization_recipe)
 
-  def _export_single_tflite(
+  def export_single_tflite(
       self,
       module: nn.Module,
       sample_inputs: tuple[torch.Tensor, ...],
@@ -659,19 +657,21 @@ class OmniGen2(image_gen_model.ImageGenModel):
     """Exports a single PyTorch module shard to TFLite and optionally quantizes it."""
     fp32_path = os.path.join(output_dir, f'{name}_fp32.tflite')
     litert_torch.convert(module.eval(), sample_inputs).export(fp32_path)
-    out_path = fp32_path
+    out_path = (
+        os.path.join(output_dir, f'{name}_quant.tflite')
+        if (quantize and quant_fn is not None)
+        else fp32_path
+    )
+    final_path = (
+        f'{out_path}.bin'
+        if (bundle_litert_lm and name in GENERIC_BINARY_SHARD_NAMES)
+        else out_path
+    )
     if quantize and quant_fn is not None:
-      q_path = os.path.join(output_dir, f'{name}_quant.tflite')
-      quant_fn(fp32_path, q_path)
-      if not keep_temporary_files and os.path.exists(fp32_path):
-        os.remove(fp32_path)
-      out_path = q_path
-
-    if bundle_litert_lm and name in GENERIC_BINARY_SHARD_NAMES:
-      bin_path = f'{out_path}.bin'
-      shutil.move(out_path, bin_path)
-      return bin_path
-    return out_path
+      quant_fn(fp32_path, final_path, keep_temporary_files=keep_temporary_files)
+    elif final_path != fp32_path:
+      shutil.move(fp32_path, final_path)
+    return final_path
 
   def export(self, export_config: ExportableModuleConfig) -> dict[str, str]:
     """Exports OmniGen2 text encoder, DiT shards, and VAE decoder."""
@@ -729,7 +729,7 @@ class OmniGen2(image_gen_model.ImageGenModel):
         torch.ones(1, seq_len, dtype=torch.int32),
         torch.ones(1, seq_len, dtype=torch.int32),
     )
-    artifacts['text_encoder'] = self._export_single_tflite(
+    artifacts['text_encoder'] = self.export_single_tflite(
         composite.text_encoder,
         te_inputs,
         output_dir,
@@ -737,7 +737,7 @@ class OmniGen2(image_gen_model.ImageGenModel):
         quantize,
         keep_temp,
         bundle_lm,
-        quant_fn=_quantize_channelwise_int8,
+        quant_fn=quantize_channelwise_int8,
     )
 
     hidden_size = composite.dit.hidden_size
@@ -749,7 +749,7 @@ class OmniGen2(image_gen_model.ImageGenModel):
     packed_ch = composite.packed_channels
 
     # 2. Caption embedder (GenericBinaryData: `dit_cap_embedder`)
-    artifacts['dit_cap_embedder'] = self._export_single_tflite(
+    artifacts['dit_cap_embedder'] = self.export_single_tflite(
         composite.dit_cap_embedder,
         (torch.zeros(1, seq_len, text_feat_dim, dtype=torch.float32),),
         output_dir,
@@ -757,11 +757,11 @@ class OmniGen2(image_gen_model.ImageGenModel):
         quantize,
         keep_temp,
         bundle_lm,
-        quant_fn=_quantize_channelwise_int8,
+        quant_fn=quantize_channelwise_int8,
     )
 
     # 3. Context refiner (GenericBinaryData: `dit_context_refiner`)
-    artifacts['dit_context_refiner'] = self._export_single_tflite(
+    artifacts['dit_context_refiner'] = self.export_single_tflite(
         composite.dit_context_refiner,
         (
             torch.zeros(1, seq_len, hidden_size, dtype=torch.float32),
@@ -774,11 +774,11 @@ class OmniGen2(image_gen_model.ImageGenModel):
         quantize,
         keep_temp,
         bundle_lm,
-        quant_fn=_quantize_channelwise_int8,
+        quant_fn=quantize_channelwise_int8,
     )
 
     # 4. Image patch + timestep embedder (GenericBinaryData: `dit_x_embedder`)
-    artifacts['dit_x_embedder'] = self._export_single_tflite(
+    artifacts['dit_x_embedder'] = self.export_single_tflite(
         composite.dit_x_embedder,
         (
             torch.zeros(1, img_tokens, packed_ch, dtype=torch.float32),
@@ -789,11 +789,11 @@ class OmniGen2(image_gen_model.ImageGenModel):
         quantize,
         keep_temp,
         bundle_lm,
-        quant_fn=_quantize_channelwise_int8,
+        quant_fn=quantize_channelwise_int8,
     )
 
     # 5. Noise refiner (GenericBinaryData: `dit_noise_refiner`)
-    artifacts['dit_noise_refiner'] = self._export_single_tflite(
+    artifacts['dit_noise_refiner'] = self.export_single_tflite(
         composite.dit_noise_refiner,
         (
             torch.zeros(1, img_tokens, hidden_size, dtype=torch.float32),
@@ -806,7 +806,7 @@ class OmniGen2(image_gen_model.ImageGenModel):
         quantize,
         keep_temp,
         bundle_lm,
-        quant_fn=_quantize_channelwise_int8,
+        quant_fn=quantize_channelwise_int8,
     )
 
     # 6. Joint main blocks (`dit_single_block_0..3` as TFLiteModel,
@@ -819,7 +819,7 @@ class OmniGen2(image_gen_model.ImageGenModel):
         torch.zeros(1, temb_dim, dtype=torch.float32),
     )
     for idx, shard in enumerate(composite.dit_main_shards):
-      artifacts[f'dit_single_block_{idx}'] = self._export_single_tflite(
+      artifacts[f'dit_single_block_{idx}'] = self.export_single_tflite(
           shard,
           main_inputs,
           output_dir,
@@ -827,11 +827,11 @@ class OmniGen2(image_gen_model.ImageGenModel):
           quantize,
           keep_temp,
           bundle_lm,
-          quant_fn=_quantize_channelwise_int8,
+          quant_fn=quantize_channelwise_int8,
       )
 
     # 7. Final layer (`tf_lite_diffusion_transformer_final`)
-    artifacts['dit_final'] = self._export_single_tflite(
+    artifacts['dit_final'] = self.export_single_tflite(
         composite.dit_final,
         (
             torch.zeros(1, total_tokens, hidden_size, dtype=torch.float32),
@@ -842,7 +842,7 @@ class OmniGen2(image_gen_model.ImageGenModel):
         quantize,
         keep_temp,
         bundle_lm,
-        quant_fn=_quantize_channelwise_int8,
+        quant_fn=quantize_channelwise_int8,
     )
 
     # 8. VAE decoder (`tf_lite_image_decoder`)
@@ -850,7 +850,7 @@ class OmniGen2(image_gen_model.ImageGenModel):
     latent_channels = int(
         getattr(composite.vae.config, 'latent_channels', DEFAULT_IN_CHANNELS)
     )
-    artifacts['vae_decoder'] = self._export_single_tflite(
+    artifacts['vae_decoder'] = self.export_single_tflite(
         composite.vae_decoder,
         (
             torch.zeros(
@@ -893,10 +893,10 @@ class OmniGen2(image_gen_model.ImageGenModel):
         self._vae_config.get('shift_factor', DEFAULT_VAE_SHIFT_FACTOR)
     )
     axes_dim_rope = self._dit_config.get('axes_dim_rope', DEFAULT_AXES_DIM_ROPE)
-    dynamic_time_shift = bool(
-        self._scheduler_config.get(
-            'dynamic_time_shift', DEFAULT_DYNAMIC_TIME_SHIFT
-        )
+    dynamic_time_shift = export_utils.parse_bool_flag(
+        self._scheduler_config.get('dynamic_time_shift'),
+        default=DEFAULT_DYNAMIC_TIME_SHIFT,
+        flag_name='dynamic_time_shift',
     )
     return _pack_omnigen2_metadata(
         seq_len=seq_len,

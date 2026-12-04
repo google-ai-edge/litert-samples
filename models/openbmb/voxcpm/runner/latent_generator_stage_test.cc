@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -365,6 +366,22 @@ TEST(UnifiedCfmMathTest, SwayTimeScheduleMatchesExactFormula) {
   const double mid_expected =
       0.5 + 1.0 * (std::cos(std::numbers::pi * 0.25) - 1.0 + 0.5);
   EXPECT_THAT(swayed[2], FloatNear(static_cast<float>(mid_expected), 1e-6f));
+}
+
+TEST(UnifiedCfmMathTest, SwayTimeScheduleHandlesInvalidAndLargeTimesteps) {
+  EXPECT_TRUE(LatentGeneratorStageTestPeer::BuildSwayTimeSchedule(
+                  /*num_timesteps=*/0, /*sway_coef=*/1.0f)
+                  .empty());
+  EXPECT_TRUE(LatentGeneratorStageTestPeer::BuildSwayTimeSchedule(
+                  /*num_timesteps=*/-5, /*sway_coef=*/1.0f)
+                  .empty());
+
+  const std::vector<float> capped =
+      LatentGeneratorStageTestPeer::BuildSwayTimeSchedule(
+          std::numeric_limits<int>::max(), /*sway_coef=*/0.0f);
+  ASSERT_EQ(capped.size(), static_cast<size_t>(kMaxCfmNumTimesteps) + 1);
+  EXPECT_THAT(capped.front(), FloatNear(1.0f, 1e-6f));
+  EXPECT_THAT(capped.back(), FloatNear(0.0f, 1e-6f));
 }
 
 TEST(UnifiedCfmMathTest, CfgZeroStarScaleAndInitStepsMatchUpstream) {
@@ -762,6 +779,20 @@ TEST(LatentGeneratorStageTest, RejectsInvalidConfigRunnersAndOversizedPrompts) {
   EXPECT_THAT(LatentGeneratorStage::Create(&prompt_source, bad_cfg,
                                            LatentGeneratorStage::Runners{}),
               StatusIs(absl::StatusCode::kInvalidArgument));
+
+  bad_cfg.cfm_num_timesteps = kMaxCfmNumTimesteps + 1;
+  EXPECT_THAT(LatentGeneratorStage::Create(&prompt_source, bad_cfg,
+                                           LatentGeneratorStage::Runners{}),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  bad_cfg.cfm_num_timesteps = std::numeric_limits<int>::max();
+  EXPECT_THAT(LatentGeneratorStage::Create(&prompt_source, bad_cfg,
+                                           LatentGeneratorStage::Runners{}),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  VoxCpmModelConfig max_steps_cfg = cfg;
+  max_steps_cfg.cfm_num_timesteps = kMaxCfmNumTimesteps;
+  EXPECT_OK(ValidateVoxCpmModelConfig(max_steps_cfg));
 
   RecordedCalls calls;
   const std::vector<float> zero_vel(

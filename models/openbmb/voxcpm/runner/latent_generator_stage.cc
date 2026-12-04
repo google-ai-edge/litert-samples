@@ -216,10 +216,12 @@ std::vector<float> LatentGeneratorStage::BuildSwayTimeSchedule(
   if (num_timesteps <= 0) {
     return schedule;
   }
-  schedule.reserve(static_cast<size_t>(num_timesteps) + 1);
-  const double denom = static_cast<double>(num_timesteps);
+  const size_t steps =
+      static_cast<size_t>(std::min(num_timesteps, kMaxCfmNumTimesteps));
+  schedule.reserve(steps + 1);
+  const double denom = static_cast<double>(steps);
   const double sway = static_cast<double>(sway_coef);
-  for (int i = 0; i <= num_timesteps; ++i) {
+  for (size_t i = 0; i <= steps; ++i) {
     const double t_raw = 1.0 - static_cast<double>(i) / denom;
     const double t_warped =
         t_raw + sway * (std::cos(std::numbers::pi * 0.5 * t_raw) - 1.0 + t_raw);
@@ -759,6 +761,12 @@ absl::StatusOr<std::vector<float>> LatentGeneratorStage::SolveEuler(
   std::vector<float> x = SampleDeterministicGaussian(patch_elems, rng_);
   const std::vector<float> t_span =
       BuildSwayTimeSchedule(config_.cfm_num_timesteps, config_.cfm_sway_coef);
+  if (config_.cfm_num_timesteps <= 0 ||
+      t_span.size() != static_cast<size_t>(config_.cfm_num_timesteps) + 1) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Invalid cfm_num_timesteps (", config_.cfm_num_timesteps,
+                     ") for sway time schedule."));
+  }
   const int zero_init_steps =
       ComputeCfgZeroInitSteps(config_.cfm_num_timesteps);
 

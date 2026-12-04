@@ -42,6 +42,9 @@ inline constexpr int kDefaultVaeShortChunkFrames = 12;
 inline constexpr int kDefaultSampleRateHz = 44100;
 inline constexpr uint64_t kDefaultSeed = 0;
 
+// Upper bound on UnifiedCFM Euler denoising steps per patch.
+inline constexpr int kMaxCfmNumTimesteps = 10000;
+
 // `ModelResources` keys for the 6 compiled VoxCPM1.5 TFLite subgraphs.
 inline constexpr absl::string_view kResourceTextEmbedder =
     "voxcpm_text_embedder";

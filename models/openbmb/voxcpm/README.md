@@ -135,7 +135,7 @@ pip install -r models/openbmb/voxcpm/export/requirements.txt
 
 protoc --python_out=. models/openbmb/voxcpm/runner/voxcpm.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.openbmb.voxcpm.export.export_main \
+python3 -m models.openbmb.voxcpm.export.export_main \
   --model_path=openbmb/VoxCPM1.5 \
   --output_dir=/tmp/voxcpm_out \
   --max_cache_length=512 \

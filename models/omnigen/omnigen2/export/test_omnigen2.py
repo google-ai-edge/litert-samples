@@ -25,6 +25,7 @@ import litert_torch
 from litert_torch.generative.export_hf import export as export_script
 from litert_torch.generative.export_hf.core import exportable_module_config
 from litert_torch.generative.export_hf.model_ext import extension as ext_reg
+from litert_torch.generative.export_hf.model_ext import omni_testing
 from litert_torch.generative.export_hf.model_ext.bonsai_flux2 import modeling_flux2
 import numpy as np
 from safetensors import torch as safetensors_torch
@@ -34,230 +35,20 @@ import transformers
 from models.omnigen.omnigen2.export import extension as omnigen2_ext
 from models.omnigen.omnigen2.export import modeling
 from models.omnigen.omnigen2.export import omnigen2
+from models.omnigen.omnigen2.export import test_fixtures
 from models.omnigen.omnigen2.runner import omnigen2_pb2
 from ai_edge_litert.compiled_model import CompiledModel
-from litert_lm_builder import litertlm_peek
 from litert_lm_builder.runtime.proto import text2image_metadata_pb2
-from ai_edge_litert import schema_py_generated as schema_fb
-
-
-def _write_minimal_tokenizer_files(tok_dir: str) -> None:
-  """Writes minimal HuggingFace tokenizer files into `tok_dir`."""
-  os.makedirs(tok_dir, exist_ok=True)
-  with open(os.path.join(tok_dir, "tokenizer_config.json"), "w") as f:
-    json.dump({"tokenizer_class": "PreTrainedTokenizerFast"}, f)
-  with open(os.path.join(tok_dir, "tokenizer.json"), "w") as f:
-    json.dump(
-        {
-            "version": "1.0",
-            "truncation": None,
-            "padding": None,
-            "added_tokens": [],
-            "normalizer": None,
-            "pre_tokenizer": {
-                "type": "ByteLevel",
-                "add_prefix_space": False,
-                "trim_offsets": True,
-                "use_regex": True,
-            },
-            "post_processor": None,
-            "decoder": None,
-            "model": {
-                "type": "BPE",
-                "vocab": {"a": 0, "b": 1},
-                "merges": [],
-            },
-        },
-        f,
-    )
-
-
-def _write_compact_checkpoint_configs(
-    model_dir: str,
-    tokenizer_layout: str = "processor",
-    write_weights: bool = False,
-) -> None:
-  """Writes a compact OmniGen2 checkpoint directory with configs and optional weights."""
-  os.makedirs(os.path.join(model_dir, "mllm"), exist_ok=True)
-  os.makedirs(os.path.join(model_dir, "transformer"), exist_ok=True)
-  os.makedirs(os.path.join(model_dir, "vae"), exist_ok=True)
-  os.makedirs(os.path.join(model_dir, "scheduler"), exist_ok=True)
-
-  if tokenizer_layout == "processor":
-    _write_minimal_tokenizer_files(os.path.join(model_dir, "processor"))
-  elif tokenizer_layout == "tokenizer":
-    _write_minimal_tokenizer_files(os.path.join(model_dir, "tokenizer"))
-  elif tokenizer_layout == "root":
-    _write_minimal_tokenizer_files(model_dir)
-  else:
-    raise ValueError(f"Unsupported tokenizer_layout: {tokenizer_layout}")
-
-  with open(os.path.join(model_dir, "model_index.json"), "w") as f:
-    json.dump({"_class_name": "OmniGen2Pipeline"}, f)
-  with open(os.path.join(model_dir, "mllm", "config.json"), "w") as f:
-    json.dump(
-        {
-            "model_type": "qwen2_5_vl",
-            "vocab_size": 64,
-            "hidden_size": 32,
-            "intermediate_size": 64,
-            "num_hidden_layers": 2,
-            "num_attention_heads": 2,
-            "num_key_value_heads": 1,
-            "rms_norm_eps": 1e-6,
-            "rope_theta": 1000000.0,
-        },
-        f,
-    )
-  with open(os.path.join(model_dir, "transformer", "config.json"), "w") as f:
-    json.dump(
-        {
-            "_class_name": "OmniGen2Transformer2DModel",
-            "patch_size": 2,
-            "in_channels": 16,
-            "out_channels": None,
-            "hidden_size": 48,
-            "num_layers": 6,
-            "num_refiner_layers": 1,
-            "num_attention_heads": 3,
-            "num_kv_heads": 1,
-            "multiple_of": 16,
-            "norm_eps": 1e-5,
-            "axes_dim_rope": [4, 6, 6],
-            "axes_lens": [64, 64, 64],
-            "text_feat_dim": 32,
-            "timestep_scale": 1000.0,
-        },
-        f,
-    )
-  with open(os.path.join(model_dir, "vae", "config.json"), "w") as f:
-    json.dump(
-        {
-            "in_channels": 3,
-            "out_channels": 3,
-            "down_block_types": [
-                "DownEncoderBlock2D",
-                "DownEncoderBlock2D",
-                "DownEncoderBlock2D",
-                "DownEncoderBlock2D",
-            ],
-            "up_block_types": [
-                "UpDecoderBlock2D",
-                "UpDecoderBlock2D",
-                "UpDecoderBlock2D",
-                "UpDecoderBlock2D",
-            ],
-            "block_out_channels": [8, 8, 8, 8],
-            "layers_per_block": 1,
-            "latent_channels": 16,
-            "norm_num_groups": 4,
-            "scaling_factor": 0.3611,
-            "shift_factor": 0.1159,
-            "use_quant_conv": False,
-            "use_post_quant_conv": False,
-            "mid_block_add_attention": True,
-        },
-        f,
-    )
-  with open(
-      os.path.join(model_dir, "scheduler", "scheduler_config.json"), "w"
-  ) as f:
-    json.dump(
-        {
-            "_class_name": "FlowMatchEulerDiscreteScheduler",
-            "dynamic_time_shift": True,
-            "num_train_timesteps": 1000,
-        },
-        f,
-    )
-
-  if write_weights:
-    torch.manual_seed(0)
-    te = modeling.OmniGen2TextEncoder(
-        vocab_size=64,
-        hidden_size=32,
-        intermediate_size=64,
-        num_hidden_layers=2,
-        num_attention_heads=2,
-        num_key_value_heads=1,
-    )
-    te_sd = dict(te.state_dict())
-    te_sd["visual.blocks.0.attn.proj.weight"] = torch.zeros(4, 4)
-    safetensors_torch.save_file(
-        te_sd, os.path.join(model_dir, "mllm", "model.safetensors")
-    )
-    dit = modeling.OmniGen2Transformer2DModel(
-        patch_size=2,
-        in_channels=16,
-        hidden_size=48,
-        num_layers=6,
-        num_refiner_layers=1,
-        num_attention_heads=3,
-        num_kv_heads=1,
-        multiple_of=16,
-        axes_dim_rope=(4, 6, 6),
-        axes_lens=(64, 64, 64),
-        text_feat_dim=32,
-    )
-    safetensors_torch.save_file(
-        dit.state_dict(),
-        os.path.join(
-            model_dir, "transformer", "diffusion_pytorch_model.safetensors"
-        ),
-    )
-    vae = modeling.OmniGen2AutoencoderKL(
-        in_channels=3,
-        out_channels=3,
-        down_block_types=("DownEncoderBlock2D",) * 4,
-        up_block_types=("UpDecoderBlock2D",) * 4,
-        block_out_channels=(8, 8, 8, 8),
-        layers_per_block=1,
-        latent_channels=16,
-        norm_num_groups=4,
-    )
-    safetensors_torch.save_file(
-        vae.state_dict(),
-        os.path.join(model_dir, "vae", "diffusion_pytorch_model.safetensors"),
-    )
 
 
 class OmniGen2Test(absltest.TestCase):
   """Tests for OmniGen2 architecture, strict weight loading, and TFLite export."""
 
-  def _assert_gpu_compatible_tflite(self, tflite_path: str) -> None:
-    """Asserts that a TFLite model has no BROADCAST_TO, GATHER_ND, or >=5D tensors."""
-    with open(tflite_path, "rb") as f:
-      buf = f.read()
-    model = schema_fb.Model.GetRootAsModel(buf, 0)
-    forbidden_ops = {
-        schema_fb.BuiltinOperator.BROADCAST_TO: "BROADCAST_TO",
-        schema_fb.BuiltinOperator.GATHER_ND: "GATHER_ND",
-    }
-    for sg_idx in range(model.SubgraphsLength()):
-      sg = model.Subgraphs(sg_idx)
-      for t_idx in range(sg.TensorsLength()):
-        t = sg.Tensors(t_idx)
-        self.assertLess(
-            t.ShapeLength(),
-            5,
-            f"Tensor {t.Name()} in sg[{sg_idx}] has rank"
-            f" {t.ShapeLength()} >= 5",
-        )
-      for op_idx in range(sg.OperatorsLength()):
-        op = sg.Operators(op_idx)
-        oc = model.OperatorCodes(op.OpcodeIndex())
-        code = max(oc.BuiltinCode(), oc.DeprecatedBuiltinCode())
-        self.assertNotIn(
-            code,
-            forbidden_ops,
-            f"Forbidden GPU op {forbidden_ops.get(code)} in sg[{sg_idx}]",
-        )
-
   def _run_tflite(self, mod, inputs, out_shapes, path):
     litert_torch.convert(
         mod, tuple(torch.from_numpy(x) for x in inputs)
     ).export(path)
-    self._assert_gpu_compatible_tflite(path)
+    omni_testing.assert_gpu_compatible_tflite(path)
     cm = CompiledModel.from_file(path)
     in_bufs = cm.create_input_buffers(0)
     out_bufs = cm.create_output_buffers(0)
@@ -373,7 +164,9 @@ class OmniGen2Test(absltest.TestCase):
   ):
     """Verifies `verify_checkpoint_keys` catches missing and unrecognized keys."""
     with tempfile.TemporaryDirectory() as tmp_dir:
-      _write_compact_checkpoint_configs(tmp_dir, write_weights=True)
+      test_fixtures.write_compact_checkpoint_configs(
+          tmp_dir, write_weights=True
+      )
       counts = modeling.verify_checkpoint_keys(tmp_dir)
       self.assertGreater(counts["mllm"], 0)
       self.assertGreater(counts["transformer"], 0)
@@ -388,6 +181,16 @@ class OmniGen2Test(absltest.TestCase):
       safetensors_torch.save_file(dit_sd, dit_path)
       with self.assertRaisesRegex(ValueError, "unexpected"):
         modeling.verify_checkpoint_keys(tmp_dir)
+
+      # Path traversal in safetensors index must be rejected.
+      traversal_dir = os.path.join(tmp_dir, "traversal")
+      os.makedirs(traversal_dir, exist_ok=True)
+      with open(
+          os.path.join(traversal_dir, "model.safetensors.index.json"), "w"
+      ) as f:
+        json.dump({"weight_map": {"a": "../escape.safetensors"}}, f)
+      with self.assertRaisesRegex(ValueError, "escapes"):
+        modeling.load_safetensors_state_dict(traversal_dir)
 
   def test_omnigen2_mllm_real_824_keys_normalization_and_text_encoder_parity(
       self,
@@ -829,7 +632,7 @@ class OmniGen2Test(absltest.TestCase):
       self.assertIs(ext.get_image_gen_model_cls(arch_name), omnigen2.OmniGen2)
       self.assertIsInstance(ext, omnigen2_ext.OmniGen2Extension)
 
-    for task_arg in (None, "auto", "text_to_image"):
+    for task_arg in ("auto", "text_to_image"):
       self.assertTrue(
           omnigen2_ext.OmniGen2Extension.match_checkpoint(
               "/tmp/ckpt",
@@ -840,13 +643,22 @@ class OmniGen2Test(absltest.TestCase):
     self.assertFalse(
         omnigen2_ext.OmniGen2Extension.match_checkpoint(
             "/tmp/ckpt",
+            task=None,
+            config_dict={"_class_name": "OmniGen2Pipeline"},
+        )
+    )
+    self.assertFalse(
+        omnigen2_ext.OmniGen2Extension.match_checkpoint(
+            "/tmp/ckpt",
             task="text_generation",
             config_dict={"_class_name": "OmniGen2Pipeline"},
         )
     )
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-      _write_compact_checkpoint_configs(tmp_dir, tokenizer_layout="processor")
+      test_fixtures.write_compact_checkpoint_configs(
+          tmp_dir, tokenizer_layout="processor"
+      )
       export_script.export(model=tmp_dir, dry_run=True)
 
   def test_tokenizer_directory_resolution_for_processor_tokenizer_and_root(
@@ -856,7 +668,9 @@ class OmniGen2Test(absltest.TestCase):
     for layout in ("processor", "tokenizer", "root"):
       with self.subTest(layout=layout):
         with tempfile.TemporaryDirectory() as tmp_dir:
-          _write_compact_checkpoint_configs(tmp_dir, tokenizer_layout=layout)
+          test_fixtures.write_compact_checkpoint_configs(
+              tmp_dir, tokenizer_layout=layout
+          )
           model = omnigen2.OmniGen2(tmp_dir)
           if layout == "processor":
             self.assertEqual(
@@ -891,7 +705,9 @@ class OmniGen2Test(absltest.TestCase):
     with tempfile.TemporaryDirectory() as tmp_dir:
       model_dir = os.path.join(tmp_dir, "checkpoint")
       out_dir = os.path.join(tmp_dir, "output")
-      _write_compact_checkpoint_configs(model_dir, tokenizer_layout="processor")
+      test_fixtures.write_compact_checkpoint_configs(
+          model_dir, tokenizer_layout="processor"
+      )
 
       export_script.export(
           model=model_dir,
@@ -911,10 +727,9 @@ class OmniGen2Test(absltest.TestCase):
 
       dump_dir = os.path.join(tmp_dir, "unpacked")
       os.makedirs(dump_dir, exist_ok=True)
-      with open(os.path.join(tmp_dir, "peek.txt"), "w") as peek_out:
-        litertlm_peek.peek_litertlm_file(litertlm_path, dump_dir, peek_out)
-      with open(os.path.join(tmp_dir, "peek.txt"), "r") as peek_in:
-        peek_text = peek_in.read()
+      peek_text = omni_testing.inspect_litertlm_bundle(
+          litertlm_path, dump_files_dir=dump_dir
+      )
 
       self.assertIn("Data Type:    Text2ImageMetadataProto", peek_text)
       self.assertIn("custom_model", peek_text)
@@ -964,6 +779,51 @@ class OmniGen2Test(absltest.TestCase):
         self.assertIn(
             f"Key: name, Value (String): {expected_generic}", peek_text
         )
+
+  def test_export_single_tflite_respects_keep_temporary_files(self):
+    """Verifies `export_single_tflite` honors `keep_temporary_files` on quant."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+      model_dir = os.path.join(tmp_dir, "checkpoint")
+      test_fixtures.write_compact_checkpoint_configs(
+          model_dir, tokenizer_layout="processor"
+      )
+      exporter = omnigen2.OmniGen2(model_dir)
+      tiny_linear = torch.nn.Linear(4, 4).eval()
+      sample = (torch.zeros(1, 4, dtype=torch.float32),)
+
+      keep_dir = os.path.join(tmp_dir, "keep")
+      os.makedirs(keep_dir, exist_ok=True)
+      kept_quant_path = exporter.export_single_tflite(
+          tiny_linear,
+          sample,
+          keep_dir,
+          "sample_shard",
+          quantize=True,
+          keep_temporary_files=True,
+          bundle_litert_lm=False,
+          quant_fn=omnigen2.quantize_channelwise_int8,
+      )
+      self.assertTrue(os.path.exists(kept_quant_path))
+      self.assertTrue(
+          os.path.exists(os.path.join(keep_dir, "sample_shard_fp32.tflite"))
+      )
+
+      clean_dir = os.path.join(tmp_dir, "clean")
+      os.makedirs(clean_dir, exist_ok=True)
+      clean_quant_path = exporter.export_single_tflite(
+          tiny_linear,
+          sample,
+          clean_dir,
+          "sample_shard",
+          quantize=True,
+          keep_temporary_files=False,
+          bundle_litert_lm=False,
+          quant_fn=omnigen2.quantize_channelwise_int8,
+      )
+      self.assertTrue(os.path.exists(clean_quant_path))
+      self.assertFalse(
+          os.path.exists(os.path.join(clean_dir, "sample_shard_fp32.tflite"))
+      )
 
 
 if __name__ == "__main__":

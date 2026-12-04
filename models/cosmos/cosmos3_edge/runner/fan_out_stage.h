@@ -12,11 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef MODELS_DEEPSEEK_JANUS_PRO_RUNNER_FAN_OUT_STAGE_H_
-#define MODELS_DEEPSEEK_JANUS_PRO_RUNNER_FAN_OUT_STAGE_H_
+#ifndef MODELS_COSMOS_COSMOS3_EDGE_RUNNER_FAN_OUT_STAGE_H_
+#define MODELS_COSMOS_COSMOS3_EDGE_RUNNER_FAN_OUT_STAGE_H_
 
 #include <memory>
 
+#include "models/cosmos/cosmos3_edge/runner/cosmos3_edge_model_config.h"
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -27,38 +28,41 @@
 
 namespace litert::omni::any2any {
 
-// Fan-out stage that routes `OmniSession::Input` items to Janus-Pro modality
-// queues (`TextInput`, `ImageInput`, `EndOfInputTurn`, and `EndOfInput`).
-class JanusProInputFanOutStage : public FanOutStage<OmniSession::Input> {
+// Fan-out stage routing `OmniSession::Input` items for Cosmos3-Edge:
+// - Mode A (`config.generate_image == false`): routes `TextInput`, `ImageInput`
+//   (requiring `has_vision_encoder`), `EndOfInputTurn`, and `EndOfInput`.
+// - Mode B (`config.generate_image == true`): routes `TextInput`,
+//   `ImageGenInputMetadata`, `EndOfInputTurn`, and `EndOfInput`, and explicitly
+//   rejects `ImageInput` with `absl::InvalidArgumentError` because single-frame
+//   (`num_frames = 1`) Cosmos3-Edge has no upstream image-to-image mode.
+class Cosmos3EdgeInputFanOutStage : public FanOutStage<OmniSession::Input> {
  public:
-  // Creates a `JanusProInputFanOutStage` pulling inputs from `upstream` and
-  // registering output queues for `TextInput`, `ImageInput`, `EndOfInputTurn`,
-  // and `EndOfInput`. When `has_vision_encoder` is false, `ImageInput` is
-  // rejected with `FailedPreconditionError` before assigning a sequence number.
-  static absl::StatusOr<std::unique_ptr<JanusProInputFanOutStage>> Create(
+  static absl::StatusOr<std::unique_ptr<Cosmos3EdgeInputFanOutStage>> Create(
       Stage<OmniSession::Input>* absl_nonnull upstream,
-      bool has_vision_encoder = true);
+      bool has_vision_encoder = true,
+      const Cosmos3EdgeModelConfig& config = {});
 
-  ~JanusProInputFanOutStage() override;
+  ~Cosmos3EdgeInputFanOutStage() override;
 
-  // Returns the output queue for `TextInput` items.
   FanOutOutputQueue<OmniSession::Input, TextInput>* absl_nonnull text_queue() {
     return text_queue_;
   }
 
-  // Returns the output queue for `ImageInput` items.
   FanOutOutputQueue<OmniSession::Input, ImageInput>* absl_nonnull
   image_queue() {
     return image_queue_;
   }
 
-  // Returns the output queue for `EndOfInputTurn` control items.
+  FanOutOutputQueue<OmniSession::Input, ImageGenInputMetadata>* absl_nonnull
+  image_gen_metadata_queue() {
+    return image_gen_metadata_queue_;
+  }
+
   FanOutOutputQueue<OmniSession::Input, EndOfInputTurn>* absl_nonnull
   end_of_turn_queue() {
     return end_of_turn_queue_;
   }
 
-  // Returns the output queue for `EndOfInput` end-of-stream control items.
   FanOutOutputQueue<OmniSession::Input, EndOfInput>* absl_nonnull
   end_of_input_queue() {
     return end_of_input_queue_;
@@ -68,18 +72,23 @@ class JanusProInputFanOutStage : public FanOutStage<OmniSession::Input> {
   absl::Status RouteInput(OmniSession::Input input) override;
 
  private:
-  JanusProInputFanOutStage(Stage<OmniSession::Input>* absl_nonnull upstream,
-                           bool has_vision_encoder);
+  Cosmos3EdgeInputFanOutStage(Stage<OmniSession::Input>* absl_nonnull upstream,
+                              bool has_vision_encoder,
+                              const Cosmos3EdgeModelConfig& config);
 
   FanOutOutputQueue<OmniSession::Input, TextInput>* absl_nonnull text_queue_;
   FanOutOutputQueue<OmniSession::Input, ImageInput>* absl_nonnull image_queue_;
+  FanOutOutputQueue<OmniSession::Input, ImageGenInputMetadata>* absl_nonnull
+      image_gen_metadata_queue_;
   FanOutOutputQueue<OmniSession::Input, EndOfInputTurn>* absl_nonnull
       end_of_turn_queue_;
   FanOutOutputQueue<OmniSession::Input, EndOfInput>* absl_nonnull
       end_of_input_queue_;
   bool has_vision_encoder_ = true;
+  bool generate_image_ = false;
+  int gen_image_size_ = cosmos3_edge::kDefaultGenImageSize;
 };
 
 }  // namespace litert::omni::any2any
 
-#endif  // MODELS_DEEPSEEK_JANUS_PRO_RUNNER_FAN_OUT_STAGE_H_
+#endif  // MODELS_COSMOS_COSMOS3_EDGE_RUNNER_FAN_OUT_STAGE_H_

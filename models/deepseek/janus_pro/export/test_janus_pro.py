@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import tempfile
@@ -26,6 +25,7 @@ import litert_torch
 from litert_torch.generative.export_hf import export as export_script
 from litert_torch.generative.export_hf.core import exportable_module_config
 from litert_torch.generative.export_hf.model_ext import extension as extension_lib
+from litert_torch.generative.export_hf.model_ext import omni_testing
 import numpy as np
 import safetensors.torch
 import torch
@@ -35,235 +35,9 @@ from models.deepseek.janus_pro.export import export_main as _  # pylint: disable
 from models.deepseek.janus_pro.export import extension as janus_ext
 from models.deepseek.janus_pro.export import janus_pro
 from models.deepseek.janus_pro.export import modeling
+from models.deepseek.janus_pro.export import test_fixtures
 from models.deepseek.janus_pro.runner import janus_pro_pb2
 from ai_edge_litert.compiled_model import CompiledModel
-from litert_lm_builder import litertlm_peek
-
-
-def _write_tiny_janus_pro_config(model_dir: str) -> None:
-  """Writes a tiny Janus-Pro config.json and tokenizer.json to `model_dir`."""
-  os.makedirs(model_dir, exist_ok=True)
-  with open(os.path.join(model_dir, "config.json"), "w") as f:
-    json.dump(
-        {
-            "model_type": "multi_modality",
-            "architectures": ["MultiModalityCausalLM"],
-            "vision_config": {
-                "cls": "CLIPVisionTower",
-                "params": {
-                    "image_size": 32,
-                    "patch_size": 16,
-                    "width": 32,
-                    "layers": 1,
-                    "heads": 2,
-                    "mlp_ratio": 2,
-                },
-            },
-            "aligner_config": {
-                "cls": "MlpProjector",
-                "params": {
-                    "depth": 2,
-                    "input_dim": 32,
-                    "n_embed": 32,
-                    "projector_type": "mlp_gelu",
-                },
-            },
-            "gen_vision_config": {
-                "cls": "VQ-16",
-                "params": {
-                    "image_token_size": 64,
-                    "n_embed": 8,
-                    "z_channels": 8,
-                    "base_channels": 32,
-                    "num_res_blocks": 1,
-                },
-            },
-            "gen_aligner_config": {
-                "cls": "MlpProjector",
-                "params": {
-                    "depth": 2,
-                    "input_dim": 8,
-                    "n_embed": 32,
-                    "projector_type": "mlp_gelu",
-                },
-            },
-            "gen_head_config": {
-                "cls": "vision_head",
-                "params": {
-                    "image_token_embed": 32,
-                    "image_token_size": 64,
-                    "n_embed": 32,
-                },
-            },
-            "language_config": {
-                "model_type": "llama",
-                "hidden_size": 32,
-                "intermediate_size": 64,
-                "num_hidden_layers": 1,
-                "num_attention_heads": 2,
-                "num_key_value_heads": 2,
-                "vocab_size": 64,
-                "max_position_embeddings": 64,
-                "rms_norm_eps": 1e-6,
-                "rope_theta": 10000.0,
-                "bos_token_id": 1,
-                "eos_token_id": 2,
-            },
-        },
-        f,
-    )
-  with open(os.path.join(model_dir, "tokenizer.json"), "w") as f:
-    json.dump(
-        {
-            "version": "1.0",
-            "truncation": None,
-            "padding": None,
-            "added_tokens": [],
-            "normalizer": None,
-            "pre_tokenizer": {"type": "Whitespace"},
-            "post_processor": None,
-            "decoder": None,
-            "model": {
-                "type": "WordLevel",
-                "vocab": {"<unk>": 0, "<bos>": 1, "<eos>": 2, "hello": 3},
-                "unk_token": "<unk>",
-            },
-        },
-        f,
-    )
-
-
-def _build_tiny_checkpoint_tensors() -> dict[str, torch.Tensor]:
-  """Builds a complete synthetic checkpoint tensor dict for tiny Janus-Pro."""
-  torch.manual_seed(42)
-  vt = "vision_model.vision_tower"
-  tensors: dict[str, torch.Tensor] = {
-      # Vision encoder + aligner:
-      f"{vt}.patch_embed.proj.weight": torch.randn(32, 3, 16, 16) * 0.1,
-      f"{vt}.patch_embed.proj.bias": torch.randn(32) * 0.1,
-      f"{vt}.pos_embed": torch.randn(1, 4, 32) * 0.1,
-      f"{vt}.blocks.0.norm1.weight": torch.ones(32),
-      f"{vt}.blocks.0.norm1.bias": torch.zeros(32),
-      f"{vt}.blocks.0.attn.qkv.weight": torch.randn(96, 32) * 0.1,
-      f"{vt}.blocks.0.attn.qkv.bias": torch.randn(96) * 0.1,
-      f"{vt}.blocks.0.attn.proj.weight": torch.randn(32, 32) * 0.1,
-      f"{vt}.blocks.0.attn.proj.bias": torch.randn(32) * 0.1,
-      f"{vt}.blocks.0.norm2.weight": torch.ones(32),
-      f"{vt}.blocks.0.norm2.bias": torch.zeros(32),
-      f"{vt}.blocks.0.mlp.fc1.weight": torch.randn(64, 32) * 0.1,
-      f"{vt}.blocks.0.mlp.fc1.bias": torch.randn(64) * 0.1,
-      f"{vt}.blocks.0.mlp.fc2.weight": torch.randn(32, 64) * 0.1,
-      f"{vt}.blocks.0.mlp.fc2.bias": torch.randn(32) * 0.1,
-      f"{vt}.norm.weight": torch.ones(32),
-      f"{vt}.norm.bias": torch.zeros(32),
-      "aligner.layers.0.weight": torch.randn(32, 32) * 0.1,
-      "aligner.layers.0.bias": torch.randn(32) * 0.1,
-      "aligner.layers.2.weight": torch.randn(32, 32) * 0.1,
-      "aligner.layers.2.bias": torch.randn(32) * 0.1,
-      # VQ image embedder:
-      "gen_embed.weight": torch.randn(64, 8) * 0.1,
-      "gen_aligner.layers.0.weight": torch.randn(32, 8) * 0.1,
-      "gen_aligner.layers.0.bias": torch.randn(32) * 0.1,
-      "gen_aligner.layers.2.weight": torch.randn(32, 32) * 0.1,
-      "gen_aligner.layers.2.bias": torch.randn(32) * 0.1,
-      # Gen head:
-      "gen_head.output_mlp_projector.weight": torch.randn(32, 32) * 0.1,
-      "gen_head.output_mlp_projector.bias": torch.randn(32) * 0.1,
-      "gen_head.vision_head.weight": torch.randn(64, 32) * 0.1,
-      "gen_head.vision_head.bias": torch.randn(64) * 0.1,
-      # LLaMA LLM backbone + text embedder:
-      "language_model.model.embed_tokens.weight": torch.randn(64, 32) * 0.1,
-      "language_model.model.layers.0.input_layernorm.weight": torch.ones(32),
-      "language_model.model.layers.0.self_attn.q_proj.weight": (
-          torch.randn(32, 32) * 0.1
-      ),
-      "language_model.model.layers.0.self_attn.k_proj.weight": (
-          torch.randn(32, 32) * 0.1
-      ),
-      "language_model.model.layers.0.self_attn.v_proj.weight": (
-          torch.randn(32, 32) * 0.1
-      ),
-      "language_model.model.layers.0.self_attn.o_proj.weight": (
-          torch.randn(32, 32) * 0.1
-      ),
-      "language_model.model.layers.0.post_attention_layernorm.weight": (
-          torch.ones(32)
-      ),
-      "language_model.model.layers.0.mlp.gate_proj.weight": (
-          torch.randn(64, 32) * 0.1
-      ),
-      "language_model.model.layers.0.mlp.up_proj.weight": (
-          torch.randn(64, 32) * 0.1
-      ),
-      "language_model.model.layers.0.mlp.down_proj.weight": (
-          torch.randn(32, 64) * 0.1
-      ),
-      "language_model.model.norm.weight": torch.ones(32),
-      "language_model.lm_head.weight": torch.randn(64, 32) * 0.1,
-  }
-
-  # Populate VQ-16 decoder weights explicitly by checkpoint key schema:
-  gv = "gen_vision_model"
-  base_ch = 32
-  top_ch = base_ch * 4
-  tensors[f"{gv}.quantize.embedding.weight"] = torch.randn(64, 8) * 0.1
-  tensors[f"{gv}.post_quant_conv.weight"] = torch.randn(8, 8, 1, 1) * 0.1
-  tensors[f"{gv}.post_quant_conv.bias"] = torch.zeros(8)
-  tensors[f"{gv}.decoder.conv_in.weight"] = torch.randn(top_ch, 8, 3, 3) * 0.1
-  tensors[f"{gv}.decoder.conv_in.bias"] = torch.zeros(top_ch)
-
-  def add_res(prefix: str, in_ch: int, out_ch: int) -> None:
-    tensors[f"{prefix}.norm1.weight"] = torch.ones(in_ch)
-    tensors[f"{prefix}.norm1.bias"] = torch.zeros(in_ch)
-    tensors[f"{prefix}.conv1.weight"] = torch.randn(out_ch, in_ch, 3, 3) * 0.1
-    tensors[f"{prefix}.conv1.bias"] = torch.zeros(out_ch)
-    tensors[f"{prefix}.norm2.weight"] = torch.ones(out_ch)
-    tensors[f"{prefix}.norm2.bias"] = torch.zeros(out_ch)
-    tensors[f"{prefix}.conv2.weight"] = torch.randn(out_ch, out_ch, 3, 3) * 0.1
-    tensors[f"{prefix}.conv2.bias"] = torch.zeros(out_ch)
-    if in_ch != out_ch:
-      tensors[f"{prefix}.nin_shortcut.weight"] = (
-          torch.randn(out_ch, in_ch, 1, 1) * 0.1
-      )
-      tensors[f"{prefix}.nin_shortcut.bias"] = torch.zeros(out_ch)
-
-  def add_attn(prefix: str, ch: int) -> None:
-    tensors[f"{prefix}.norm.weight"] = torch.ones(ch)
-    tensors[f"{prefix}.norm.bias"] = torch.zeros(ch)
-    for proj in ("q", "k", "v", "proj_out"):
-      tensors[f"{prefix}.{proj}.weight"] = torch.randn(ch, ch, 1, 1) * 0.1
-      tensors[f"{prefix}.{proj}.bias"] = torch.zeros(ch)
-
-  add_res(f"{gv}.decoder.mid.0", top_ch, top_ch)
-  add_attn(f"{gv}.decoder.mid.1", top_ch)
-  add_res(f"{gv}.decoder.mid.2", top_ch, top_ch)
-
-  ch_mult = (1, 1, 2, 2, 4)
-  block_in = top_ch
-  for level_idx, mult in enumerate(reversed(ch_mult)):
-    block_out = base_ch * mult
-    lp = f"{gv}.decoder.conv_blocks.{level_idx}"
-    for r_idx in range(2):
-      add_res(
-          f"{lp}.res.{r_idx}",
-          block_in if r_idx == 0 else block_out,
-          block_out,
-      )
-    if level_idx == 0:
-      for a_idx in range(2):
-        add_attn(f"{lp}.attn.{a_idx}", block_out)
-    if level_idx < len(ch_mult) - 1:
-      tensors[f"{lp}.upsample.conv.weight"] = (
-          torch.randn(block_out, block_out, 3, 3) * 0.1
-      )
-      tensors[f"{lp}.upsample.conv.bias"] = torch.zeros(block_out)
-    block_in = block_out
-
-  tensors[f"{gv}.decoder.norm_out.weight"] = torch.ones(base_ch)
-  tensors[f"{gv}.decoder.norm_out.bias"] = torch.zeros(base_ch)
-  tensors[f"{gv}.decoder.conv_out.weight"] = torch.randn(3, base_ch, 3, 3) * 0.1
-  tensors[f"{gv}.decoder.conv_out.bias"] = torch.zeros(3)
-  return tensors
 
 
 class JanusProTest(absltest.TestCase):
@@ -286,12 +60,14 @@ class JanusProTest(absltest.TestCase):
     self.assertTrue(
         ext.match_checkpoint(
             "/tmp/some_dir",
+            task="any_to_any",
             config_dict={"architectures": ["MultiModalityCausalLM"]},
         )
     )
     self.assertTrue(
         ext.match_checkpoint(
             "/tmp/some_dir",
+            task="any_to_any",
             config_dict={
                 "model_type": "multi_modality",
                 "gen_vision_config": {},
@@ -300,7 +76,16 @@ class JanusProTest(absltest.TestCase):
         )
     )
     self.assertTrue(
-        ext.match_checkpoint("deepseek-ai/Janus-Pro-1B", config_dict={})
+        ext.match_checkpoint(
+            "deepseek-ai/Janus-Pro-1B", task="any_to_any", config_dict={}
+        )
+    )
+    self.assertFalse(
+        ext.match_checkpoint(
+            "deepseek-ai/Janus-Pro-1B",
+            task=None,
+            config_dict={},
+        )
     )
     self.assertFalse(
         ext.match_checkpoint(
@@ -309,7 +94,9 @@ class JanusProTest(absltest.TestCase):
             config_dict={},
         )
     )
-    self.assertFalse(ext.match_checkpoint("/tmp/other", config_dict={}))
+    self.assertFalse(
+        ext.match_checkpoint("/tmp/other", task="any_to_any", config_dict={})
+    )
     defaults = ext.get_export_defaults({})
     self.assertEqual(
         defaults.task, exportable_module_config.ExportTask.ANY_TO_ANY
@@ -317,7 +104,9 @@ class JanusProTest(absltest.TestCase):
     self.assertIs(ext.get_any2any_model_cls("janus_pro"), janus_pro.JanusPro)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-      _write_tiny_janus_pro_config(tmp_dir)
+      test_fixtures.write_tiny_config_and_tokenizer(
+          tmp_dir, max_position_embeddings=64
+      )
       plan = export_script.export(model=tmp_dir, dry_run=True)
       self.assertIsNotNone(plan)
       self.assertEqual(plan.task, "any_to_any")
@@ -357,7 +146,7 @@ class JanusProTest(absltest.TestCase):
     self.assertLen(list(vq_emb_1b.named_parameters()), 5)
     self.assertLen(list(gen_head_1b.named_parameters()), 4)
 
-    tensors = _build_tiny_checkpoint_tensors()
+    tensors = test_fixtures.build_tiny_checkpoint_tensors()
     gen_head = modeling.build_gen_head(
         llm_hidden_size=32, image_token_embed=32, vq_codebook_size=64
     )
@@ -401,7 +190,9 @@ class JanusProTest(absltest.TestCase):
     with tempfile.TemporaryDirectory() as tmp_dir:
       # Single safetensors with ignored prefixes passes verify_checkpoint_keys.
       st_dir = os.path.join(tmp_dir, "single_st")
-      _write_tiny_janus_pro_config(st_dir)
+      test_fixtures.write_tiny_config_and_tokenizer(
+          st_dir, max_position_embeddings=64
+      )
       safetensors.torch.save_file(
           ignored_prefix_tensors, os.path.join(st_dir, "model.safetensors")
       )
@@ -409,7 +200,9 @@ class JanusProTest(absltest.TestCase):
 
       # Sharded safetensors with unexpected top-level key fails verification.
       sharded_dir = os.path.join(tmp_dir, "sharded_st")
-      _write_tiny_janus_pro_config(sharded_dir)
+      test_fixtures.write_tiny_config_and_tokenizer(
+          sharded_dir, max_position_embeddings=64
+      )
       keys = sorted(tensors)
       mid = len(keys) // 2
       shard1 = {k: tensors[k] for k in keys[:mid]}
@@ -430,6 +223,18 @@ class JanusProTest(absltest.TestCase):
       with self.assertRaises(ValueError):
         janus_pro.JanusPro(sharded_dir).verify_checkpoint_keys()
 
+      # Path traversal in safetensors index must be rejected.
+      traversal_dir = os.path.join(tmp_dir, "traversal_st")
+      test_fixtures.write_tiny_config_and_tokenizer(
+          traversal_dir, max_position_embeddings=64
+      )
+      with open(
+          os.path.join(traversal_dir, "model.safetensors.index.json"), "w"
+      ) as f:
+        json.dump({"weight_map": {"a": "../escape.safetensors"}}, f)
+      with self.assertRaisesRegex(ValueError, "escapes"):
+        janus_pro.JanusPro(traversal_dir)
+
   def test_target_and_generate_image_validation(self):
     """Verifies target resolution and generate_image validation errors."""
     cfg_default = exportable_module_config.ExportableModuleConfig(
@@ -438,10 +243,20 @@ class JanusProTest(absltest.TestCase):
     self.assertEqual(janus_pro.resolve_targets(cfg_default), {"all"})
     self.assertFalse(janus_pro.resolve_generate_image(cfg_default))
 
+    cfg_str_false = exportable_module_config.ExportableModuleConfig(
+        model="dummy",
+        output_dir="dummy",
+        extra_kwargs={
+            "generate_image": "false",
+            "include_decode_hidden_states": "false",
+        },
+    )
+    self.assertFalse(janus_pro.resolve_generate_image(cfg_str_false))
+
     cfg_gen = exportable_module_config.ExportableModuleConfig(
         model="dummy",
         output_dir="dummy",
-        extra_kwargs={"generate_image": True},
+        extra_kwargs={"generate_image": "true"},
     )
     self.assertTrue(janus_pro.resolve_generate_image(cfg_gen))
 
@@ -450,7 +265,7 @@ class JanusProTest(absltest.TestCase):
         output_dir="dummy",
         extra_kwargs={
             "generate_image": True,
-            "include_decode_hidden_states": False,
+            "include_decode_hidden_states": "false",
         },
     )
     with self.assertRaises(ValueError):
@@ -470,10 +285,8 @@ class JanusProTest(absltest.TestCase):
   def test_submodel_litert_numerical_parity_against_pytorch(self):
     """Verifies exported LiteRT submodels match PyTorch reference numerically."""
     with tempfile.TemporaryDirectory() as tmp_dir:
-      _write_tiny_janus_pro_config(tmp_dir)
-      tensors = _build_tiny_checkpoint_tensors()
-      safetensors.torch.save_file(
-          tensors, os.path.join(tmp_dir, "model.safetensors")
+      tensors = test_fixtures.write_tiny_checkpoint(
+          tmp_dir, max_position_embeddings=64
       )
       out_dir = os.path.join(tmp_dir, "out")
       cfg = exportable_module_config.ExportableModuleConfig(
@@ -505,17 +318,12 @@ class JanusProTest(absltest.TestCase):
           llm_hidden_size=32,
       ).eval()
       modeling.load_vision_encoder_weights(vis_pt, tensors, {}, strict=True)
-      pixel_in = torch.randn(1, 3, 32, 32, dtype=torch.float32)
-      with torch.no_grad():
-        vis_ref = vis_pt(pixel_in).numpy().reshape(-1)
-      cm_vis = CompiledModel.from_file(artifacts["vision_encoder"])
-      in_b, out_b = cm_vis.create_input_buffers(
-          0
-      ), cm_vis.create_output_buffers(0)
-      in_b[0].write(pixel_in.numpy())
-      cm_vis.run_by_index(0, in_b, out_b)
-      np.testing.assert_allclose(
-          out_b[0].read(vis_ref.size, np.float32), vis_ref, atol=1e-4, rtol=1e-3
+      omni_testing.assert_tflite_parity(
+          artifacts["vision_encoder"],
+          vis_pt,
+          {"pixel_values": torch.randn(1, 3, 32, 32, dtype=torch.float32)},
+          atol=1e-4,
+          rtol=1e-3,
       )
 
       # 2. Text embedder parity (`LiteRTExportableModuleForEmbedder`)
@@ -523,17 +331,12 @@ class JanusProTest(absltest.TestCase):
           vocab_size=64, llm_hidden_size=32
       ).eval()
       modeling.load_text_embedder_weights(txt_pt, tensors, {}, strict=True)
-      tok_in = torch.tensor([[7]], dtype=torch.int32)
-      with torch.no_grad():
-        txt_ref = txt_pt(tok_in)["embeddings"].numpy().reshape(-1)
-      cm_txt = CompiledModel.from_file(artifacts["text_embedder"])
-      in_b, out_b = cm_txt.create_input_buffers(
-          0
-      ), cm_txt.create_output_buffers(0)
-      in_b[0].write(tok_in.numpy())
-      cm_txt.run_by_index(0, in_b, out_b)
-      np.testing.assert_allclose(
-          out_b[0].read(txt_ref.size, np.float32), txt_ref, atol=1e-5, rtol=1e-4
+      omni_testing.assert_tflite_parity(
+          artifacts["text_embedder"],
+          txt_pt,
+          {"token_ids": torch.tensor([[7]], dtype=torch.int32)},
+          atol=1e-5,
+          rtol=1e-4,
       )
 
       # 3. VQ image embedder parity
@@ -543,18 +346,10 @@ class JanusProTest(absltest.TestCase):
       modeling.load_vq_image_embedder_weights(
           vq_emb_pt, tensors, {}, strict=True
       )
-      vq_tok_in = torch.tensor([[5]], dtype=torch.int32)
-      with torch.no_grad():
-        vq_emb_ref = vq_emb_pt(vq_tok_in).numpy().reshape(-1)
-      cm_vqe = CompiledModel.from_file(artifacts["vq_image_embedder"])
-      in_b, out_b = cm_vqe.create_input_buffers(
-          0
-      ), cm_vqe.create_output_buffers(0)
-      in_b[0].write(vq_tok_in.numpy())
-      cm_vqe.run_by_index(0, in_b, out_b)
-      np.testing.assert_allclose(
-          out_b[0].read(vq_emb_ref.size, np.float32),
-          vq_emb_ref,
+      omni_testing.assert_tflite_parity(
+          artifacts["vq_image_embedder"],
+          vq_emb_pt,
+          {"token_ids": torch.tensor([[5]], dtype=torch.int32)},
           atol=1e-4,
           rtol=1e-3,
       )
@@ -564,17 +359,12 @@ class JanusProTest(absltest.TestCase):
           llm_hidden_size=32, image_token_embed=32, vq_codebook_size=64
       ).eval()
       modeling.load_gen_head_weights(gh_pt, tensors, {}, strict=True)
-      hid_in = torch.randn(1, 1, 32, dtype=torch.float32)
-      with torch.no_grad():
-        gh_ref = gh_pt(hid_in).numpy().reshape(-1)
-      cm_gh = CompiledModel.from_file(artifacts["gen_head"])
-      in_b, out_b = cm_gh.create_input_buffers(0), cm_gh.create_output_buffers(
-          0
-      )
-      in_b[0].write(hid_in.numpy())
-      cm_gh.run_by_index(0, in_b, out_b)
-      np.testing.assert_allclose(
-          out_b[0].read(gh_ref.size, np.float32), gh_ref, atol=1e-4, rtol=1e-3
+      omni_testing.assert_tflite_parity(
+          artifacts["gen_head"],
+          gh_pt,
+          {"hidden_states": torch.randn(1, 1, 32, dtype=torch.float32)},
+          atol=1e-4,
+          rtol=1e-3,
       )
 
       # 5. VQ image decoder parity (`JanusVQVAE` quantizer + decoder)
@@ -590,18 +380,10 @@ class JanusProTest(absltest.TestCase):
       modeling.load_vq_image_decoder_weights(
           vq_dec_pt, tensors, {}, strict=True
       )
-      vq_codes_in = torch.tensor([[1, 2, 3, 4]], dtype=torch.int32)
-      with torch.no_grad():
-        vq_dec_ref = vq_dec_pt(vq_codes_in).numpy().reshape(-1)
-      cm_vqd = CompiledModel.from_file(artifacts["vq_image_decoder"])
-      in_b, out_b = cm_vqd.create_input_buffers(
-          0
-      ), cm_vqd.create_output_buffers(0)
-      in_b[0].write(vq_codes_in.numpy())
-      cm_vqd.run_by_index(0, in_b, out_b)
-      np.testing.assert_allclose(
-          out_b[0].read(vq_dec_ref.size, np.float32),
-          vq_dec_ref,
+      omni_testing.assert_tflite_parity(
+          artifacts["vq_image_decoder"],
+          vq_dec_pt,
+          {"vq_codes": torch.tensor([[1, 2, 3, 4]], dtype=torch.int32)},
           atol=1e-4,
           rtol=1e-3,
       )
@@ -613,10 +395,8 @@ class JanusProTest(absltest.TestCase):
       #    loader when Converter V2 is supported, plus full checkpoint key
       #    consumption and .litertlm packaging):
       st_dir = os.path.join(tmp_dir, "st_ckpt")
-      _write_tiny_janus_pro_config(st_dir)
-      tensors = _build_tiny_checkpoint_tensors()
-      safetensors.torch.save_file(
-          tensors, os.path.join(st_dir, "model.safetensors")
+      tensors = test_fixtures.write_tiny_checkpoint(
+          st_dir, max_position_embeddings=64
       )
 
       bundle_dir = os.path.join(tmp_dir, "st_bundle")
@@ -636,9 +416,7 @@ class JanusProTest(absltest.TestCase):
       bundle_path = os.path.join(bundle_dir, "model.litertlm")
       self.assertTrue(os.path.exists(bundle_path))
 
-      buf = io.StringIO()
-      litertlm_peek.peek_litertlm_file(bundle_path, None, buf)
-      dump_text = buf.getvalue()
+      dump_text = omni_testing.inspect_litertlm_bundle(bundle_path)
       for expected_section in (
           "Any2AnyMetadataProto",
           "HF_Tokenizer_Zlib",
@@ -678,7 +456,9 @@ class JanusProTest(absltest.TestCase):
       # 2. Verify decode signature concatenates [logits(64), hidden(32)] = 96
       #    and 2D pos_embed bilinear interpolation works on safetensors:
       interp_dir = os.path.join(tmp_dir, "interp_ckpt")
-      _write_tiny_janus_pro_config(interp_dir)
+      test_fixtures.write_tiny_config_and_tokenizer(
+          interp_dir, max_position_embeddings=64
+      )
       interp_tensors = dict(tensors)
       interp_tensors["vision_model.vision_tower.pos_embed"] = torch.randn(
           1, 16, 32
@@ -707,7 +487,7 @@ class JanusProTest(absltest.TestCase):
 
   def test_transformers_janus_equivalence_and_int8_export(self):
     """Proves 1e-5 parity vs DeepSeek equations and dynamic_wi8_afp32 export."""
-    tensors = _build_tiny_checkpoint_tensors()
+    tensors = test_fixtures.build_tiny_checkpoint_tensors()
 
     # 1. Exact numerical equivalence of `transformers.models.janus` SigLIP +
     #    Aligner against DeepSeek's fused-QKV timm ViT equations.
@@ -936,7 +716,9 @@ class JanusProTest(absltest.TestCase):
     # 3. Verify `dynamic_wi8_afp32` quantization and LiteRT CompiledModel
     #    execution succeed across all 5 non-LLM submodels.
     with tempfile.TemporaryDirectory() as tmp_dir:
-      _write_tiny_janus_pro_config(tmp_dir)
+      test_fixtures.write_tiny_config_and_tokenizer(
+          tmp_dir, max_position_embeddings=64
+      )
       safetensors.torch.save_file(
           tensors, os.path.join(tmp_dir, "model.safetensors")
       )
@@ -960,23 +742,17 @@ class JanusProTest(absltest.TestCase):
           q_cfg
       )
       sample_inputs = {
-          "vision_encoder": pixel_in.numpy(),
-          "text_embedder": np.array([[7]], dtype=np.int32),
-          "vq_image_embedder": np.array([[5]], dtype=np.int32),
-          "gen_head": np.zeros((1, 1, 32), dtype=np.float32),
-          "vq_image_decoder": vq_codes.numpy(),
+          "vision_encoder": {"pixel_values": pixel_in.numpy()},
+          "text_embedder": {"token_ids": np.array([[7]], dtype=np.int32)},
+          "vq_image_embedder": {"token_ids": np.array([[5]], dtype=np.int32)},
+          "gen_head": {"hidden_states": np.zeros((1, 1, 32), dtype=np.float32)},
+          "vq_image_decoder": {"vq_codes": vq_codes.numpy()},
       }
-      for name, arr in sample_inputs.items():
+      for name, inputs in sample_inputs.items():
         self.assertTrue(q_artifacts[name].endswith("_quantized.tflite"))
-        cm = CompiledModel.from_file(q_artifacts[name])
-        in_b = cm.create_input_buffers(0)
-        out_b = cm.create_output_buffers(0)
-        in_b[0].write(arr)
-        cm.run_by_index(0, in_b, out_b)
-        out_details = cm.get_output_tensor_details("serving_default")
-        total = int(np.prod(list(out_details.values())[0]["shape"]))
-        out_vals = out_b[0].read(total, np.float32)
-        self.assertTrue(np.all(np.isfinite(out_vals)))
+        outputs = omni_testing.run_tflite_signature(q_artifacts[name], inputs)
+        for out_vals in outputs.values():
+          self.assertTrue(np.all(np.isfinite(out_vals)))
 
 
 if __name__ == "__main__":

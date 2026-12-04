@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -363,6 +365,20 @@ TEST(VoxCpmEngineTest,
   EXPECT_THAT(OmniEngine::Create("voxcpm-1.5", settings,
                                  /*session_config=*/nullptr, &invalid_override),
               StatusIs(absl::StatusCode::kInvalidArgument));
+
+  // Reject out-of-range `cfm_num_timesteps` in custom metadata proto.
+  lm::proto::Text2SpeechMetadata invalid_steps_override;
+  lm::proto::VoxCpm bad_steps_cfg;
+  ASSERT_TRUE(
+      override_meta.tts_model_type().custom_model().UnpackTo(&bad_steps_cfg));
+  bad_steps_cfg.set_cfm_num_timesteps(std::numeric_limits<int32_t>::max());
+  ASSERT_TRUE(invalid_steps_override.mutable_tts_model_type()
+                  ->mutable_custom_model()
+                  ->PackFrom(bad_steps_cfg));
+  EXPECT_THAT(
+      OmniEngine::Create("voxcpm-1.5", settings,
+                         /*session_config=*/nullptr, &invalid_steps_override),
+      StatusIs(absl::StatusCode::kInvalidArgument));
 
   // 3. Wrong proto packed into `custom_model` -> InvalidArgumentError.
   lm::proto::Text2SpeechMetadata wrong_any_meta;

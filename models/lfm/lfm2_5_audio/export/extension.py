@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from litert_torch.generative.export_hf.model_ext import extension as extension_lib
+from litert_torch.generative.export_hf.model_ext import extension_utils
 
 from models.lfm.lfm2_5_audio.export import lfm2_audio as lfm2_audio_lib
 
@@ -41,26 +42,25 @@ class Lfm2AudioExtension(extension_lib.ModelExtension):
       task: Any = None,
       config_dict: Mapping[str, Any] | None = None,
   ) -> bool:
-    """Identifies LiquidAI LFM2.5-Audio checkpoints without top-level model_type."""
+    """Identifies LFM2.5-Audio checkpoints without top-level model_type."""
+    if extension_utils.match_checkpoint_by_metadata(
+        model_path,
+        task=task,
+        config_dict=config_dict,
+        allowed_tasks=(extension_lib.ExportTask.ANY_TO_ANY,),
+        architectures=('Lfm2AudioForConditionalGeneration',),
+        path_substrings=('lfm2.5-audio', 'lfm2-audio', 'lfm2_audio'),
+    ):
+      return True
     task_name = getattr(task, 'value', task)
     if task_name not in (
-        None,
         'auto',
         extension_lib.ExportTask.ANY_TO_ANY,
         extension_lib.ExportTask.ANY_TO_ANY.value,
     ):
       return False
-    if config_dict:
-      architectures = config_dict.get('architectures') or ()
-      if 'Lfm2AudioForConditionalGeneration' in architectures:
-        return True
-      if 'lfm' in config_dict and 'depthformer' in config_dict:
-        return True
-    lowered_path = (model_path or '').lower()
-    return (
-        'lfm2.5-audio' in lowered_path
-        or 'lfm2-audio' in lowered_path
-        or 'lfm2_audio' in lowered_path
+    return bool(
+        config_dict and 'lfm' in config_dict and 'depthformer' in config_dict
     )
 
   def get_export_defaults(

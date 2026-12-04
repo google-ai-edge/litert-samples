@@ -35,13 +35,11 @@
 #include "litert/cc/litert_expected.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
-#include "omni/any2any/any2any_test_utils.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/mock_litert_lm_runner.h"
 #include "omni/base/mock_litert_runner.h"
-#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
-#include "runtime/executor/executor_settings_base.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "runtime/executor/llm_executor_io_types.h"
 #include "support/tokenizer/tokenizer.h"
 #include "support/util/convert_tensor_buffer.h"
@@ -522,11 +520,6 @@ TEST(JanusProLlmStageTest,
      RunsVisualGenerationWithRealCompiledTfliteSubmodels) {
   Expected<Environment> env = Environment::Create({});
   ASSERT_TRUE(env.HasValue());
-  const ModelOptions cpu_opts{
-      .cache_dir = ":nocache",
-      .backend = lm::Backend::CPU,
-      .num_threads = 1,
-  };
 
   std::string vq_emb_buf = BuildMinimalTfliteModelBuffer(
       {{"token_ids", {1, 1}, tflite::TensorType_INT32}},
@@ -538,11 +531,9 @@ TEST(JanusProLlmStageTest,
       {{"logits", {1, 8}, tflite::TensorType_FLOAT32, head_logits}});
 
   ASSERT_OK_AND_ASSIGN(CompiledModel vq_emb_model,
-                       CreateCompiledModelFromBuffer(*env, cpu_opts, vq_emb_buf,
-                                                     "vq_image_embedder"));
-  ASSERT_OK_AND_ASSIGN(
-      CompiledModel gen_head_model,
-      CreateCompiledModelFromBuffer(*env, cpu_opts, gen_head_buf, "gen_head"));
+                       CompileTestCpuModel(*env, vq_emb_buf));
+  ASSERT_OK_AND_ASSIGN(CompiledModel gen_head_model,
+                       CompileTestCpuModel(*env, gen_head_buf));
 
   JanusProModelConfig cfg;
   cfg.llm_hidden_size = 4;

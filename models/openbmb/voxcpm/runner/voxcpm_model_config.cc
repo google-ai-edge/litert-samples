@@ -85,8 +85,12 @@ absl::Status ValidateVoxCpmModelConfig(const VoxCpmModelConfig& config) {
         "min_patches (", config.min_patches, ") must not exceed max_patches (",
         config.max_patches, ")."));
   }
-  ABSL_RETURN_IF_ERROR(
-      CheckPositive(config.cfm_num_timesteps, "cfm_num_timesteps"));
+  if (config.cfm_num_timesteps <= 0 ||
+      config.cfm_num_timesteps > kMaxCfmNumTimesteps) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("cfm_num_timesteps (", config.cfm_num_timesteps,
+                     ") must be in [1, ", kMaxCfmNumTimesteps, "]."));
+  }
   if (!std::isfinite(config.cfm_cfg_value) || config.cfm_cfg_value < 0.0f) {
     return absl::InvalidArgumentError(
         absl::StrCat("cfm_cfg_value must be finite and non-negative, got ",

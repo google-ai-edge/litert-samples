@@ -34,7 +34,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/types/span.h"
 #include "litert/cc/litert_element_type.h"
-#include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
@@ -42,6 +41,52 @@
 #include "omni/utils/tensor_utils.h"
 
 namespace litert::omni::any2any {
+namespace {
+
+absl::Status ValidateVqCodeGrid(const JanusProVqCodeGrid& grid,
+                                const JanusProModelConfig& config, int width,
+                                int height) {
+  if (grid.vq_codes.size() != static_cast<size_t>(config.num_image_tokens)) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "JanusProVqCodeGrid size (", grid.vq_codes.size(),
+        ") does not match num_image_tokens (", config.num_image_tokens, ")."));
+  }
+  for (int32_t code : grid.vq_codes) {
+    if (code < 0 || code >= config.vq_codebook_size) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "JanusProVqCodeGrid contains out-of-range VQ code (", code,
+          "); expected [0, ", config.vq_codebook_size, ")."));
+    }
+  }
+  if (width != config.image_size || height != config.image_size) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("JanusProVqCodeGrid dimensions (", width, "x", height,
+                     ") do not match configured image_size (",
+                     config.image_size, "x", config.image_size, ")."));
+  }
+  return absl::OkStatus();
+}
+
+std::vector<uint8_t> NchwFloatsToRgbBytes(absl::Span<const float> nchw,
+                                          int width, int height) {
+  const size_t plane_size = static_cast<size_t>(width) * height;
+  std::vector<uint8_t> rgb_bytes(3 * plane_size);
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      const size_t pixel_idx = static_cast<size_t>(y) * width + x;
+      const size_t hwc_idx = pixel_idx * 3;
+      for (int c = 0; c < 3; ++c) {
+        const float val =
+            (nchw[c * plane_size + pixel_idx] + 1.0f) * 0.5f * 255.0f;
+        rgb_bytes[hwc_idx + c] =
+            static_cast<uint8_t>(std::clamp(val, 0.0f, 255.0f));
+      }
+    }
+  }
+  return rgb_bytes;
+}
+
+}  // namespace
 
 JanusProImageGenStage::JanusProImageGenStage(
     Stage<JanusProLlmOutput>* absl_nonnull llm_stage,
@@ -82,14 +127,19 @@ JanusProImageGenStage::Create(
           "JanusProImageGenStage vq_image_decoder_runner must provide "
           "non-empty input and output buffers.");
     }
+    ABSL_ASSIGN_OR_RETURN(
+        const int64_t expected_out_elements,
+        CheckedProductAtMost({3, config.image_size, config.image_size},
+                             kMaxFloatBufferElements,
+                             "JanusProImageGenStage vq_image_decoder output"));
     ABSL_RETURN_IF_ERROR(
         ValidateTensorBuffer(vq_dec_in[0], ElementType::Int32,
                              static_cast<size_t>(config.num_image_tokens),
                              "JanusProImageGenStage vq_image_decoder input"));
-    ABSL_RETURN_IF_ERROR(ValidateTensorBuffer(
-        vq_dec_out[0], ElementType::Float32,
-        static_cast<size_t>(3) * config.image_size * config.image_size,
-        "JanusProImageGenStage vq_image_decoder output"));
+    ABSL_RETURN_IF_ERROR(
+        ValidateTensorBuffer(vq_dec_out[0], ElementType::Float32,
+                             static_cast<size_t>(expected_out_elements),
+                             "JanusProImageGenStage vq_image_decoder output"));
   }
   return absl::WrapUnique(new JanusProImageGenStage(
       llm_stage, config, std::move(vq_image_decoder_runner),
@@ -103,56 +153,25 @@ absl::StatusOr<ImageOutput> JanusProImageGenStage::DecodeVqCodeGrid(
         "JanusProImageGenStage requires vq_image_decoder_runner when decoding "
         "a VQ-16 code grid.");
   }
-  if (grid.vq_codes.size() != static_cast<size_t>(config_.num_image_tokens)) {
-    return absl::InvalidArgumentError(absl::StrCat(
-        "JanusProVqCodeGrid size (", grid.vq_codes.size(),
-        ") does not match num_image_tokens (", config_.num_image_tokens, ")."));
-  }
-  for (int32_t code : grid.vq_codes) {
-    if (code < 0 || code >= config_.vq_codebook_size) {
-      return absl::InvalidArgumentError(absl::StrCat(
-          "JanusProVqCodeGrid contains out-of-range VQ code (", code,
-          "); expected [0, ", config_.vq_codebook_size, ")."));
-    }
-  }
-
   const int width =
       grid.image_width > 0 ? grid.image_width : config_.image_size;
   const int height =
       grid.image_height > 0 ? grid.image_height : config_.image_size;
-  if (width != config_.image_size || height != config_.image_size) {
-    return absl::InvalidArgumentError(
-        absl::StrCat("JanusProVqCodeGrid dimensions (", width, "x", height,
-                     ") do not match configured image_size (",
-                     config_.image_size, "x", config_.image_size, ")."));
-  }
+  ABSL_RETURN_IF_ERROR(ValidateVqCodeGrid(grid, config_, width, height));
 
-  LITERT_RETURN_IF_ERROR(vq_dec_input_buffers_[0].Write<int32_t>(
-      absl::MakeConstSpan(grid.vq_codes)));
+  ABSL_RETURN_IF_ERROR(WriteIntTensorBuffer(
+      vq_dec_input_buffers_[0], absl::MakeConstSpan(grid.vq_codes)));
   ABSL_RETURN_IF_ERROR(vq_image_decoder_runner_->Run(
       /*signature_name=*/"", vq_dec_input_buffers_, vq_dec_output_buffers_));
 
-  const size_t plane_size = static_cast<size_t>(width) * height;
-  std::vector<float> decoded_nchw(3 * plane_size);
-  LITERT_RETURN_IF_ERROR(
-      vq_dec_output_buffers_[0].Read<float>(absl::MakeSpan(decoded_nchw)));
-
-  std::vector<uint8_t> rgb_bytes(3 * plane_size);
-  for (int y = 0; y < height; ++y) {
-    for (int x = 0; x < width; ++x) {
-      const size_t pixel_idx = static_cast<size_t>(y) * width + x;
-      const size_t hwc_idx = pixel_idx * 3;
-      for (int c = 0; c < 3; ++c) {
-        const float val =
-            (decoded_nchw[c * plane_size + pixel_idx] + 1.0f) * 0.5f * 255.0f;
-        rgb_bytes[hwc_idx + c] =
-            static_cast<uint8_t>(std::clamp(val, 0.0f, 255.0f));
-      }
-    }
-  }
+  const size_t expected_floats = static_cast<size_t>(3) * width * height;
+  ABSL_ASSIGN_OR_RETURN(
+      const std::vector<float> decoded_nchw,
+      ReadFloatVector(vq_dec_output_buffers_[0], expected_floats,
+                      "JanusProImageGenStage vq_image_decoder output"));
 
   return ImageOutput{
-      .rgb_data = std::move(rgb_bytes),
+      .rgb_data = NchwFloatsToRgbBytes(decoded_nchw, width, height),
       .width = width,
       .height = height,
       .channels = 3,
