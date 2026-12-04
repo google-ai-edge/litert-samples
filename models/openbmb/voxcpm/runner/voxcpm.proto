@@ -1,0 +1,73 @@
+// Copyright 2026 The ODML Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package litert.lm.proto;
+
+option java_multiple_files = true;
+
+// Architecture-specific parameters for OpenBMB VoxCPM1.5 (`openbmb/VoxCPM1.5`):
+// MiniCPM-4 Text-Semantic LM (TSLM) with FSQ, Residual Acoustic LM (RALM),
+// Local Encoder (LocEnc), UnifiedCFM Local Diffusion Transformer (LocDiT), and
+// causal AudioVAE decoder (44.1 kHz).
+message VoxCpm {
+  // MiniCPM-4 backbone hidden dimension shared across TSLM, RALM, LocEnc, and
+  // LocDiT (default 1024).
+  optional int32 hidden_size = 1;
+  // Continuous AudioVAE latent feature channel count per frame (default 64).
+  optional int32 feat_dim = 2;
+  // Number of latent audio frames generated per autoregressive patch
+  // (default 4).
+  optional int32 patch_size = 3;
+  // Special token ID appended to the text prompt to start audio generation
+  // (`<|audio_start|>`, default 101).
+  optional int32 audio_start_token_id = 4;
+  // Maximum KV cache length for TSLM and RALM (default 512).
+  optional int32 max_cache_length = 5;
+  // Fixed token block length for chunked TSLM/RALM `prefill` signatures
+  // (default 64).
+  optional int32 prefill_chunk_size = 6;
+  // Minimum number of autoregressive patches before `stop_head` termination
+  // takes effect (default 2).
+  optional int32 min_patches = 7;
+  // Maximum number of autoregressive patches generated per utterance chunk
+  // (default 400).
+  optional int32 max_patches = 8;
+  // Number of UnifiedCFM Euler denoising steps per patch (default 10).
+  optional int32 cfm_num_timesteps = 9;
+  // Classifier-Free Guidance scale for LocDiT (default 2.0).
+  optional float cfm_cfg_value = 10;
+  // Sway sampling time-schedule warp coefficient (default 1.0).
+  optional float cfm_sway_coef = 11;
+  // Whether CFG-Zero* optimal rescaling and zero-init steps are enabled
+  // (default true).
+  optional bool use_cfg_zero_star = 12;
+  // Output PCM samples per AudioVAE latent frame (default 1764).
+  optional int32 vae_hop_length = 13;
+  // Causal left-context overlap in latent frames retained across AudioVAE
+  // decode windows (default 21 = ceil(20.30) for exact streaming equivalence
+  // with full-sequence causal decode; step 11 on `decode_chunk = 32`).
+  optional int32 vae_overlap_frames = 14;
+  // Primary AudioVAE decoder window length in latent frames (`decode_chunk`,
+  // default 32).
+  optional int32 vae_chunk_frames = 15;
+  // Optional short AudioVAE decoder window length in latent frames
+  // (`decode_short`, default 12).
+  optional int32 vae_short_chunk_frames = 16;
+  // Output PCM waveform sample rate in Hz (default 44100).
+  optional int32 sample_rate_hz = 17;
+  // Deterministic PRNG seed for UnifiedCFM initial Gaussian noise (default 0).
+  optional uint64 default_seed = 18;
+}
