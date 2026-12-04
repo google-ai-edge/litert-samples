@@ -273,7 +273,8 @@ jobs:
             //models/lfm/lfm2_5_audio/runner:all \
             //models/omnigen/omnigen2/runner:all \
             //models/tongyi/z_image_turbo/runner:all \
-            //models/deepseek/janus_pro/runner:all
+            //models/deepseek/janus_pro/runner:all \
+            //models/openbmb/voxcpm/runner:all
 
       - name: Save Bazel disk cache
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
