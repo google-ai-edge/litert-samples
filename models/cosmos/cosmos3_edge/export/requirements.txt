@@ -1,0 +1,36 @@
+# Copyright 2026 The LiteRT Torch Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+#
+# Standalone Python dependencies for exporting nvidia/Cosmos3-Edge via
+# `python3 -m models.cosmos.cosmos3_edge.export.export_main`.
+#
+# Use `litert-torch-nightly`, which pulls matching `litert-lm-builder-nightly`
+# and `ai-edge-litert-nightly` packages providing the `export_hf`
+# `ModelExtension` hooks, `HFCheckpointWeightsLoader`, and `quantization`
+# helpers.
+#
+# Before running `export_main` or `test_cosmos3_edge`, also generate Python
+# protobuf bindings from the repository root:
+#   protoc --python_out=. models/cosmos/cosmos3_edge/runner/cosmos3_edge.proto
+
+litert-torch-nightly
+torch
+transformers
+safetensors
+fire
+numpy
+huggingface-hub
+protobuf
+absl-py

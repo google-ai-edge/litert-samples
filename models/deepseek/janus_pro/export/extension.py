@@ -19,6 +19,7 @@ import re
 from typing import Any
 
 from litert_torch.generative.export_hf.model_ext import extension as extension_lib
+from litert_torch.generative.export_hf.model_ext import extension_utils
 
 from models.deepseek.janus_pro.export import janus_pro as janus_pro_lib
 
@@ -50,28 +51,16 @@ class JanusProExtension(extension_lib.ModelExtension):
       config_dict: Mapping[str, Any] | None = None,
   ) -> bool:
     """Matches Janus-Pro checkpoints by `config.json` or repo/directory path."""
-    task_name = getattr(task, 'value', task)
-    if task_name not in (
-        None,
-        'auto',
-        extension_lib.ExportTask.ANY_TO_ANY,
-        extension_lib.ExportTask.ANY_TO_ANY.value,
-    ):
-      return False
     cfg = config_dict or {}
-    architectures = cfg.get('architectures') or ()
-    if 'MultiModalityCausalLM' in architectures:
-      return True
-    if (
-        cfg.get('model_type') == 'multi_modality'
-        and 'gen_vision_config' in cfg
-        and 'gen_head_config' in cfg
-    ):
-      return True
-    name_or_path = cfg.get('_name_or_path') or ''
-    return bool(
-        _JANUS_PRO_PATTERN.search(str(model_path or ''))
-        or _JANUS_PRO_PATTERN.search(str(name_or_path))
+    has_janus_gen_cfg = 'gen_vision_config' in cfg and 'gen_head_config' in cfg
+    return extension_utils.match_checkpoint_by_metadata(
+        model_path,
+        task=task,
+        config_dict=cfg,
+        allowed_tasks=(extension_lib.ExportTask.ANY_TO_ANY,),
+        model_types=('multi_modality',) if has_janus_gen_cfg else (),
+        architectures=('MultiModalityCausalLM',),
+        path_pattern=_JANUS_PRO_PATTERN,
     )
 
   def get_export_defaults(

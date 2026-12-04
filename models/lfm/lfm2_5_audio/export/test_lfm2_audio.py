@@ -22,9 +22,11 @@ from unittest import mock
 from absl.testing import absltest
 from google.protobuf import text_format
 from litert_torch.generative.export_hf import export as export_script
+from litert_torch.generative.export_hf.core import checkpoint_utils
 from litert_torch.generative.export_hf.core import exportable_module_config
 from litert_torch.generative.export_hf.model_ext import exportables
 from litert_torch.generative.export_hf.model_ext import extension as extension_lib
+from litert_torch.generative.export_hf.model_ext import omni_testing
 from litert_torch.generative.export_hf.model_ext import patches as model_ext_patches
 import numpy as np
 import safetensors.torch
@@ -35,9 +37,9 @@ from models.lfm.lfm2_5_audio.export import export_main
 from models.lfm.lfm2_5_audio.export import extension as lfm2_audio_ext
 from models.lfm.lfm2_5_audio.export import lfm2_audio
 from models.lfm.lfm2_5_audio.export import modules
+from models.lfm.lfm2_5_audio.export import test_fixtures
 from models.lfm.lfm2_5_audio.runner import lfm2_audio_pb2
 from ai_edge_litert.compiled_model import CompiledModel
-from litert_lm_builder import litertlm_peek
 from litert_lm_builder.runtime.proto import any2any_metadata_pb2
 
 
@@ -68,410 +70,11 @@ def _reference_vocos_istft(
   return y / torch.clamp(env[None, :], min=1e-11)
 
 
-def _build_expected_checkpoint_schema(
-    *,
-    conformer_layers: int,
-    conformer_d_model: int,
-    conformer_conv_channels: int,
-    conformer_heads: int,
-    adapter_hidden: int,
-    llm_vocab_size: int,
-    llm_hidden_size: int,
-    llm_ff_dim: int,
-    llm_kv_dim: int,
-    llm_layer_types: list[str],
-    codebooks: int,
-    audio_vocab_size: int,
-    df_layers: int,
-    df_dim: int,
-    df_ff_dim: int,
-    df_qkv_dim: int,
-    df_head_dim: int,
-    detok_vocab_size: int,
-    detok_hidden_size: int,
-    detok_ff_dim: int,
-    detok_kv_dim: int,
-    detok_head_dim: int,
-    detok_n_fft: int,
-    detok_layer_types: list[str],
-) -> tuple[dict[str, tuple[int, ...]], dict[str, tuple[int, ...]]]:
-  """Builds the independent HF safetensors key->shape schema."""
-  c_ff = conformer_d_model * (4 if conformer_d_model == 512 else 2)
-  c_head_dim = conformer_d_model // conformer_heads
-  main: dict[str, tuple[int, ...]] = {
-      "conformer.pre_encode.conv.0.weight": (conformer_conv_channels, 1, 3, 3),
-      "conformer.pre_encode.conv.0.bias": (conformer_conv_channels,),
-      "conformer.pre_encode.conv.2.weight": (conformer_conv_channels, 1, 3, 3),
-      "conformer.pre_encode.conv.2.bias": (conformer_conv_channels,),
-      "conformer.pre_encode.conv.3.weight": (
-          conformer_conv_channels,
-          conformer_conv_channels,
-          1,
-          1,
-      ),
-      "conformer.pre_encode.conv.3.bias": (conformer_conv_channels,),
-      "conformer.pre_encode.conv.5.weight": (conformer_conv_channels, 1, 3, 3),
-      "conformer.pre_encode.conv.5.bias": (conformer_conv_channels,),
-      "conformer.pre_encode.conv.6.weight": (
-          conformer_conv_channels,
-          conformer_conv_channels,
-          1,
-          1,
-      ),
-      "conformer.pre_encode.conv.6.bias": (conformer_conv_channels,),
-      "conformer.pre_encode.out.weight": (
-          conformer_d_model,
-          conformer_conv_channels * 16,
-      ),
-      "conformer.pre_encode.out.bias": (conformer_d_model,),
-      "audio_adapter.model.0.weight": (conformer_d_model,),
-      "audio_adapter.model.0.bias": (conformer_d_model,),
-      "audio_adapter.model.1.weight": (adapter_hidden, conformer_d_model),
-      "audio_adapter.model.1.bias": (adapter_hidden,),
-      "audio_adapter.model.3.weight": (llm_hidden_size, adapter_hidden),
-      "audio_adapter.model.3.bias": (llm_hidden_size,),
-      "lfm.embed_tokens.weight": (llm_vocab_size, llm_hidden_size),
-      "lfm.embedding_norm.weight": (llm_hidden_size,),
-      "depth_linear.weight": (codebooks * df_dim, llm_hidden_size),
-      "depth_linear.bias": (codebooks * df_dim,),
-      "audio_embedding.embedding.weight": (
-          codebooks * audio_vocab_size,
-          llm_hidden_size,
-      ),
-      "audio_embedding.embedding_norm.weight": (llm_hidden_size,),
-      "audio_embedding.to_logits.weight": (
-          codebooks * audio_vocab_size,
-          llm_hidden_size,
-      ),
-      "codebook_offsets": (codebooks,),
-      "audio_loss_weights": (codebooks,),
-  }
-  for i in range(conformer_layers):
-    p = f"conformer.layers.{i}"
-    main.update({
-        f"{p}.norm_feed_forward1.weight": (conformer_d_model,),
-        f"{p}.norm_feed_forward1.bias": (conformer_d_model,),
-        f"{p}.feed_forward1.linear1.weight": (c_ff, conformer_d_model),
-        f"{p}.feed_forward1.linear1.bias": (c_ff,),
-        f"{p}.feed_forward1.linear2.weight": (conformer_d_model, c_ff),
-        f"{p}.feed_forward1.linear2.bias": (conformer_d_model,),
-        f"{p}.norm_self_att.weight": (conformer_d_model,),
-        f"{p}.norm_self_att.bias": (conformer_d_model,),
-        f"{p}.self_attn.linear_q.weight": (
-            conformer_d_model,
-            conformer_d_model,
-        ),
-        f"{p}.self_attn.linear_q.bias": (conformer_d_model,),
-        f"{p}.self_attn.linear_k.weight": (
-            conformer_d_model,
-            conformer_d_model,
-        ),
-        f"{p}.self_attn.linear_k.bias": (conformer_d_model,),
-        f"{p}.self_attn.linear_v.weight": (
-            conformer_d_model,
-            conformer_d_model,
-        ),
-        f"{p}.self_attn.linear_v.bias": (conformer_d_model,),
-        f"{p}.self_attn.linear_out.weight": (
-            conformer_d_model,
-            conformer_d_model,
-        ),
-        f"{p}.self_attn.linear_out.bias": (conformer_d_model,),
-        f"{p}.self_attn.linear_pos.weight": (
-            conformer_d_model,
-            conformer_d_model,
-        ),
-        f"{p}.self_attn.pos_bias_u": (conformer_heads, c_head_dim),
-        f"{p}.self_attn.pos_bias_v": (conformer_heads, c_head_dim),
-        f"{p}.norm_conv.weight": (conformer_d_model,),
-        f"{p}.norm_conv.bias": (conformer_d_model,),
-        f"{p}.conv.pointwise_conv1.weight": (
-            2 * conformer_d_model,
-            conformer_d_model,
-            1,
-        ),
-        f"{p}.conv.pointwise_conv1.bias": (2 * conformer_d_model,),
-        f"{p}.conv.depthwise_conv.weight": (conformer_d_model, 1, 9),
-        f"{p}.conv.depthwise_conv.bias": (conformer_d_model,),
-        f"{p}.conv.batch_norm.weight": (conformer_d_model,),
-        f"{p}.conv.batch_norm.bias": (conformer_d_model,),
-        f"{p}.conv.batch_norm.running_mean": (conformer_d_model,),
-        f"{p}.conv.batch_norm.running_var": (conformer_d_model,),
-        f"{p}.conv.batch_norm.num_batches_tracked": (),
-        f"{p}.conv.pointwise_conv2.weight": (
-            conformer_d_model,
-            conformer_d_model,
-            1,
-        ),
-        f"{p}.conv.pointwise_conv2.bias": (conformer_d_model,),
-        f"{p}.norm_feed_forward2.weight": (conformer_d_model,),
-        f"{p}.norm_feed_forward2.bias": (conformer_d_model,),
-        f"{p}.feed_forward2.linear1.weight": (c_ff, conformer_d_model),
-        f"{p}.feed_forward2.linear1.bias": (c_ff,),
-        f"{p}.feed_forward2.linear2.weight": (conformer_d_model, c_ff),
-        f"{p}.feed_forward2.linear2.bias": (conformer_d_model,),
-        f"{p}.norm_out.weight": (conformer_d_model,),
-        f"{p}.norm_out.bias": (conformer_d_model,),
-    })
-  llm_head_dim = 64 if llm_hidden_size == 2048 else 8
-  for i, lt in enumerate(llm_layer_types):
-    p = f"lfm.layers.{i}"
-    main.update({
-        f"{p}.operator_norm.weight": (llm_hidden_size,),
-        f"{p}.ffn_norm.weight": (llm_hidden_size,),
-        f"{p}.feed_forward.w1.weight": (llm_ff_dim, llm_hidden_size),
-        f"{p}.feed_forward.w2.weight": (llm_hidden_size, llm_ff_dim),
-        f"{p}.feed_forward.w3.weight": (llm_ff_dim, llm_hidden_size),
-    })
-    if lt == "conv":
-      main.update({
-          f"{p}.conv.conv.weight": (llm_hidden_size, 1, 3),
-          f"{p}.conv.in_proj.weight": (3 * llm_hidden_size, llm_hidden_size),
-          f"{p}.conv.out_proj.weight": (llm_hidden_size, llm_hidden_size),
-      })
-    else:
-      main.update({
-          f"{p}.self_attn.q_proj.weight": (llm_hidden_size, llm_hidden_size),
-          f"{p}.self_attn.k_proj.weight": (llm_kv_dim, llm_hidden_size),
-          f"{p}.self_attn.v_proj.weight": (llm_kv_dim, llm_hidden_size),
-          f"{p}.self_attn.out_proj.weight": (llm_hidden_size, llm_hidden_size),
-          f"{p}.self_attn.q_layernorm.weight": (llm_head_dim,),
-          f"{p}.self_attn.k_layernorm.weight": (llm_head_dim,),
-      })
-  for i in range(df_layers):
-    p = f"depthformer.layers.{i}"
-    main.update({
-        f"{p}.operator_norm.weight": (df_dim,),
-        f"{p}.ffn_norm.weight": (df_dim,),
-        f"{p}.operator.qkv_proj.weight": (df_qkv_dim, df_dim),
-        f"{p}.operator.out_proj.weight": (df_dim, df_dim),
-        f"{p}.operator.bounded_attention.q_layernorm.weight": (df_head_dim,),
-        f"{p}.operator.bounded_attention.k_layernorm.weight": (df_head_dim,),
-        f"{p}.feed_forward.w1.weight": (df_ff_dim, df_dim),
-        f"{p}.feed_forward.w2.weight": (df_dim, df_ff_dim),
-        f"{p}.feed_forward.w3.weight": (df_ff_dim, df_dim),
-    })
-  for k in range(codebooks):
-    main.update({
-        f"depth_embeddings.{k}.embedding.weight": (audio_vocab_size, df_dim),
-        f"depth_embeddings.{k}.embedding_norm.weight": (df_dim,),
-        f"depth_embeddings.{k}.to_logits.weight": (audio_vocab_size, df_dim),
-    })
-
-  detok: dict[str, tuple[int, ...]] = {
-      "emb.emb.weight": (codebooks * detok_vocab_size, detok_hidden_size),
-      "lfm.embed_tokens.weight": (llm_vocab_size, detok_hidden_size),
-      "lfm.embedding_norm.weight": (detok_hidden_size,),
-      "lin.weight": (detok_n_fft + 2, detok_hidden_size),
-      "lin.bias": (detok_n_fft + 2,),
-      "istft.window": (detok_n_fft,),
-  }
-  for i, lt in enumerate(detok_layer_types):
-    p = f"lfm.layers.{i}"
-    detok.update({
-        f"{p}.operator_norm.weight": (detok_hidden_size,),
-        f"{p}.ffn_norm.weight": (detok_hidden_size,),
-        f"{p}.feed_forward.w1.weight": (detok_ff_dim, detok_hidden_size),
-        f"{p}.feed_forward.w2.weight": (detok_hidden_size, detok_ff_dim),
-        f"{p}.feed_forward.w3.weight": (detok_ff_dim, detok_hidden_size),
-    })
-    if lt == "conv":
-      detok.update({
-          f"{p}.conv.conv.weight": (detok_hidden_size, 1, 3),
-          f"{p}.conv.in_proj.weight": (
-              3 * detok_hidden_size,
-              detok_hidden_size,
-          ),
-          f"{p}.conv.out_proj.weight": (detok_hidden_size, detok_hidden_size),
-      })
-    else:
-      detok.update({
-          f"{p}.self_attn.q_proj.weight": (
-              detok_hidden_size,
-              detok_hidden_size,
-          ),
-          f"{p}.self_attn.k_proj.weight": (detok_kv_dim, detok_hidden_size),
-          f"{p}.self_attn.v_proj.weight": (detok_kv_dim, detok_hidden_size),
-          f"{p}.self_attn.out_proj.weight": (
-              detok_hidden_size,
-              detok_hidden_size,
-          ),
-          f"{p}.self_attn.q_layernorm.weight": (detok_head_dim,),
-          f"{p}.self_attn.k_layernorm.weight": (detok_head_dim,),
-      })
-  return main, detok
-
-
 class Lfm2AudioTest(absltest.TestCase):
   """Tests for LFM2.5-Audio-1.5B modules, strict weight loading, and export."""
 
-  def _write_tiny_lfm2_audio_checkpoint(
-      self, model_dir: str, *, single_file_detokenizer: bool = False
-  ) -> None:
-    """Writes a tiny LFM2.5-Audio checkpoint matching real safetensors keys."""
-    os.makedirs(model_dir, exist_ok=True)
-    detok_dir = os.path.join(model_dir, "audio_detokenizer")
-    if not single_file_detokenizer:
-      os.makedirs(detok_dir, exist_ok=True)
-
-    # Match real LiquidAI/LFM2.5-Audio-1.5B config.json structure (no top-level
-    # model_type, architectures=["Lfm2AudioForConditionalGeneration"]).
-    config_dict = {
-        "architectures": ["Lfm2AudioForConditionalGeneration"],
-        "codebooks": 8,
-        "audio_vocab_size": 33,
-        "tie_audio_embeddings": False,
-        "semantic_codebook_factor": 100.0,
-        "codebook_weight": "log",
-        "interleaved_n_text": 6,
-        "interleaved_n_audio": 12,
-        "audio_adapter_hidden_size": 32,
-        "encoder": {
-            "feat_in": 128,
-            "n_layers": 2,
-            "d_model": 32,
-            "feat_out": -1,
-            "subsampling": "dw_striding",
-            "subsampling_factor": 8,
-            "subsampling_conv_channels": 16,
-            "ff_expansion_factor": 2,
-            "self_attention_model": "rel_pos",
-            "n_heads": 4,
-            "xscaling": False,
-            "untie_biases": True,
-            "pos_emb_max_len": 128,
-            "conv_kernel_size": 9,
-        },
-        "lfm": {
-            "architectures": ["Lfm2ForCausalLM"],
-            "model_type": "lfm2",
-            "vocab_size": 64,
-            "hidden_size": 32,
-            "intermediate_size": 64,
-            "num_hidden_layers": 2,
-            "num_attention_heads": 4,
-            "num_key_value_heads": 2,
-            "conv_L_cache": 3,
-            "conv_bias": False,
-            "block_auto_adjust_ff_dim": True,
-            "block_ffn_dim_multiplier": 1.0,
-            "block_multiple_of": 16,
-            "norm_eps": 1e-5,
-            "rope_theta": 1000000.0,
-            "tie_word_embeddings": True,
-            "layer_types": ["conv", "full_attention"],
-        },
-        "depthformer": {
-            "layers": 2,
-            "dim": 32,
-            "ff_dim": 64,
-            "num_heads": 4,
-            "gqa_dim": 2,
-            "tie": True,
-        },
-    }
-    detok_config_dict = {
-        "codebooks": 8,
-        "vocab_size": 32,
-        "upsample_factor": 6,
-        "n_fft": 64,
-        "hop_length": 16,
-        "lfm": {
-            "model_type": "lfm2",
-            "vocab_size": 64,
-            "hidden_size": 32,
-            "intermediate_size": 64,
-            "num_hidden_layers": 2,
-            "num_attention_heads": 4,
-            "num_key_value_heads": 2,
-            "conv_L_cache": 3,
-            "conv_bias": False,
-            "block_auto_adjust_ff_dim": True,
-            "block_ffn_dim_multiplier": 1.0,
-            "block_multiple_of": 16,
-            "norm_eps": 1e-5,
-            "rope_theta": 1000000.0,
-            "sliding_window": 8,
-            "layer_types": ["conv", "sliding_attention"],
-        },
-    }
-    if single_file_detokenizer:
-      config_dict["audio_detokenizer"] = detok_config_dict
-    else:
-      with open(os.path.join(detok_dir, "config.json"), "w") as f:
-        json.dump(detok_config_dict, f)
-    with open(os.path.join(model_dir, "config.json"), "w") as f:
-      json.dump(config_dict, f)
-
-    # Construct tensors independently from the HF checkpoint key->shape schema
-    # (not from `Lfm2Audio` modules' own `state_dict()`).
-    torch.manual_seed(1234)
-    tiny_main_schema, tiny_detok_schema = _build_expected_checkpoint_schema(
-        conformer_layers=2,
-        conformer_d_model=32,
-        conformer_conv_channels=16,
-        conformer_heads=4,
-        adapter_hidden=32,
-        llm_vocab_size=64,
-        llm_hidden_size=32,
-        llm_ff_dim=48,
-        llm_kv_dim=16,
-        llm_layer_types=["conv", "full_attention"],
-        codebooks=8,
-        audio_vocab_size=33,
-        df_layers=2,
-        df_dim=32,
-        df_ff_dim=48,
-        df_qkv_dim=64,
-        df_head_dim=8,
-        detok_vocab_size=32,
-        detok_hidden_size=32,
-        detok_ff_dim=48,
-        detok_kv_dim=16,
-        detok_head_dim=8,
-        detok_n_fft=64,
-        detok_layer_types=["conv", "sliding_attention"],
-    )
-
-    def _make_tensor(key: str, shape: tuple[int, ...]) -> torch.Tensor:
-      if key.endswith("num_batches_tracked") or key == "codebook_offsets":
-        return torch.zeros(shape, dtype=torch.int64)
-      if key.endswith("running_var") or key.endswith("norm.weight"):
-        return torch.ones(shape, dtype=torch.float32)
-      if key.endswith("running_mean") or key.endswith(".bias"):
-        return torch.zeros(shape, dtype=torch.float32)
-      if key == "istft.window":
-        return torch.hann_window(shape[0], dtype=torch.float32)
-      return torch.randn(shape, dtype=torch.float32) * 0.02
-
-    main_tensors = {
-        k: _make_tensor(k, s) for k, s in sorted(tiny_main_schema.items())
-    }
-    for k in range(8):
-      main_tensors[f"depth_embeddings.{k}.to_logits.weight"] = (
-          main_tensors[f"depth_embeddings.{k}.embedding.weight"]
-          .detach()
-          .clone()
-      )
-    detok_tensors = {
-        k: _make_tensor(k, s) for k, s in sorted(tiny_detok_schema.items())
-    }
-    if single_file_detokenizer:
-      for k, v in detok_tensors.items():
-        main_tensors[f"audio_detokenizer.{k}"] = v
-      safetensors.torch.save_file(
-          main_tensors, os.path.join(model_dir, "model.safetensors")
-      )
-    else:
-      safetensors.torch.save_file(
-          main_tensors, os.path.join(model_dir, "model.safetensors")
-      )
-      safetensors.torch.save_file(
-          detok_tensors, os.path.join(detok_dir, "model.safetensors")
-      )
-
   def test_extension_registry_and_metadata(self):
-    """Tests LFM2-Audio extension registration and Any2AnyMetadata custom_model."""
+    """Tests LFM2-Audio extension registration and `custom_model` metadata."""
     for model_type in lfm2_audio_ext.Lfm2AudioExtension.model_types:
       ext = extension_lib.get_model_extension(model_type)
       self.assertIsInstance(ext, lfm2_audio_ext.Lfm2AudioExtension)
@@ -484,14 +87,19 @@ class Lfm2AudioTest(absltest.TestCase):
 
     with tempfile.TemporaryDirectory() as tmpdir:
       model_dir = os.path.join(tmpdir, "ckpt")
-      self._write_tiny_lfm2_audio_checkpoint(model_dir)
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(model_dir)
       with open(os.path.join(model_dir, "config.json"), "r") as f:
         raw_cfg = json.load(f)
 
       self.assertNotIn("model_type", raw_cfg)
-      self.assertTrue(
+      self.assertFalse(
           lfm2_audio_ext.Lfm2AudioExtension.match_checkpoint(
               model_dir, task=None, config_dict=raw_cfg
+          )
+      )
+      self.assertTrue(
+          lfm2_audio_ext.Lfm2AudioExtension.match_checkpoint(
+              model_dir, task="any_to_any", config_dict=raw_cfg
           )
       )
 
@@ -525,7 +133,7 @@ class Lfm2AudioTest(absltest.TestCase):
     """Tests export plan auto-discovery and export_main entrypoint wiring."""
     with tempfile.TemporaryDirectory() as tmpdir:
       model_dir = os.path.join(tmpdir, "ckpt")
-      self._write_tiny_lfm2_audio_checkpoint(model_dir)
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(model_dir)
 
       dry_plan = export_script.export(model=model_dir, dry_run=True)
       self.assertIsNotNone(dry_plan)
@@ -538,13 +146,13 @@ class Lfm2AudioTest(absltest.TestCase):
       mock_fire.assert_called_once_with(export_script.export)
 
   def test_export_toggles_and_generate_audio_metadata(self):
-    """Tests export_audio_encoder / CLI string bool toggles and generate_audio."""
+    """Tests `export_audio_encoder` / CLI bool toggles and `generate_audio`."""
     self.assertNotIn("export_audio_encoder", lfm2_audio.LFM2_AUDIO_EXTRA_KWARGS)
 
     with tempfile.TemporaryDirectory() as tmpdir:
       model_dir = os.path.join(tmpdir, "ckpt")
       out_dir = os.path.join(tmpdir, "out")
-      self._write_tiny_lfm2_audio_checkpoint(model_dir)
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(model_dir)
 
       dry_plan = export_script.export(
           model=model_dir,
@@ -676,10 +284,10 @@ class Lfm2AudioTest(absltest.TestCase):
           exporter.export(cfg_invalid)
 
   def test_llm_generate_module_concatenates_logits_and_last_hidden_state(self):
-    """Tests `_Lfm2LlmGenerateModule` concatenates `[logits, last_hidden]`."""
+    """Tests `Lfm2LlmGenerateModule` concatenates `[logits, last_hidden]`."""
     with tempfile.TemporaryDirectory() as tmpdir:
       model_dir = os.path.join(tmpdir, "ckpt")
-      self._write_tiny_lfm2_audio_checkpoint(model_dir)
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(model_dir)
       exporter = lfm2_audio.Lfm2Audio(model_dir)
 
       cfg_default = exportable_module_config.ExportableModuleConfig(
@@ -697,7 +305,7 @@ class Lfm2AudioTest(absltest.TestCase):
             .eval()
             .to(torch.float32)
         )
-        sd = lfm2_audio.load_safetensors_subset(
+        sd = checkpoint_utils.load_safetensors_state_dict(
             model_dir,
             prefixes=("lfm.",),
             strip_prefix=True,
@@ -707,10 +315,9 @@ class Lfm2AudioTest(absltest.TestCase):
         with torch.no_grad():
           llm_backbone.lm_head.weight.copy_(sd["embed_tokens.weight"])
 
-      # pylint: disable=protected-access
       with model_ext_patches.patch_model(llm_backbone, "lfm2", cfg_default):
         llm_backbone.set_attn_implementation("lrt_transposed_attention")
-        mod_default = lfm2_audio._Lfm2LlmGenerateModule(
+        mod_default = lfm2_audio.Lfm2LlmGenerateModule(
             llm_backbone, cfg_default
         ).eval()
         sample_inputs_d, _ = mod_default.get_sample_inputs(exporter.lfm_config)[
@@ -737,7 +344,7 @@ class Lfm2AudioTest(absltest.TestCase):
       )
       with model_ext_patches.patch_model(llm_backbone, "lfm2", cfg_verifier):
         llm_backbone.set_attn_implementation("lrt_transposed_attention")
-        mod_verifier = lfm2_audio._Lfm2LlmGenerateModule(
+        mod_verifier = lfm2_audio.Lfm2LlmGenerateModule(
             llm_backbone, cfg_verifier
         ).eval()
         sample_inputs_v, _ = mod_verifier.get_sample_inputs(
@@ -762,13 +369,12 @@ class Lfm2AudioTest(absltest.TestCase):
                 out_verifier["logits"][..., 64:],
             )
         )
-      # pylint: enable=protected-access
 
   def test_strict_weight_loading_and_numerical_parity(self):
-    """Verifies strict=True weight loading and numerical parity vs reference ops."""
+    """Verifies strict=True weight loading and numerical parity vs reference."""
     with tempfile.TemporaryDirectory() as tmpdir:
       model_dir = os.path.join(tmpdir, "ckpt")
-      self._write_tiny_lfm2_audio_checkpoint(model_dir)
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(model_dir)
       exporter = lfm2_audio.Lfm2Audio(model_dir)
 
       # 1. Verify strict=True loading on all 5 custom modules.
@@ -868,8 +474,9 @@ class Lfm2AudioTest(absltest.TestCase):
           for lt in lfm_cfg_dict["layer_types"]
       ]
       lfm_cfg = transformers.Lfm2Config.from_dict(lfm_cfg_dict)
-      lfm_cfg._attn_implementation = "eager"  # pylint: disable=protected-access
-      hf_lfm = transformers.Lfm2Model(lfm_cfg).eval()  # pyrefly: ignore[bad-argument-type]
+      # pyrefly: ignore[bad-argument-type]
+      hf_lfm = transformers.Lfm2Model(lfm_cfg).eval()
+      hf_lfm.set_attn_implementation("eager")
       hf_lfm.load_state_dict(detok.lfm.state_dict(), strict=True)
       test_embeds = torch.randn(1, 12, 32)
       seqlen = test_embeds.shape[1]
@@ -982,11 +589,11 @@ class Lfm2AudioTest(absltest.TestCase):
       )
 
   def test_export_all_submodels_and_verify_compiled_models(self):
-    """Tests exporting all 6 submodels with strict weight loading and CompiledModel."""
+    """Tests exporting all 6 submodels with strict weights and CompiledModel."""
     with tempfile.TemporaryDirectory() as tmpdir:
       model_dir = os.path.join(tmpdir, "ckpt")
       out_dir = os.path.join(tmpdir, "out")
-      self._write_tiny_lfm2_audio_checkpoint(model_dir)
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(model_dir)
       cfg = exportable_module_config.ExportableModuleConfig(
           model=model_dir,
           output_dir=out_dir,
@@ -1021,15 +628,13 @@ class Lfm2AudioTest(absltest.TestCase):
         )
 
       # 1. Verify audio_encoder (128-bin mel -> 8x dw_striding -> 3 * 32):
-      audio_cm = CompiledModel.from_file(artifacts["audio_encoder"])
-      audio_in_bufs = audio_cm.create_input_buffers(0)
-      audio_out_bufs = audio_cm.create_output_buffers(0)
       mel_np = np.random.RandomState(0).randn(1, 128, 24).astype(np.float32)
       mel_len_np = np.array([16], dtype=np.int32)
-      audio_in_bufs[0].write(mel_np)
-      audio_in_bufs[1].write(mel_len_np)
-      audio_cm.run_by_index(0, audio_in_bufs, audio_out_bufs)
-      audio_out = audio_out_bufs[0].read(3 * 32, np.float32).reshape(1, 3, 32)
+      audio_out_map = omni_testing.run_tflite_signature(
+          artifacts["audio_encoder"],
+          {"mel_features": mel_np, "mel_length": mel_len_np},
+      )
+      audio_out = next(iter(audio_out_map.values()))
       py_audio_enc = exporter.build_audio_encoder_module(
           use_random_weights=False
       )
@@ -1043,19 +648,17 @@ class Lfm2AudioTest(absltest.TestCase):
       )
 
       # 2. Verify text_embedder numerical parity against PyTorch module:
-      text_cm = CompiledModel.from_file(artifacts["text_embedder"])
-      text_in_bufs = text_cm.create_input_buffers(0)
-      text_out_bufs = text_cm.create_output_buffers(0)
       token_ids_np = np.array([[7]], dtype=np.int32)
-      text_in_bufs[0].write(token_ids_np)
-      text_cm.run_by_index(0, text_in_bufs, text_out_bufs)
-      text_out = text_out_bufs[0].read(32, np.float32).reshape(1, 1, 32)
       py_text_emb = exporter.build_text_embedder_module(
           use_random_weights=False
       )
-      with torch.no_grad():
-        ref_text_out = py_text_emb(torch.from_numpy(token_ids_np)).numpy()
-      np.testing.assert_allclose(text_out, ref_text_out, rtol=1e-4, atol=1e-4)
+      omni_testing.assert_tflite_parity(
+          artifacts["text_embedder"],
+          py_text_emb,
+          {"token_ids": token_ids_np},
+          atol=1e-4,
+          rtol=1e-4,
+      )
 
       # 3. Verify llm_backbone has hybrid conv + attention KV cache signatures
       # and decode `logits` carries concatenated `[vocab (64), hidden (32)]`:
@@ -1073,38 +676,28 @@ class Lfm2AudioTest(absltest.TestCase):
       self.assertEqual(list(decode_out_details["logits"]["shape"]), [1, 1, 96])
 
       # 4. Verify tts_projector both outputs (`depthformer_in`, `audio_emb`)
-      # by index against PyTorch module on non-zero inputs:
+      # against PyTorch module on non-zero inputs:
       rng = np.random.RandomState(42)
-      proj_cm = CompiledModel.from_file(artifacts["tts_projector"])
-      proj_in_bufs = proj_cm.create_input_buffers(0)
-      proj_out_bufs = proj_cm.create_output_buffers(0)
       llm_hidden_np = rng.randn(1, 1, 32).astype(np.float32)
       audio_codes_np = np.array([[1, 3, 5, 7, 9, 11, 13, 15]], dtype=np.int32)
-      proj_in_bufs[0].write(llm_hidden_np)
-      proj_in_bufs[1].write(audio_codes_np)
-      proj_cm.run_by_index(0, proj_in_bufs, proj_out_bufs)
-      self.assertLen(proj_out_bufs, 2)
-      df_in_out = proj_out_bufs[0].read(8 * 32, np.float32).reshape(1, 8, 32)
-      audio_emb_out = proj_out_bufs[1].read(32, np.float32).reshape(1, 1, 32)
       py_tts_proj = exporter.build_tts_projector_module(
           use_random_weights=False
       )
-      with torch.no_grad():
-        ref_df_in, ref_audio_emb = py_tts_proj(
-            torch.from_numpy(llm_hidden_np), torch.from_numpy(audio_codes_np)
-        )
-      np.testing.assert_allclose(
-          df_in_out, ref_df_in.numpy(), rtol=1e-4, atol=1e-4
+      proj_out = omni_testing.assert_tflite_parity(
+          artifacts["tts_projector"],
+          py_tts_proj,
+          {"llm_hidden": llm_hidden_np, "audio_codes": audio_codes_np},
+          atol=1e-4,
+          rtol=1e-4,
       )
-      np.testing.assert_allclose(
-          audio_emb_out, ref_audio_emb.numpy(), rtol=1e-4, atol=1e-4
-      )
+      df_in_out = next(iter(proj_out.values()))
 
       # 5. Verify tts_decoder (Depthformer) across all 8 autoregressive steps
-      # comparing both `logits` and `new_kv_cache` by index against PyTorch:
+      # comparing both `logits` and `new_kv_cache` against PyTorch:
       df_cm = CompiledModel.from_file(artifacts["tts_decoder"])
-      df_in_bufs = df_cm.create_input_buffers(0)
-      df_out_bufs = df_cm.create_output_buffers(0)
+      df_sig = df_cm.get_signature_list()["serving_default"]
+      df_in_names = df_sig["inputs"]
+      df_out_names = df_sig["outputs"]
       py_df = exporter.build_depthformer_module(use_random_weights=False)
       kv_np = np.zeros((1, 4, 8, 16), dtype=np.float32)
       kv_pt = torch.zeros((1, 4, 8, 16), dtype=torch.float32)
@@ -1113,14 +706,12 @@ class Lfm2AudioTest(absltest.TestCase):
         cond_np = df_in_out[:, step : step + 1, :].astype(np.float32)
         prev_code_np = np.array([[prev_code]], dtype=np.int32)
         step_idx_np = np.array([step], dtype=np.int32)
-        df_in_bufs[0].write(cond_np)
-        df_in_bufs[1].write(prev_code_np)
-        df_in_bufs[2].write(step_idx_np)
-        df_in_bufs[3].write(kv_np)
-        df_cm.run_by_index(0, df_in_bufs, df_out_bufs)
-        self.assertLen(df_out_bufs, 2)
-        df_logits = df_out_bufs[0].read(33, np.float32).reshape(1, 1, 33)
-        kv_np = df_out_bufs[1].read(4 * 8 * 16, np.float32).reshape(1, 4, 8, 16)
+        df_inputs = dict(
+            zip(df_in_names, [cond_np, prev_code_np, step_idx_np, kv_np])
+        )
+        df_out = omni_testing.run_tflite_signature(df_cm, df_inputs)
+        df_logits = df_out[df_out_names[0]]
+        kv_np = df_out[df_out_names[1]]
         with torch.no_grad():
           ref_logits, kv_pt = py_df(
               torch.from_numpy(cond_np),
@@ -1135,48 +726,25 @@ class Lfm2AudioTest(absltest.TestCase):
         prev_code = int(np.argmax(df_logits[0, 0]))
 
       # 6. Verify audio_vocoder (LFM2AudioDetokenizer) numerical parity:
-      voc_cm = CompiledModel.from_file(artifacts["audio_vocoder"])
-      voc_in_bufs = voc_cm.create_input_buffers(0)
-      voc_out_bufs = voc_cm.create_output_buffers(0)
       voc_codes_np = rng.randint(0, 32, size=(1, 8, 4), dtype=np.int32)
-      voc_in_bufs[0].write(voc_codes_np)
-      voc_cm.run_by_index(0, voc_in_bufs, voc_out_bufs)
-      wav_out = voc_out_bufs[0].read(4 * 6 * 16, np.float32).reshape(1, 384)
       py_detok = exporter.build_detokenizer_module(use_random_weights=False)
-      with torch.no_grad():
-        ref_wav = py_detok(torch.from_numpy(voc_codes_np)).numpy()
-      np.testing.assert_allclose(wav_out, ref_wav, rtol=1e-4, atol=1e-4)
+      omni_testing.assert_tflite_parity(
+          artifacts["audio_vocoder"],
+          py_detok,
+          {"audio_codes": voc_codes_np},
+          atol=1e-4,
+          rtol=1e-4,
+      )
 
   def test_end_to_end_export_bundles_litertlm(self):
     """Tests end-to-end export_script.export bundling a .litertlm file."""
     with tempfile.TemporaryDirectory() as tmpdir:
       model_dir = os.path.join(tmpdir, "ckpt")
       out_dir = os.path.join(tmpdir, "out")
-      self._write_tiny_lfm2_audio_checkpoint(model_dir)
-      with open(os.path.join(model_dir, "tokenizer.json"), "w") as f:
-        json.dump(
-            {
-                "version": "1.0",
-                "truncation": None,
-                "padding": None,
-                "added_tokens": [],
-                "normalizer": None,
-                "pre_tokenizer": {
-                    "type": "ByteLevel",
-                    "add_prefix_space": False,
-                    "trim_offsets": True,
-                    "use_regex": True,
-                },
-                "post_processor": None,
-                "decoder": None,
-                "model": {
-                    "type": "BPE",
-                    "vocab": {"a": 0, "b": 1},
-                    "merges": [],
-                },
-            },
-            f,
-        )
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(model_dir)
+      omni_testing.write_tiny_wordlevel_tokenizer(
+          model_dir, vocab_size=4, base_tokens={"a": 0, "b": 1}, unk_token="a"
+      )
       export_script.export(
           model=model_dir,
           output_dir=out_dir,
@@ -1196,10 +764,9 @@ class Lfm2AudioTest(absltest.TestCase):
 
       dump_dir = os.path.join(tmpdir, "unpacked")
       os.makedirs(dump_dir, exist_ok=True)
-      with open(os.path.join(tmpdir, "peek.txt"), "w") as peek_out:
-        litertlm_peek.peek_litertlm_file(litertlm_path, dump_dir, peek_out)
-      with open(os.path.join(tmpdir, "peek.txt"), "r") as peek_in:
-        peek_text = peek_in.read()
+      peek_text = omni_testing.inspect_litertlm_bundle(
+          litertlm_path, dump_files_dir=dump_dir
+      )
 
       self.assertIn("Data Type:    Any2AnyMetadataProto", peek_text)
       self.assertIn("custom_model {", peek_text)
@@ -1256,7 +823,7 @@ class Lfm2AudioTest(absltest.TestCase):
   def test_full_scale_lfm2_5_audio_1_5b_schema_and_unconsumed_key_rejection(
       self,
   ):
-    """Verifies exact full-scale LiquidAI/LFM2.5-Audio-1.5B 931+79 key/shape schema."""
+    """Verifies full-scale LiquidAI/LFM2.5-Audio-1.5B 931+79 key schema."""
     real_config = {
         "architectures": ["Lfm2AudioForConditionalGeneration"],
         "audio_adapter_hidden_size": 2048,
@@ -1394,7 +961,7 @@ class Lfm2AudioTest(absltest.TestCase):
         main_shapes[f"lfm.{k}"] = tuple(v.shape)
 
       expected_main_shapes, expected_detok_shapes = (
-          _build_expected_checkpoint_schema(
+          test_fixtures.build_expected_checkpoint_schema(
               conformer_layers=17,
               conformer_d_model=512,
               conformer_conv_channels=256,
@@ -1459,7 +1026,7 @@ class Lfm2AudioTest(absltest.TestCase):
 
       # Verify that verify_checkpoint_keys rejects unconsumed checkpoint keys.
       tiny_dir = os.path.join(tmpdir, "tiny_ckpt")
-      self._write_tiny_lfm2_audio_checkpoint(tiny_dir)
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(tiny_dir)
       tiny_exporter = lfm2_audio.Lfm2Audio(tiny_dir)
       tiny_exporter.verify_checkpoint_keys()
 
@@ -1476,14 +1043,14 @@ class Lfm2AudioTest(absltest.TestCase):
         tiny_exporter.verify_checkpoint_keys()
 
   def test_single_file_checkpoint_with_audio_detokenizer_keys(self):
-    """Verifies single-file checkpoints with inline `audio_detokenizer.` keys."""
+    """Verifies single-file checkpoints with `audio_detokenizer.` keys."""
     with tempfile.TemporaryDirectory() as tmpdir:
       split_dir = os.path.join(tmpdir, "split_ckpt")
       single_dir = os.path.join(tmpdir, "single_ckpt")
-      self._write_tiny_lfm2_audio_checkpoint(
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(
           split_dir, single_file_detokenizer=False
       )
-      self._write_tiny_lfm2_audio_checkpoint(
+      test_fixtures.write_tiny_lfm2_audio_checkpoint(
           single_dir, single_file_detokenizer=True
       )
       self.assertFalse(
