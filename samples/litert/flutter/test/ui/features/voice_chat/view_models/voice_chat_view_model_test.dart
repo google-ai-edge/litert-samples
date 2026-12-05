@@ -53,7 +53,7 @@ Future<void> settle() => pumpEventQueue();
 const _skill = Skill(
   name: 'timer',
   description: 'Timers.',
-  instructions: 'Call run_intent.',
+  instructions: 'Call runIntent.',
   type: SkillType.intent,
 );
 
@@ -643,7 +643,7 @@ void main() {
             name: 'clock',
             description: 'The time.',
             instructions:
-                'Call the `run_intent` tool with intent '
+                'Call the `runIntent` tool with intent '
                 '`current_time`.',
             type: SkillType.intent,
           ),
@@ -663,7 +663,7 @@ void main() {
             name: 'clock',
             description: 'The time.',
             instructions:
-                'Call the `run_intent` tool with intent '
+                'Call the `runIntent` tool with intent '
                 '`current_time`.',
             type: SkillType.intent,
           ),

@@ -82,8 +82,8 @@ void main() {
     }
   });
 
-  test('device questions clear the gate, so the agent prompts must keep '
-      'skills ahead of the excerpts', () {
+  test('device questions clear the gate, so the agent prompts must still '
+      'offer the skills beside the excerpts', () {
     expect(
       tops('device-info').where((t) => t >= kKbMinSimilarityText),
       isNotEmpty,

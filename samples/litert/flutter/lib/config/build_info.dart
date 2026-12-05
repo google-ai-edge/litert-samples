@@ -26,9 +26,9 @@ const kAppVersion = '1.0.0+1';
 /// pubspec.lock (checked by test/config/build_info_test.dart: a `pub upgrade`
 /// fails that test until this map is updated).
 const kPackageVersions = {
-  'flutter_edge_ai': '2.5.1',
-  'flutter_edge_ai_litertlm': '1.17.0',
-  'flutter_litert': '4.1.1',
+  'flutter_edge_ai': '2.8.0',
+  'flutter_edge_ai_litertlm': '1.22.2',
+  'flutter_litert': '4.3.0',
 };
 
 /// Set by the flutter tool for every build (`flutter_command.dart`

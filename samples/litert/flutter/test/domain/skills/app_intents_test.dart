@@ -24,7 +24,7 @@ void main() {
     test('intent `name` in backticks (the bundled skills\' form)', () {
       expect(
         intentsNamedIn(
-          'Call the `run_intent` tool with intent `current_time` and '
+          'Call the `runIntent` tool with intent `current_time` and '
           'parameters {}.',
         ),
         {AppIntent.currentTime},
@@ -72,7 +72,7 @@ void main() {
 
     test('prose that only says "intent" names nothing', () {
       for (final body in const [
-        'Call the `run_intent` tool.',
+        'Call the `runIntent` tool.',
         'This intent tells the time.',
         'Two intents are available.',
         'The intent:\nThen tell the user the time.',
@@ -125,7 +125,7 @@ void main() {
             name: 'clock',
             description: 'The time.',
             instructions:
-                'Call the `run_intent` tool with intent `current_time`.',
+                'Call the `runIntent` tool with intent `current_time`.',
             type: SkillType.intent,
           ),
           const Skill(
@@ -138,7 +138,7 @@ void main() {
             name: 'coffee',
             description: 'Coffee.',
             instructions:
-                'Call the `run_intent` tool with intent `make_coffee`.',
+                'Call the `runIntent` tool with intent `make_coffee`.',
             type: SkillType.intent,
           ),
         ]),

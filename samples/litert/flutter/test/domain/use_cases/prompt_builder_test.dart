@@ -27,7 +27,9 @@ const _skills = ['current-time', 'kid-clock'];
 /// What a skill-agnostic prompt must never contain: the app's intents, the
 /// bundled skills' names and the topics they cover, and
 /// a direct `runIntent` instruction (a skill is reached through `loadSkill`
-/// and its own instructions).
+/// and its own instructions). The excerpt instruction's scopes ("this app,
+/// the machine it runs on, or this moment") are allowed on purpose: broad
+/// enough for any skill about the here and now, and they name no skill.
 final _named = RegExp(
   [
     for (final intent in AppIntent.all) RegExp.escape(intent),
@@ -188,9 +190,11 @@ void main() {
       expect(
         prompt,
         contains(
-          'If the request matches one of your skills (current-time, '
-          'kid-clock), load it and follow it instead of the excerpts; '
-          'otherwise answer from the excerpts with no tool call. Use the '
+          'These excerpts are general documentation. Answer from them with '
+          'no tool call, unless the question is about this app, the machine '
+          'it runs on, or this moment right now; then load the matching one '
+          'of your skills (current-time, kid-clock) and follow it instead. '
+          'Use the '
           'excerpts only if they are relevant',
         ),
       );

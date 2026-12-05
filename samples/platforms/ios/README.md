@@ -126,6 +126,6 @@ models**. Any of these works:
 | The app stops opening after a week | Free account: its profile expired; run step 3 again |
 | The app stops at launch | iOS 18 or older: the app needs iOS 26 (Xcode installs it anyway, because the deployment target is 15.0) |
 | The model is not listed | Tap **Rescan**; check that it is in **On My iPhone › LiteRT Demos › models** and ends in `.litertlm` |
-| GPU and CPU are greyed out and **Use this model** stays off | The file is a Qualcomm NPU build (`…_qualcomm_…`), which runs only on an NPU: use `gemma-4-E2B-it.litertlm` |
+| GPU and CPU are greyed out and **Use this model** stays off | The file is an NPU build (for example `…_Qualcomm_QCS8275`, `…_Google_Tensor_G5`), which runs only on an NPU: use `gemma-4-E2B-it.litertlm` |
 | A reply stops with `LiteRtRunCompiledModel … (status=3)` after a memory warning | Memory pressure in a build without the memory capabilities: close other apps and retry; with a paid team, keep them (step 2) |
 | You need the app's log | `flutter run --release` prints it while the phone is attached |

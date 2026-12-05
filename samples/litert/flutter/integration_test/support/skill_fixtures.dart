@@ -26,7 +26,7 @@ description: Tell the time the way you would to a small child, when the user ask
 # Kid clock
 
 ## Instructions
-Call the `run_intent` tool with intent `current_time` and parameters {}.
+Call the `runIntent` tool with intent `current_time` and parameters {}.
 Then say the time in one short sentence a five-year-old understands, for example "It is quarter past six in the evening."
 ''';
 

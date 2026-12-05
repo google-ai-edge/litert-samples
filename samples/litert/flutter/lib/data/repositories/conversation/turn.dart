@@ -196,8 +196,9 @@ Stream<AssistantEvent> askTurn(
   } catch (e, st) {
     debugPrint('[Conversation] turn failed: $e\n$st');
     if (sent) {
-      // No rebuild follows a failure: treat what the model saw as gone, so the
-      // next turn sends the image again.
+      // A failed turn is taken back (litertlm_dart rebuilds or rewinds the
+      // conversation without it): the image it sent is lost, earlier ones
+      // stay.
       live.failTurn(sentImage: imageToSend);
       settled = true;
     }

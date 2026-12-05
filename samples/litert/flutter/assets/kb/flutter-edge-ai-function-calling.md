@@ -10,8 +10,8 @@ This document explains function calling, also called tool calling, in flutter_ed
 
 ## Rules for function calling in flutter_edge_ai
 
-1. `createChat` needs `tools` and `supportsFunctionCalls: true`. Without the flag no call is parsed and only a debug warning is logged — and on `.litertlm` with Gemma 4 or FunctionGemma the declarations still reach the SDK, so the model answers with raw tool-call JSON inside the text stream.
-2. Pass `modelType` on web and on ONNX. `createChat` on native `.litertlm`, on MediaPipe Android and iOS, and on built-in AI uses the installed model's type when it is left out; the web engines and ONNX fall back to `ModelType.gemmaIt`, and another model's calls then arrive as raw text. `openChat` always falls back — pass it there on every platform. On `flutter_edge_ai_llama` (`.gguf`) the calls are read through the file's own chat template: `modelType`, which `createChat` and `openChat` both take from the install there, only picks sampling defaults, and the tools are on unless `supportsFunctionCalls: false`.
+1. `openChat` needs `tools` and `supportsFunctionCalls: true`. Without the flag no call is parsed and only a debug warning is logged — and on `.litertlm` with Gemma 4 or FunctionGemma the declarations still reach the SDK, so the model answers with raw tool-call JSON inside the text stream.
+2. Pass `modelType` on web and on ONNX. `openChat` on native `.litertlm`, on MediaPipe Android and iOS, and on built-in AI uses the installed model's type when it is left out; the web engines and ONNX fall back to `ModelType.gemmaIt`, and another model's calls then arrive as raw text. `openChat` always falls back — pass it there on every platform. On `flutter_edge_ai_llama` (`.gguf`) the calls are read through the file's own chat template: `modelType`, which `openChat` takes from the install there, only picks sampling defaults, and the tools are on unless `supportsFunctionCalls: false`.
 3. Switch over all four `ModelResponse` subtypes. It is sealed — a switch that leaves out `ThinkingResponse` does not compile.
 4. Return tool results as data, errors included. Never throw from a tool.
 5. Prefer `generateChatResponseWithTools` to a hand-written loop.
@@ -55,7 +55,7 @@ const changeColor = Tool(
 Function calling starts from a loaded `InferenceModel`. Open the chat with the tool list, the function-calls flag and the model type:
 
 ```dart
-final InferenceChat chat = await model.createChat(
+final InferenceChat chat = await model.openChat(
   tools: myTools,
   supportsFunctionCalls: true,
   modelType: ModelType.gemma4,
@@ -157,7 +157,7 @@ Where a call comes back as text rather than structured tool calls — the web SD
 
 ## Constrained decoding and the tool-call crashes fixed in the LiteRT-LM engine
 
-On the LiteRT-LM engine, constrained decoding for tool calls is implemented by a prebuilt companion library, `libGemmaModelConstraintProvider`, that ships with the LiteRT-LM release. In `flutter_gemma_litertlm` 1.7.0, a chat or session created with `tools` died on the first decoded token — `EXC_BAD_ACCESS` or `SIGSEGV` inside the runtime, on every platform, CPU and GPU alike — while generation without tools was unaffected. The cause was that upstream replaced the `Constraint` interface, and the companion published at tag v0.17.0 still implemented the old one, so the runtime called into the wrong vtable slot. Version 1.7.1 of `flutter_gemma_litertlm`, the engine package's old name, fixed it by pinning a native bundle with the companion rebuilt from upstream main, and every `flutter_edge_ai_litertlm` release includes that fix.
+On the LiteRT-LM engine, constrained decoding for tool calls was implemented up to `native-v0.19.1` by a prebuilt companion library, `libGemmaModelConstraintProvider`, that shipped with the LiteRT-LM release; since `flutter_edge_ai_litertlm` 1.22.0 (litertlm_dart 0.20.0) tool calls are constrained with LLGuidance built into `libLiteRtLm`, and the companion no longer ships. In `flutter_gemma_litertlm` 1.7.0, a chat or session created with `tools` died on the first decoded token — `EXC_BAD_ACCESS` or `SIGSEGV` inside the runtime, on every platform, CPU and GPU alike — while generation without tools was unaffected. The cause was that upstream replaced the `Constraint` interface, and the companion published at tag v0.17.0 still implemented the old one, so the runtime called into the wrong vtable slot. Version 1.7.1 of `flutter_gemma_litertlm`, the engine package's old name, fixed it by pinning a native bundle with the companion rebuilt from upstream main, and every `flutter_edge_ai_litertlm` release includes that fix.
 
 Linux had a second cause. Up to `flutter_edge_ai_litertlm` 1.11.0, a chat or session with `tools` aborted on its first constrained token on Linux x64 and arm64, because the prebuilt constraint provider uses another C++ ABI than the runtime. Version 1.11.1 (`native-v0.18.0-d`) bridges it, so tool calls on Linux need 1.11.1 or later.
 

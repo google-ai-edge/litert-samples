@@ -15,6 +15,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_edge_ai/engine.dart'
+    show ChatRequest, ResolvedChatRequest, SessionRequest;
 import 'package:flutter_edge_ai/flutter_edge_ai.dart' hide ModelSpec;
 
 /// One generation the fake session plays when it is asked for a response.
@@ -88,7 +90,7 @@ final class UnparsedToolCallTurn extends ScriptedTurn {
   final String raw;
 }
 
-abstract class _SessionBase implements InferenceModelSession {}
+abstract class _SessionBase extends InferenceModelSession {}
 
 /// The `.litertlm` FFI session for an agent chat: it buffers queries,
 /// plays [script] one turn per `getResponseAsync`, and exposes
@@ -262,7 +264,7 @@ class FakeToolSession extends _SessionBase with RawSdkResponseSession {
   }
 }
 
-/// What one `createChat` call asked for.
+/// What one `openChat` call asked for.
 final class const ChatArgs({
   required final List<Tool> tools,
   required final bool? supportsFunctionCalls,
@@ -293,8 +295,6 @@ class FakeToolModel extends InferenceModel {
   final List<ScriptedTurn> script = [];
   final List<FakeToolSession> created = [];
   final List<ChatArgs> chats = [];
-  FakeToolSession? _session;
-
   FakeToolSession get lastSession =>
       created.isEmpty ? throw StateError('No session yet') : created.last;
 
@@ -302,13 +302,15 @@ class FakeToolModel extends InferenceModel {
   final PreferredBackend? activeBackend;
 
   @override
-  InferenceModelSession? get session => _session;
-
-  @override
   final int maxTokens;
 
   @override
   ModelFileType get fileType => ModelFileType.litertlm;
+
+  /// The legacy singleton lane is never used: the app opens its chats and
+  /// sessions with `openChat` / `openSession`.
+  @override
+  InferenceModelSession? get session => null;
 
   @override
   Future<InferenceModelSession> createSession({
@@ -323,69 +325,68 @@ class FakeToolModel extends InferenceModel {
     bool enableThinking = false,
     List<Tool> tools = const [],
     int? maxOutputTokens,
-  }) async {
-    await _session?.close();
-    final session = FakeToolSession(script, tools: tools);
-    created.add(session);
-    return _session = session;
+  }) => throw UnsupportedError('createSession: use openSession');
+
+  @override
+  List<InferenceModelSession> get engineSessions =>
+      created.where((s) => !s.closed).toList();
+
+  /// Records what each `openChat` asked for; like the FFI model, a chat with
+  /// no type gets the installed one (Gemma 4).
+  @override
+  ResolvedChatRequest resolveChatRequest(ChatRequest request) {
+    chats.add(
+      ChatArgs(
+        tools: request.tools,
+        supportsFunctionCalls: request.supportsFunctionCalls,
+        modelType: request.modelType,
+        supportImage: request.supportImage,
+        supportAudio: request.supportAudio,
+        systemInstruction: request.systemInstruction,
+        toolChoice: request.toolChoice,
+        temperature: request.temperature,
+        topK: request.topK,
+      ),
+    );
+    return super.resolveChatRequest(
+      ChatRequest(
+        temperature: request.temperature,
+        randomSeed: request.randomSeed,
+        topK: request.topK,
+        topP: request.topP,
+        tokenBuffer: request.tokenBuffer,
+        loraPath: request.loraPath,
+        supportImage: request.supportImage,
+        supportAudio: request.supportAudio,
+        tools: request.tools,
+        supportsFunctionCalls: request.supportsFunctionCalls,
+        enableThinking: request.enableThinking,
+        modelType: request.modelType ?? ModelType.gemma4,
+        toolChoice: request.toolChoice,
+        maxFunctionBufferLength: request.maxFunctionBufferLength,
+        systemInstruction: request.systemInstruction,
+        maxOutputTokens: request.maxOutputTokens,
+        responseFormat: request.responseFormat,
+      ),
+    );
   }
 
   @override
-  Future<InferenceChat> createChat({
-    double? temperature,
-    int? randomSeed,
-    int? topK,
-    double? topP,
-    int tokenBuffer = 256,
-    String? loraPath,
-    bool? supportImage,
-    bool? supportAudio,
-    List<Tool> tools = const [],
-    bool? supportsFunctionCalls,
-    bool enableThinking = false,
-    ModelType? modelType,
-    ToolChoice toolChoice = ToolChoice.auto,
-    int? maxFunctionBufferLength,
-    String? systemInstruction,
-    int? maxOutputTokens,
-  }) {
-    chats.add(
-      ChatArgs(
-        tools: tools,
-        supportsFunctionCalls: supportsFunctionCalls,
-        modelType: modelType,
-        supportImage: supportImage,
-        supportAudio: supportAudio,
-        systemInstruction: systemInstruction,
-        toolChoice: toolChoice,
-        temperature: temperature,
-        topK: topK,
-      ),
-    );
-    return super.createChat(
-      temperature: temperature,
-      randomSeed: randomSeed,
-      topK: topK,
-      topP: topP,
-      tokenBuffer: tokenBuffer,
-      loraPath: loraPath,
-      supportImage: supportImage,
-      supportAudio: supportAudio,
-      tools: tools,
-      supportsFunctionCalls: supportsFunctionCalls,
-      enableThinking: enableThinking,
-      // Like the FFI model: the installed type (Gemma 4) when not given.
-      modelType: modelType ?? ModelType.gemma4,
-      toolChoice: toolChoice,
-      maxFunctionBufferLength: maxFunctionBufferLength,
-      systemInstruction: systemInstruction,
-      maxOutputTokens: maxOutputTokens,
-    );
+  Future<InferenceModelSession> openEngineSession(
+    SessionRequest request,
+  ) async {
+    final session = FakeToolSession(script, tools: request.tools);
+    created.add(session);
+    return session;
   }
 
   @override
   void addCloseListener(void Function() listener) {}
 
   @override
-  Future<void> close() async => _session?.close();
+  Future<void> close() async {
+    for (final session in created) {
+      await session.close();
+    }
+  }
 }

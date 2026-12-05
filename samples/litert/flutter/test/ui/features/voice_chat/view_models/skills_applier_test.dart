@@ -38,7 +38,7 @@ SkillCatalog _catalog(String fingerprint, [List<String> names = const []]) =>
             skill: Skill(
               name: name,
               description: 'The $name skill.',
-              instructions: 'Call run_intent.',
+              instructions: 'Call runIntent.',
               type: SkillType.intent,
             ),
             path: '$name/SKILL.md',

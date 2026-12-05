@@ -30,7 +30,7 @@ void main() {
           .toList();
 
   final skill = parseSkillMd(
-    '---\nname: timer\ndescription: Timers.\n---\nCall the `run_intent` tool '
+    '---\nname: timer\ndescription: Timers.\n---\nCall the `runIntent` tool '
     'with intent `start_timer`.',
   );
 

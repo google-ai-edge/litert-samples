@@ -35,10 +35,9 @@ typedef OpenChat = ({InferenceChat chat, ConversationProfile profile});
 
 /// What a turn sends and measures against ([LiveChat.prepareSend]): the
 /// image to send (null when the live chat already sees it, or none is
-/// attached), why it is a re-send, whether flutter_edge_ai_litertlm recovers
-/// the native conversation from a stop as this turn starts (rewinds or
-/// rebuilds it, [ChatFactory.stopRewinds]), and LiteRT-LM's metrics before
-/// it.
+/// attached), why it is a re-send, whether litertlm_dart recovers the native
+/// conversation from a stop as this turn starts (rewinds or rebuilds it,
+/// [LiveChat.settleTurn]), and LiteRT-LM's metrics before it.
 typedef TurnSend = ({
   Uint8List? image,
   ImageLoss? resent,
@@ -72,7 +71,7 @@ int wordlessIn(ReplayPlan? plan) =>
 /// holds the turn; [afterReset], the budget reset's share of it.
 typedef ReplayRoom = ({int full, int afterReset});
 
-/// The model's single chat slot (the `createChat` lane), shared by the
+/// The model's single chat slot (one `openChat` chat), shared by the
 /// repository facade and the two turn paths: the live chat with its agent
 /// and profile, what its native conversation holds, and the one turn that
 /// may run on it.
@@ -106,17 +105,12 @@ final class LiveChat {
   /// onto it first. Null when no replay is due.
   ContextResetReason? _replayDue;
 
-  /// The last sent turn was stopped: flutter_edge_ai_litertlm recovers the
-  /// native conversation when the next turn starts — rewinds it in place,
-  /// keeping the stopped turn and every image and recording, or on the NPU
-  /// rebuilds it from the turns' text ([ChatFactory.stopRewinds]) — so that
-  /// turn's prefill cannot be read from the metrics delta.
+  /// The last sent turn was stopped or failed: litertlm_dart recovers the
+  /// native conversation when the next turn starts — rewinds it in place, or
+  /// rebuilds it from the full messages, media included ([settleTurn],
+  /// [failTurn]) — so that turn's prefill cannot be read from the metrics
+  /// delta.
   bool _nativeRebuildPending = false;
-
-  /// The turn being sent started while [_nativeRebuildPending]: its send
-  /// waits for the recovery, and a stop that lands meanwhile can end it
-  /// before anything of it reaches the model.
-  bool _sendsAfterStop = false;
 
   /// The last agent turn left staged input behind (flutter_edge_ai_litertlm's
   /// FFI session buffers `addQueryChunk` until the next generation and would
@@ -153,6 +147,9 @@ final class LiveChat {
   /// A chat exists.
   bool get isOpen => _chat != null;
 
+  /// The open chat; null when none is open.
+  InferenceChat? get chat => _chat;
+
   /// The open chat's profile; null when no chat is open.
   ConversationProfile? get profile => _chat == null ? null : _profile;
 
@@ -179,18 +176,12 @@ final class LiveChat {
   bool get staleToolTail => _staleToolTail;
 
   /// The next turn rebuilds the live chat from the mirror
-  /// (`clearHistory(replayHistory:)`): a stop on the NPU left
-  /// flutter_edge_ai_litertlm to rebuild the conversation from the turns'
-  /// text and an audio turn in it has none (so no question is replayed as an
-  /// empty message and no recording outlives the rebuild; on the GPU and the
-  /// CPU the stopped conversation is rewound with its recordings,
-  /// [ChatFactory.stopRewinds]), or a transcript arrived for a spoken
+  /// (`clearHistory(replayHistory:)`): a transcript arrived for a spoken
   /// question the live chat holds only as the placeholder
   /// ([HistoryMirror.replayOutdated]: the model would never see its words).
-  bool get mirrorRebuildDue => _stopLeftAudio || mirror.replayOutdated;
-
-  bool get _stopLeftAudio =>
-      _nativeRebuildPending && !_chats.stopRewinds && mirror.audioInLive;
+  /// A stop needs no such rebuild: litertlm_dart keeps the recordings
+  /// ([settleTurn]).
+  bool get mirrorRebuildDue => mirror.replayOutdated;
 
   // ---- The slot's lifecycle ----
 
@@ -323,7 +314,7 @@ final class LiveChat {
     _closing = true;
     await stop();
     // A turn's recreate may outlive the stop timeout: the chat model must
-    // not be closed under its createChat.
+    // not be closed under its openChat.
     await _building;
     // Still generating after the stop timeout: like [rebuild] and the
     // repository's release, nothing is closed under the native generation;
@@ -548,11 +539,7 @@ final class LiveChat {
     final clear = mirrorRebuildDue;
     final due = _replayDue;
     if (!clear && due == null) return null;
-    final why =
-        due ??
-        (_stopLeftAudio
-            ? ContextResetReason.rebuildAfterStop
-            : ContextResetReason.transcriptArrived);
+    final why = due ?? ContextResetReason.transcriptArrived;
     final fit = await mirror.newestThatFit(
       why == ContextResetReason.budget ? room.afterReset : room.full,
       chat.session.sizeInTokens,
@@ -648,7 +635,7 @@ final class LiveChat {
   /// Builds a chat with [build] — refused once a close has begun — and
   /// closes it again when a close began meanwhile (it would have no owner).
   /// [close] waits for all of it, so the chat model is never closed under
-  /// an in-flight `createChat`. One build at a time: [rebuild] never runs
+  /// an in-flight `openChat`. One build at a time: [rebuild] never runs
   /// during a turn, and a turn recreates its chat at most once at a time.
   Future<(InferenceChat, AgentChat?)> _create(
     Future<(InferenceChat, AgentChat?)> Function() build,
@@ -680,7 +667,6 @@ final class LiveChat {
     if (resent != null) {
       debugPrint('[Conversation] image resent (lost: ${resent.name})');
     }
-    _sendsAfterStop = _nativeRebuildPending;
     return (
       image: toSend,
       resent: resent,
@@ -690,53 +676,41 @@ final class LiveChat {
   }
 
   /// A turn that reached the model ended, normally or [stopped]. A normal end
-  /// with a [sentImage] puts it in context. A stop makes
-  /// flutter_edge_ai_litertlm recover the conversation as the next turn
-  /// starts: on the GPU and the CPU it rewinds it in place, so the image is
-  /// taken to stay in context like after a normal end; on the NPU it rebuilds
-  /// it from text and the image is lost ([ChatFactory.stopRewinds]). The app
-  /// cannot tell when the plugin falls back to that rebuild on the GPU or the
-  /// CPU too (a rewind that fails or a stopped turn that does not wind down):
-  /// the earlier images and recordings are then gone while the app still
-  /// counts the image as in context.
-  ///
-  /// [responded]: the model produced something for the turn. A stopped turn
-  /// that began right after another stop and produced nothing may never have
-  /// reached the model (the stop can land while the plugin still recovers
-  /// from the previous one, and the plugin then skips the send), so the image
-  /// it sent is lost and the next turn sends it again.
+  /// with a [sentImage] puts it in context. A stopped turn that
+  /// [responded] stays too: litertlm_dart recovers the conversation as the
+  /// next turn starts, rewound in place or rebuilt from the full messages,
+  /// media included, on every backend. A stopped turn that produced nothing
+  /// is taken back on both sides (litertlm_dart's "Rule A", core's
+  /// take-back): the image it sent is lost and the next turn sends it again,
+  /// while an image an earlier turn sent stays.
   void settleTurn({
     required bool stopped,
     required Uint8List? sentImage,
     required bool responded,
   }) {
-    final rewound = stopped && _chats.stopRewinds;
-    final mayNotHaveSent = sentImage != null && !responded && _sendsAfterStop;
-    _images.settle(
-      stopped: stopped && (!rewound || mayNotHaveSent),
-      sentImage: sentImage,
-    );
+    if (stopped && !responded) {
+      _images.takeBack(ImageLoss.stop, sentImage: sentImage);
+    } else {
+      _images.settle(sentImage: sentImage);
+    }
     _nativeRebuildPending = stopped;
   }
 
-  /// A turn that reached the model failed. No rebuild follows a failure: what
-  /// the model saw counts as gone, so the next turn sends the image again.
-  /// One whose stop was requested is recovered at the next turn like a stop.
+  /// A turn that reached the model failed. It is taken back on both sides
+  /// (litertlm_dart's "Decision W"): the next turn rebuilds or rewinds the
+  /// conversation without it, so the image it sent is lost and an image an
+  /// earlier turn sent stays.
   void failTurn({required Uint8List? sentImage}) {
-    _images.lose(ImageLoss.failure, sentImage: sentImage);
-    _nativeRebuildPending = _stopRequested;
+    _images.takeBack(ImageLoss.failure, sentImage: sentImage);
+    _nativeRebuildPending = true;
   }
 
   /// A turn that reached the model was cancelled mid-turn (at a text delta,
   /// so the model had answered): LiteRT-LM's generation is cancelled and
-  /// flutter_edge_ai_litertlm recovers the conversation like after a stop
-  /// ([settleTurn]).
+  /// litertlm_dart recovers the conversation like after a stop that
+  /// responded ([settleTurn]).
   void cancelTurn({required Uint8List? sentImage}) {
-    if (_chats.stopRewinds) {
-      _images.settle(stopped: false, sentImage: sentImage);
-    } else {
-      _images.lose(ImageLoss.stop, sentImage: sentImage);
-    }
+    _images.settle(sentImage: sentImage);
     _nativeRebuildPending = true;
   }
 

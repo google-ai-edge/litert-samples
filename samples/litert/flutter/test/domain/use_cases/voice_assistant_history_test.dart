@@ -28,7 +28,6 @@ import 'package:litert_edge_demos/data/services/llm/llm_service.dart';
 import 'package:litert_edge_demos/domain/models/assistant_event.dart';
 import 'package:litert_edge_demos/domain/models/chat_model_config.dart';
 import 'package:litert_edge_demos/domain/models/chat_side_event.dart';
-import 'package:litert_edge_demos/domain/models/conversation_history.dart';
 import 'package:litert_edge_demos/domain/models/model_id.dart';
 import 'package:litert_edge_demos/domain/models/model_state.dart';
 import 'package:litert_edge_demos/domain/models/voice.dart';
@@ -251,7 +250,7 @@ void main() {
     final asked = session.queries.last;
     expect(asked.text, isNot(startsWith(HistoryMirror.replayHeader)));
     expect(asked.hasAudio, isTrue);
-    expect(model.chat!.fullHistory.where((m) => m.hasAudio), hasLength(3));
+    expect(repo.liveChat!.fullHistory.where((m) => m.hasAudio), hasLength(3));
     session
       ..emit('Rome.')
       ..finish();
@@ -262,8 +261,9 @@ void main() {
 
   test('on the NPU a press on a reply\'s playback tail, then one during the '
       'next reply\'s generation: the first question\'s words reach the text '
-      'history when that generation is cut, so the chat rebuilt for the '
-      'third question replays them (not the placeholder)', () async {
+      'history when that generation is cut, and the third question runs on '
+      'the same conversation (litertlm_dart rebuilt it with its recordings): '
+      'nothing is replayed', () async {
     await repo.close();
     await openOn(PreferredBackend.npu);
     audio.autoDrain = false;
@@ -279,8 +279,7 @@ void main() {
     expect(v.assistant.phase.value, TurnPhase.speaking);
 
     // The second, pressed on that tail; its reply is still generating
-    // when the third press cuts it (the chat is then rebuilt from the text
-    // history for the third question).
+    // when the third press cuts it.
     await v.assistant.micDown();
     final second = v.assistant.micUp();
     await untilStreaming();
@@ -293,23 +292,15 @@ void main() {
     expect(repo.history.first.user, 'What is the capital of France?');
 
     audio.autoDrain = true;
+    final session = model.lastSession;
     final third = v.assistant.micUp();
     await untilStreaming();
-    final replay = model.lastSession.queries.first.text;
-    expect(replay, startsWith(HistoryMirror.replayHeader));
-    expect(
-      replay,
-      contains(
-        'User: What is the capital of France?\n'
-        'Assistant: Paris is the capital of France.\n',
-      ),
-    );
-    expect(
-      replay,
-      contains('User: $kSpokenQuestionPlaceholder\nAssistant: Berlin is\n'),
-      reason: 'the cut question has no words',
-    );
-    model.lastSession
+    expect(model.lastSession, same(session), reason: 'no clearHistory');
+    final asked = session.queries.last;
+    expect(asked.text, isNot(startsWith(HistoryMirror.replayHeader)));
+    expect(asked.hasAudio, isTrue);
+    expect(repo.liveChat!.fullHistory.where((m) => m.hasAudio), hasLength(3));
+    session
       ..emit('Rome.')
       ..finish();
     expect((await third).outcome, TurnOutcome.completed);

@@ -37,7 +37,7 @@ void main() {
 
   test('a normal end makes the sent image the one in context: the same '
       'object is not sent again, an equal copy is', () {
-    images.settle(stopped: false, sentImage: cats);
+    images.settle(sentImage: cats);
 
     expect(images.inContext, same(cats));
     expect(images.toSend(cats), isNull);
@@ -46,34 +46,38 @@ void main() {
   });
 
   test('a normal end without a sent image keeps the image in context', () {
-    images.settle(stopped: false, sentImage: cats);
+    images.settle(sentImage: cats);
 
-    images.settle(stopped: false, sentImage: null);
+    images.settle(sentImage: null);
 
     expect(images.inContext, same(cats));
   });
 
-  test('a stop loses the image in context; re-sending it says why', () {
-    images.settle(stopped: false, sentImage: cats);
+  test('a take-back loses the image the turn sent and keeps the one in '
+      'context; re-sending it says why', () {
+    images.settle(sentImage: cats);
 
-    images.settle(stopped: true, sentImage: null);
+    images.takeBack(ImageLoss.stop, sentImage: dogs);
 
-    expect(images.inContext, isNull);
-    expect(images.toSend(cats), same(cats));
-    expect(images.resendReason(cats), ImageLoss.stop);
-    expect(images.resendReason(catsCopy), isNull, reason: 'another object');
+    expect(images.inContext, same(cats));
+    expect(images.toSend(cats), isNull);
+    expect(images.toSend(dogs), same(dogs));
+    expect(images.resendReason(dogs), ImageLoss.stop);
+    expect(images.resendReason(cats), isNull);
   });
 
-  test('a stop in the turn that first sent an image loses that image', () {
-    images.settle(stopped: true, sentImage: cats);
+  test('a take-back of a turn that sent no image changes nothing', () {
+    images.settle(sentImage: cats);
 
-    expect(images.inContext, isNull);
-    expect(images.resendReason(cats), ImageLoss.stop);
+    images.takeBack(ImageLoss.failure, sentImage: null);
+
+    expect(images.inContext, same(cats));
+    expect(images.resendReason(cats), isNull);
   });
 
   test('the image a turn sent supersedes the one in context when it is '
       'lost', () {
-    images.settle(stopped: false, sentImage: cats);
+    images.settle(sentImage: cats);
 
     images.lose(ImageLoss.failure, sentImage: dogs);
 
@@ -85,19 +89,19 @@ void main() {
   test('each loss reason is kept until the next loss or a normal end', () {
     for (final reason in ImageLoss.values) {
       images
-        ..settle(stopped: false, sentImage: cats)
+        ..settle(sentImage: cats)
         ..lose(reason);
       expect(images.resendReason(cats), reason);
     }
 
-    images.settle(stopped: false, sentImage: cats);
+    images.settle(sentImage: cats);
     expect(images.resendReason(cats), isNull, reason: 'back in context');
   });
 
   test('a loss with nothing in context keeps the earlier lost image and '
       'its reason', () {
     images
-      ..settle(stopped: false, sentImage: cats)
+      ..settle(sentImage: cats)
       ..lose(ImageLoss.stop)
       ..lose(ImageLoss.reset);
 

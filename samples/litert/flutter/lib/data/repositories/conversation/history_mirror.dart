@@ -23,21 +23,13 @@ typedef MirrorSlot = ({int index, int generation});
 /// streamed. It holds text only: no image and no recording outlives the turn
 /// that sent it here.
 ///
-/// Why it exists: on the NPU flutter_edge_ai_litertlm (its FFI session)
-/// rebuilds the native conversation from the turns' text after a stopped
-/// turn (on the GPU and the CPU it rewinds it in place, recordings kept), and
-/// an audio turn has no text (its prompt carries at most the excerpts), so
-/// that rebuild would replay a question nobody can read. A chat that must be
-/// rebuilt — after such a stop when an audio turn is in it, after a budget
-/// reset, after an interrupted skill call — is rebuilt from this mirror
-/// instead ([replayText]).
+/// Why it exists: an audio turn has no text (its prompt carries at most the
+/// excerpts), so a chat the app must rebuild — after a budget reset, after an
+/// interrupted skill call, or when a spoken question's transcript arrives
+/// late — is rebuilt from this mirror ([replayText]), which holds the words.
+/// A stopped turn needs none: litertlm_dart keeps its recordings.
 final class HistoryMirror {
   final List<HistoryTurn> _turns = [];
-
-  /// An audio turn reached the live native conversation since it was last
-  /// built or rebuilt: a stop on the NPU now must be followed by a rebuild
-  /// from here.
-  bool audioInLive = false;
 
   /// The voice turns the live native conversation holds only as
   /// [kSpokenQuestionPlaceholder]: replayed ([replayed]) before their
@@ -62,7 +54,6 @@ final class HistoryMirror {
   /// number, [audio] whether a recording went with it. Returns the slot
   /// [reply] fills.
   MirrorSlot begin({required String user, int? turn, bool audio = false}) {
-    if (audio) audioInLive = true;
     _turns.add(
       HistoryTurn(user: user, assistant: '', turn: turn, audio: audio),
     );
@@ -113,7 +104,6 @@ final class HistoryMirror {
   /// the replay was planned and sent (the mirror has them now) made it
   /// outdated already.
   void replayed(List<HistoryTurn> turns) {
-    audioInLive = false;
     replayOutdated = false;
     _wordlessInLive.clear();
     for (final t in turns) {
@@ -131,7 +121,6 @@ final class HistoryMirror {
   /// The live native conversation is a fresh one (recreated): it holds
   /// nothing of this history until a replay.
   void forgetLive() {
-    audioInLive = false;
     replayOutdated = false;
     _wordlessInLive.clear();
   }
