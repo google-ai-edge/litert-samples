@@ -29,7 +29,8 @@ import subprocess
 import sys
 from importlib import metadata
 
-_PACKAGES = ("ai-edge-litert", "litert-lm", "litert-lm-api")
+_PACKAGES = ("ai-edge-litert", "litert-lm", "litert-lm-api",
+             "litert-lm-builder")
 
 
 def _package_versions() -> dict[str, str]:

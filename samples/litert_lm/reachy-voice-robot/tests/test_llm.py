@@ -404,3 +404,83 @@ def test_reply_coerces_null_content_to_empty_string(monkeypatch):
 
     monkeypatch.setattr(client, "_post", lambda *a, **k: _Resp())
     assert client.reply("hi") == ""
+
+
+def _captured_bodies(monkeypatch):
+    """Every request body LlmClient sends, read from the urlopen it calls."""
+    import urllib.request
+    bodies = []
+
+    def fake_urlopen(request, timeout=None):
+        bodies.append(json.loads(request.data))
+        return None
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return bodies
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_request_bounds_the_reply_with_max_completion_tokens(monkeypatch, stream):
+    # litert-lm serve reads max_completion_tokens; it ignores max_tokens.
+    from emulator.llm import MAX_REPLY_TOKENS
+    bodies = _captured_bodies(monkeypatch)
+    LlmClient("http://127.0.0.1:9379/v1/chat/completions", "e2b")._post(
+        "hi", stream=stream)
+    assert bodies[0]["max_completion_tokens"] == MAX_REPLY_TOKENS
+    assert "max_tokens" not in bodies[0]
+
+
+def test_each_turn_sends_only_its_system_and_user_messages(monkeypatch):
+    # The server keeps the last conversation open; a fresh [system, user]
+    # each turn keeps turns independent.
+    bodies = _captured_bodies(monkeypatch)
+    client = LlmClient("http://127.0.0.1:9379/v1/chat/completions", "e2b")
+    client._post("first", stream=False)
+    client._post("second", stream=False)
+    assert [len(b["messages"]) for b in bodies] == [2, 2]
+    assert bodies[1]["messages"][1]["content"] == "second"
+
+
+def test_reply_stream_raises_on_a_server_error_frame(monkeypatch):
+    # litert-lm serve reports a failure mid-reply as an `event:
+    # response.error` frame with {"error": ...} and sends no [DONE]: the
+    # reply is cut, so the caller must hear about it, not get a normal end.
+    from emulator.llm import LlmStreamError
+    client = _client_over(monkeypatch, [
+        _sse({"choices": [{"delta": {"content": "Hello"}}]}),
+        b"event: response.error\n",
+        b'data: {"error": "RuntimeError: decode failed\\n"}\n',
+    ])
+    events = []
+    with pytest.raises(LlmStreamError, match="decode failed"):
+        for event in client.reply_stream("hi"):
+            events.append(event)
+    assert events == [{"type": "content", "text": "Hello"}]
+
+
+def test_reply_stream_raises_when_the_stream_ends_without_done(monkeypatch):
+    # A connection that closes before [DONE] is a cut reply too.
+    from emulator.llm import LlmStreamError
+    client = _client_over(monkeypatch, [
+        _sse({"choices": [{"delta": {"content": "Hello"}}]}),
+    ])
+    with pytest.raises(LlmStreamError, match=r"\[DONE\]"):
+        list(client.reply_stream("hi"))
+
+
+def test_reply_stream_yields_no_tool_call_from_a_cut_reply(monkeypatch):
+    # A tool call accumulated before the server's error frame never runs:
+    # the stream raises before any tool_call event is yielded.
+    from emulator.llm import LlmStreamError
+    client = _client_over(monkeypatch, [
+        _sse({"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "function": {"name": "move_head",
+                                     "arguments": '{"gesture": "nod"}'}}]}}]}),
+        b"event: response.error\n",
+        b'data: {"error": "RuntimeError: decode failed\\n"}\n',
+    ])
+    events = []
+    with pytest.raises(LlmStreamError):
+        for event in client.reply_stream("nod"):
+            events.append(event)
+    assert events == []
