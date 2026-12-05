@@ -1,0 +1,16 @@
+Tiny Voca Android sample
+
+The tiny-voca LiteRT model is distributed under Apache License 2.0.
+See LICENSE in these assets.
+
+The modified Kotlin front end is based on n4ze3m/dizione at
+8cd889e4de7be6bd1dd2e6891344a0729fa14dd4 and n4ze3m/tiny-voca at
+b4603fc4e2baf08b1f91ea3d6ce8591e8eacffe7. Those sources and the
+dizione text tables use Apache License 2.0.
+
+The phonemizer data is from n4ze3m/tiny-voca at
+5fe06641d0afecb3c04bc9faca2cf64d9b2b1600. See phonemizer/sources.json.
+The CMU Pronouncing Dictionary, copyright Carnegie Mellon University,
+is redistributed under the terms in phonemizer/LICENSE.cmudict.
+Google Wikipedia Homograph Data is attributed in phonemizer/sources.json
+and licensed under Apache License 2.0 in phonemizer/LICENSE.homograph-data.

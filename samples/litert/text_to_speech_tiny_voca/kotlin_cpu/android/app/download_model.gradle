@@ -1,0 +1,55 @@
+/*
+ * Copyright 2026 The Google AI Edge Authors. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+def manifest = new JsonSlurper().parse(file('speech_assets.json'))
+def assetDir = project.ext.ASSET_DIR
+def downloads = []
+manifest.eachWithIndex { entry, index ->
+    downloads << tasks.register("fetchTinyVocaAsset${index + 1}", Download) {
+        src entry.url
+        dest new File(assetDir, entry.path)
+        overwrite false
+        tempAndMove true
+    }
+}
+
+def verifiedAssets = tasks.register('downloadTinyVocaAssets') {
+    group = 'build'
+    description = 'Download and verify the pinned Tiny Voca model and English speech data.'
+    dependsOn downloads
+    doLast {
+        manifest.each { entry ->
+            def asset = new File(assetDir, entry.path)
+            def sha256 = MessageDigest.getInstance('SHA-256')
+            asset.withInputStream { stream ->
+                byte[] chunk = new byte[64 * 1024]
+                int count
+                while ((count = stream.read(chunk)) != -1) {
+                    sha256.update(chunk, 0, count)
+                }
+            }
+            def actual = sha256.digest().encodeHex().toString()
+            if (actual != entry.sha256) {
+                throw new GradleException("SHA-256 mismatch for ${entry.path}: expected ${entry.sha256}, found ${actual}. Remove ${asset} and rerun :app:downloadTinyVocaAssets.")
+            }
+        }
+    }
+}
+
+preBuild.dependsOn verifiedAssets
