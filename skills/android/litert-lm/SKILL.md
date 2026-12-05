@@ -9,6 +9,7 @@ description: Builds an Android app that runs an open text LLM on the device, on 
   with sendMessageAsync, and the AndroidViewModel and Compose screen. Don't use for
   running .tflite vision, audio, or embedding models with the CompiledModel API, for
   image or audio input, tool calling, or NPU backends, or for converting models.
+  Android-only (Kotlin); for Flutter or cross-platform apps use litert-flutter-app.
 license: Complete terms in LICENSE.txt
 metadata:
   author: Google LLC

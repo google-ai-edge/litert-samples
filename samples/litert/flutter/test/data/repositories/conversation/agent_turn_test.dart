@@ -40,7 +40,7 @@ import 'package:litert_edge_demos/utils/result.dart';
 import '../../../fakes/fake_tool_model.dart';
 
 Skill _bundled(String name) =>
-    parseSkillMd(File('assets/skills/$name/SKILL.md').readAsStringSync());
+    parseSkillMd(File('assets/seed_skills/$name/SKILL.md').readAsStringSync());
 
 /// An agent session whose turn is a scripted [AgentEvent] stream, given the
 /// turn's `isCancelled` poll: the events the agent loop would emit, with a

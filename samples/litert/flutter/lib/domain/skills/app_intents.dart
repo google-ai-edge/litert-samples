@@ -19,7 +19,7 @@ import 'package:flutter_edge_ai_agent/flutter_edge_ai_agent.dart'
 /// (`buildAppIntents`), next to the package's built-in ones
 /// (`get_current_date_and_time`, `send_email`, …). A SKILL.md names an intent
 /// as intent `current_time` (or `intent: current_time`, the agent package's
-/// form) and calls `run_intent` with it; Markdown combines intents, it never
+/// form) and calls the `runIntent` tool with it (`run_intent` reads the same); Markdown combines intents, it never
 /// adds Dart.
 ///
 /// There is no camera-watch or timer intent: simpler, no camera in the chat,

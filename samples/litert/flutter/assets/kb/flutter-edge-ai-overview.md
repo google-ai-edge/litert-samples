@@ -197,7 +197,7 @@ Web `.litertlm` inference runs Gemma `.litertlm` web builds in the browser throu
 
 ## Troubleshooting multimodal and performance issues
 
-Multimodal issues: make sure you are using a multimodal model (Gemma 4 E2B or E4B, Gemma 3n E2B or E4B, FastVLM, Qwen2-VL, SmolVLM2 or LLaVA-OneVision), pass `supportImage: true` to `getActiveModel` and to `createChat`, give the model a larger context (4096 tokens or more), and check device memory, because multimodal models need more RAM.
+Multimodal issues: make sure you are using a multimodal model (Gemma 4 E2B or E4B, Gemma 3n E2B or E4B, FastVLM, Qwen2-VL, SmolVLM2 or LLaVA-OneVision), pass `supportImage: true` to `getActiveModel` and to `openChat`, give the model a larger context (4096 tokens or more), and check device memory, because multimodal models need more RAM.
 
 Performance: use the GPU backend for better performance with multimodal models, and consider the CPU backend for text-only models on lower-end devices. Read `model.activeBackend` to see which backend actually loaded.
 

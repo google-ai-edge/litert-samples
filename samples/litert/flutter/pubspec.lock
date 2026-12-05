@@ -287,50 +287,50 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_edge_ai
-      sha256: "2eef7d40cdc0339c4c202e58851418f04673c0d75bf606cfd69e7e1fbea7bf9b"
+      sha256: "20e01689d07e499977c4b11a05d7dcf139985bd5f86751fd5f25b94506b0fb11"
       url: "https://pub.dev"
     source: hosted
-    version: "2.5.1"
+    version: "2.8.0"
   flutter_edge_ai_agent:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_agent
-      sha256: "8aadb98d78b5beb1df75cc1fd416ab630947dee5ac56f89247b7bc1387a671f3"
+      sha256: "35b3089f76157be627b2e90a0388c381928046fc096dad275808c05aefdba5ed"
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.1"
+    version: "0.4.4"
   flutter_edge_ai_litertlm:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_litertlm
-      sha256: "2b76ab41db0293b21719fe4656a41b268fe9a1dfc87c4c991960b3f6668a0309"
+      sha256: c8ac7f21a3fe9f8f1c1fcad21a03c12c6cd098446169960278cf723d918b6a05
       url: "https://pub.dev"
     source: hosted
-    version: "1.17.0"
+    version: "1.22.2"
   flutter_edge_ai_rag:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_rag
-      sha256: b1ed4a84130b77a0c790eb791a7a9cba6b7d2b7c6095d61b8cae9121b42dcc23
+      sha256: "477d7a3d7c93577732a5b985b96b3c4b31082fe3088e49d500d56a1f143a0c2e"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.2"
+    version: "1.3.0"
   flutter_edge_ai_speech:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_speech
-      sha256: dd3d25bfe45637c7c15cd44fc8f810b3275c86e485377e58b6ee8fc14b071f21
+      sha256: fdebd511fe9243ad7b0a3164565fb9f034ab4ad2497c947b900902d24cbac172
       url: "https://pub.dev"
     source: hosted
-    version: "0.5.10"
+    version: "0.7.0"
   flutter_edge_ai_sqlite:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_sqlite
-      sha256: af87102d3fa746cfbf4435ae7ae65a02dbc9e66abd9062c559f9f2d7754c823e
+      sha256: f541bd96a656dc5db8d87be077ece4485fb7514f173a8616c720a659985f7f50
       url: "https://pub.dev"
     source: hosted
-    version: "2.1.1"
+    version: "2.3.0"
   flutter_inappwebview:
     dependency: transitive
     description:
@@ -407,10 +407,10 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_litert
-      sha256: "0a47f5e2070c923550648fd92340b058b8e418e8590863e94d0686c2525a37c1"
+      sha256: e9fb853fa184e6b112865c477497876fd18077562e57721fbbefd9abe251b07b
       url: "https://pub.dev"
     source: hosted
-    version: "4.1.1"
+    version: "4.3.0"
   flutter_local_notifications:
     dependency: transitive
     description:
@@ -671,6 +671,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "6.1.0"
+  litertlm_dart:
+    dependency: transitive
+    description:
+      name: litertlm_dart
+      sha256: "88665bc31ce90d34c12f43f5eb773ef51be273129e5225d758395b5e06b146d5"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.20.0+4"
   logging:
     dependency: transitive
     description:

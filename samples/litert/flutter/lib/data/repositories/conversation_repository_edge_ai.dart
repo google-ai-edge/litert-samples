@@ -32,15 +32,14 @@ import 'conversation/turn.dart';
 import 'conversation_repository.dart';
 
 /// [ConversationRepository] over one flutter_edge_ai `InferenceChat`
-/// (`createChat`, the model's single chat slot) with the shared [kSampler]
-/// and the open [ConversationProfile].
+/// (`openChat`, one chat at a time) with the shared [kSampler] and the open
+/// [ConversationProfile].
 ///
-/// Images: LiteRT-LM keeps an image in the native conversation until the
-/// conversation is rebuilt — a stopped turn is rewound in place on the GPU and
-/// the CPU, image kept (unless the plugin falls back to a rebuild, which it
-/// does not report), and rebuilt from text only on the NPU — so this
-/// repository tracks which image the live chat can see ([imageInContext]) and
-/// re-sends the caller's image when it cannot.
+/// Images: LiteRT-LM keeps an image in the native conversation until the app
+/// clears or replaces the chat, or the turn that sent it is taken back (a
+/// failure, a stop before any output); a stop after output keeps it on every
+/// backend — so this repository tracks which image the live chat can see
+/// ([imageInContext]) and re-sends the caller's image when it cannot.
 ///
 /// A facade over the pieces in `conversation/`: [OpenQueue] serves [open]
 /// and [reset], [LiveChat] holds the chat slot and what its native
@@ -70,6 +69,11 @@ final class EdgeAiConversationRepository implements ConversationRepository {
 
   /// The chat slot: the live chat, its native state and the running turn.
   final LiveChat _live;
+
+  /// The open native chat (its history and token count); null when none is
+  /// open.
+  @visibleForTesting
+  InferenceChat? get liveChat => _live.chat;
 
   /// Opens and resets, one rebuild at a time, the newest winning.
   late final OpenQueue _opens = OpenQueue(_live.rebuild);
@@ -202,7 +206,7 @@ final class EdgeAiConversationRepository implements ConversationRepository {
 
   /// Refuses new turns and opens at once, waits for a rebuild already
   /// building its chat (so the chat model is never closed under an
-  /// in-flight `createChat`), stops the running turn, then closes the chat.
+  /// in-flight `openChat`), stops the running turn, then closes the chat.
   /// Every call gets the same close.
   @override
   Future<void> close() =>

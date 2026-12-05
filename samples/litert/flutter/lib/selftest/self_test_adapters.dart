@@ -412,7 +412,7 @@ final class AppSelfTestGemma implements SelfTestGemma {
   Future<Result<GemmaGeneration>> generate(String prompt, int maxTokens) async {
     InferenceModelSession? session;
     try {
-      session = await _llm.model.createSession(
+      session = await _llm.model.openSession(
         temperature: kSampler.temperature,
         topK: kSampler.topK,
         maxOutputTokens: maxTokens,

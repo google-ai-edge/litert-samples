@@ -96,8 +96,8 @@ void main() {
       expect(turn.metrics.tokensPerSecond, 42);
       expect(turn.metrics.tokensPerSecondSource, TokenRateSource.native);
       expect(repo.isGenerating.value, isFalse);
-      expect(model.chat!.fullHistory.last.text, 'Paris');
-      expect(model.chat!.fullHistory.last.isUser, isFalse);
+      expect(repo.liveChat!.fullHistory.last.text, 'Paris');
+      expect(repo.liveChat!.fullHistory.last.isUser, isFalse);
     },
   );
 
@@ -171,7 +171,7 @@ void main() {
     expect(turn.metrics.chunks, 3);
     // InferenceChat's end-of-turn bookkeeping ran: its history has the same
     // partial reply LiteRT-LM's conversation recorded.
-    final history = model.chat!.fullHistory;
+    final history = repo.liveChat!.fullHistory;
     expect(history.last.isUser, isFalse);
     expect(history.last.text, 'Once upon a time');
     expect(repo.isGenerating.value, isFalse);
@@ -344,13 +344,35 @@ void main() {
       ..emit('A cat.')
       ..finish();
     await turn.done;
-    expect(model.chat!.fullHistory, isNotEmpty);
+    expect(repo.liveChat!.fullHistory, isNotEmpty);
 
     expect(await repo.reset(ifCurrent: kCameraProfile), isA<Ok<void>>());
 
     expect(repo.profile, same(kCameraProfile));
-    expect(model.chat!.fullHistory, isEmpty);
+    expect(repo.liveChat!.fullHistory, isEmpty);
   });
+
+  test(
+    'a reset or a profile switch leaves exactly one session open, and '
+    'closing leaves none (each chat is closed when it is replaced)',
+    () async {
+      await repo.open(kCameraProfile);
+      final turn = Turn(repo.ask('What is this?'));
+      await settle();
+      session()
+        ..emit('A cat.')
+        ..finish();
+      await turn.done;
+      expect(await repo.reset(ifCurrent: kCameraProfile), isA<Ok<void>>());
+      expect(model.sessions, hasLength(1), reason: 'after a reset');
+
+      expect(await repo.open(kVoiceChatProfile), isA<Ok<void>>());
+      expect(model.sessions, hasLength(1), reason: 'after a profile switch');
+
+      await repo.close();
+      expect(model.sessions, isEmpty);
+    },
+  );
 
   test('concurrent opens run one at a time and the last one wins', () async {
     final gate = model.createGate = Completer<void>();
@@ -508,7 +530,7 @@ void main() {
 
     expect(turn.metrics.stopped, isTrue);
     expect(model.chatsCreated, 2);
-    expect(model.chat!.fullHistory, isEmpty);
+    expect(repo.liveChat!.fullHistory, isEmpty);
 
     final next = Turn(repo.ask('Hi'));
     await settle();

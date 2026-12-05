@@ -23,6 +23,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_edge_ai/engine.dart' show SessionRequest;
 import 'package:flutter_edge_ai/flutter_edge_ai.dart' hide ModelSpec;
 import 'package:flutter_edge_ai_agent/flutter_edge_ai_agent.dart'
     show Skill, parseSkillMd;
@@ -39,7 +40,7 @@ import 'package:litert_edge_demos/utils/wav.dart';
 import '../../fakes/fake_tool_model.dart';
 
 Skill _bundled(String name) =>
-    parseSkillMd(File('assets/skills/$name/SKILL.md').readAsStringSync());
+    parseSkillMd(File('assets/seed_skills/$name/SKILL.md').readAsStringSync());
 
 final _skills = [_bundled('current-time'), _bundled('device-info')];
 
@@ -51,33 +52,11 @@ class _GatedToolModel extends FakeToolModel {
   Completer<void>? createGate;
 
   @override
-  Future<InferenceModelSession> createSession({
-    double? temperature,
-    int? randomSeed,
-    int? topK,
-    double? topP,
-    String? loraPath,
-    bool? enableVisionModality,
-    bool? enableAudioModality,
-    String? systemInstruction,
-    bool enableThinking = false,
-    List<Tool> tools = const [],
-    int? maxOutputTokens,
-  }) async {
+  Future<InferenceModelSession> openEngineSession(
+    SessionRequest request,
+  ) async {
     await createGate?.future;
-    return super.createSession(
-      temperature: temperature,
-      randomSeed: randomSeed,
-      topK: topK,
-      topP: topP,
-      loraPath: loraPath,
-      enableVisionModality: enableVisionModality,
-      enableAudioModality: enableAudioModality,
-      systemInstruction: systemInstruction,
-      enableThinking: enableThinking,
-      tools: tools,
-      maxOutputTokens: maxOutputTokens,
-    );
+    return super.openEngineSession(request);
   }
 }
 
@@ -231,9 +210,9 @@ void main() {
         expect(m2.promptTokens, 3);
       });
 
-      test('a stopped turn right after another stop that produced nothing '
-          'loses the image it sent (the plugin may have skipped the send): '
-          'the next ask sends it again', () async {
+      test('a stopped turn that produced nothing is taken back with the '
+          'image it sent (litertlm_dart\'s Rule A), also right after another '
+          'such stop: the next ask sends it again', () async {
         final dog = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 2]);
 
         /// Asks with [image] and stops before the reply's first token.
@@ -248,7 +227,7 @@ void main() {
 
         final first = await cut(cats);
         expect(first.metrics.stopped, isTrue);
-        expect(repo.imageInContext, same(cats), reason: 'rewound in place');
+        expect(repo.imageInContext, isNull, reason: 'taken back');
         final second = await cut(dog);
         expect(second.deltas, isEmpty);
         final m2 = second.metrics;

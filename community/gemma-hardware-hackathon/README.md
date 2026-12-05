@@ -71,6 +71,8 @@ The table below catalogs **29 publicly accessible hackathon projects** whose rep
 | **Wayfinder** | [GitHub](https://github.com/bouncypitch/wayfinder) | [Video](https://github.com/bouncypitch/wayfinder/releases/download/v1.0-hackathon/wayfinder_demo_video.mp4) | LiteRT-LM | Indoor digital-twin mapping and humanoid wayfinding system using LiteRT-LM on Android for local RGB-D object labeling. |
 | **Your Private Embedded Gemma Mesh** | [GitHub](https://github.com/ubopod/ubo_app/compare/main...smart-switcher) | [Video](https://drive.google.com/file/d/1ipDvEZXTvaS9Sh51JdRiuT03baGI6m9M/view?usp=sharing) | LiteRT-LM | Personal domain-aware agent router on Raspberry Pi 5 using LiteRT-LM with EmbeddingGemma 2 and Gemma 4 E2B/12B across a private device mesh. |
 
+**Starting your own?** A Flutter app can run this whole kind of pipeline (speech in, Gemma 4, speech out, a local knowledge base, a camera detector) in Dart on Android, iOS, desktops and boards, with no per-platform inference code: see the [Flutter sample](../../samples/litert/flutter) and the [`litert-flutter-app`](../../skills/flutter/litert-flutter-app/SKILL.md) skill.
+
 ---
 
 *Built something with LiteRT or LiteRT-LM at the Google Gemma Hardware Hackathon and don't see your project listed (or recently made your repository public)? Feel free to open a pull request to add it!*

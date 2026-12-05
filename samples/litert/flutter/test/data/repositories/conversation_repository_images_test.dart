@@ -75,6 +75,15 @@ void main() {
     return turn;
   }
 
+  /// Asks and stops before anything streams (a barge-in during prefill).
+  Future<Turn> stoppedBeforeOutput(String prompt, {Uint8List? image}) async {
+    final turn = Turn(repo.ask(prompt, image: image));
+    await settle();
+    await repo.stop();
+    await turn.done;
+    return turn;
+  }
+
   /// Asks, streams one chunk, stops, and lets native end the stream.
   Future<Turn> stopped(String prompt, {Uint8List? image}) async {
     final turn = Turn(repo.ask(prompt, image: image));
@@ -175,18 +184,49 @@ void main() {
       expect(follow.metrics.imageResent, isNull);
     });
 
-    test('a failed turn loses the image', () async {
-      await answer('What animal is this?', image: cats);
-      final failing = Turn(repo.ask('Again?', image: cats));
+    test(
+      'a failed turn is taken back: the image an earlier turn sent stays '
+      '(litertlm_dart rebuilds the conversation without the failed turn)',
+      () async {
+        await answer('What animal is this?', image: cats);
+        final failing = Turn(repo.ask('Again?', image: cats));
+        await settle();
+        session().failWith(Exception('Stream error: boom'));
+        await failing.done;
+        expect(failing.events.last, isA<AssistantFailed>());
+        expect(repo.imageInContext, same(cats));
+
+        final follow = await answer('How many?', image: cats);
+
+        expect(follow.metrics.imageSent, isFalse);
+        expect(follow.metrics.imageResent, isNull);
+      },
+    );
+
+    test('a failed turn that sent the image loses it: the next ask re-sends '
+        'it', () async {
+      final failing = Turn(repo.ask('What animal is this?', image: cats));
       await settle();
       session().failWith(Exception('Stream error: boom'));
       await failing.done;
-      expect(failing.events.last, isA<AssistantFailed>());
       expect(repo.imageInContext, isNull);
 
       final follow = await answer('How many?', image: cats);
 
+      expect(follow.metrics.imageSent, isTrue);
       expect(follow.metrics.imageResent, ImageLoss.failure);
+    });
+
+    test('a stop before the first token takes the turn back with its image: '
+        'the next ask re-sends it', () async {
+      await stoppedBeforeOutput('What animal is this?', image: cats);
+      expect(repo.imageInContext, isNull);
+
+      final follow = await answer('How many?', image: cats);
+
+      expect(session().queries.last.imageBytes, same(cats));
+      expect(follow.metrics.imageSent, isTrue);
+      expect(follow.metrics.imageResent, ImageLoss.stop);
     });
 
     test('cancelling the ask subscription mid-reply keeps the image in '
@@ -233,40 +273,37 @@ void main() {
     });
   });
 
-  // flutter_edge_ai_litertlm rebuilds a stopped conversation from text on the
-  // NPU (it rewinds it in place on the GPU and the CPU, above).
+  // On the NPU, whose executor cannot rewind, litertlm_dart (0.20.0 on)
+  // rebuilds a stopped conversation from its full messages, images and
+  // recordings included: the image stays in context as on the GPU.
   group('re-send rule on the NPU', () {
     setUp(() => on(PreferredBackend.npu));
 
-    test(
-      'a stop loses the image: the next ask re-sends it and says so',
-      () async {
-        await answer('What animal is this?', image: cats);
-        final stop = await stopped('Describe it in detail.', image: cats);
-        expect(stop.metrics.stopped, isTrue);
-        expect(repo.imageInContext, isNull);
+    test('a stop keeps the image: the next ask does not re-send it', () async {
+      await answer('What animal is this?', image: cats);
+      final stop = await stopped('Describe it in detail.', image: cats);
+      expect(stop.metrics.stopped, isTrue);
+      expect(repo.imageInContext, same(cats));
 
-        final follow = await answer('What colour is the sofa?', image: cats);
+      final follow = await answer('What colour is the sofa?', image: cats);
 
-        expect(session().queries.last.imageBytes, same(cats));
-        expect(follow.metrics.imageSent, isTrue);
-        expect(follow.metrics.imageResent, ImageLoss.stop);
-        expect(log, contains('[Conversation] image resent (lost: stop)'));
-        expect(repo.imageInContext, same(cats));
-      },
-    );
+      expect(session().queries.last.imageBytes, isNull);
+      expect(follow.metrics.imageSent, isFalse);
+      expect(follow.metrics.imageResent, isNull);
+      expect(repo.imageInContext, same(cats));
+    });
 
-    test('a stop in the turn that first sent the image still re-sends it '
+    test('a stop in the turn that first sent the image keeps it '
         '(barge-in during the first answer)', () async {
       await stopped('What animal is this?', image: cats);
 
       final follow = await answer('How many?', image: cats);
 
-      expect(follow.metrics.imageSent, isTrue);
-      expect(follow.metrics.imageResent, ImageLoss.stop);
+      expect(follow.metrics.imageSent, isFalse);
+      expect(follow.metrics.imageResent, isNull);
     });
 
-    test('cancelling the ask subscription mid-reply loses the image in '
+    test('cancelling the ask subscription mid-reply keeps the image in '
         'context', () async {
       await answer('What animal is this?', image: cats);
       final sub = repo.ask('Describe it.', image: cats).listen((_) {});
@@ -279,10 +316,9 @@ void main() {
       await cancelling;
       await settle();
 
-      expect(repo.imageInContext, isNull);
+      expect(repo.imageInContext, same(cats));
       final follow = await answer('How many?', image: cats);
-      expect(follow.metrics.imageSent, isTrue);
-      expect(follow.metrics.imageResent, ImageLoss.stop);
+      expect(follow.metrics.imageSent, isFalse);
       expect(follow.metrics.prefillTokens, isNull, reason: 'native rebuilt');
     });
   });
@@ -457,7 +493,7 @@ void main() {
       "flutter_edge_ai's own count is used when it is higher than native",
       () async {
         await answer('Hi', reply: 'x' * 4 * 3500); // ~3500 tokens of reply
-        expect(model.chat!.currentTokens, greaterThan(3400));
+        expect(repo.liveChat!.currentTokens, greaterThan(3400));
 
         final turn = await answer('And?');
 

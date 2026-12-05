@@ -37,13 +37,13 @@ dependencies:
   file_selector: ^1.1.0
   flutter:
     sdk: flutter
-  flutter_edge_ai: ^2.5.1
-  flutter_edge_ai_agent: ^0.4.1
-  flutter_edge_ai_litertlm: ^1.17.0
-  flutter_edge_ai_rag: ^1.1.2
-  flutter_edge_ai_speech: ^0.5.10
-  flutter_edge_ai_sqlite: ^2.1.1
-  flutter_litert: ^4.1.1
+  flutter_edge_ai: ^2.8.0
+  flutter_edge_ai_agent: ^0.4.4
+  flutter_edge_ai_litertlm: ^1.22.2
+  flutter_edge_ai_rag: ^1.3.0
+  flutter_edge_ai_speech: ^0.7.0
+  flutter_edge_ai_sqlite: ^2.3.0
+  flutter_litert: ^4.3.0
   flutter_soloud: ^4.1.7
   image_picker: ^1.2.3
   # The built-in models on Android: a streaming copy out of the APK
@@ -126,8 +126,8 @@ flutter:
     # The seed skills, copied into the user-writable skills folder when
     # absent. One line per folder (flutter assets do not recurse);
     # test/domain/skills/bundled_skills_test.dart checks every folder is here.
-    - assets/skills/device-info/
-    - assets/skills/current-time/
+    - assets/seed_skills/device-info/
+    - assets/seed_skills/current-time/
     # Every assets/models/ file below is fetched by tool/fetch_models.sh
     # (tool/models.lock): the models are not in git. "No file or variants
     # found for asset: assets/models/…" means it has not run in this checkout.
@@ -157,9 +157,9 @@ flutter:
     - assets/models/moonshine_tiny_tokenizer.json
     - assets/models/inflect/
 
-# The Android Qualcomm NPU is opt-in since flutter_edge_ai_litertlm 1.10.0: the
-# build hook bundles the QNN runtime (from Maven, SHA-256 checked) only with this.
+# The Qualcomm NPU is opt-in: the build hook (litertlm_dart's, under whose name
+# the key lives) bundles the QNN runtime (Android, Linux arm64) only with this.
 hooks:
   user_defines:
-    flutter_edge_ai_litertlm:
+    litertlm_dart:
       qualcomm_npu: true

@@ -20,6 +20,7 @@
 // after it).
 import 'dart:async';
 
+import 'package:flutter_edge_ai/engine.dart' show SessionRequest;
 import 'package:flutter_edge_ai/flutter_edge_ai.dart' hide ModelSpec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:litert_edge_demos/config/model_catalog.dart';
@@ -36,33 +37,11 @@ class _GatedToolModel extends FakeToolModel {
   Completer<void>? createGate;
 
   @override
-  Future<InferenceModelSession> createSession({
-    double? temperature,
-    int? randomSeed,
-    int? topK,
-    double? topP,
-    String? loraPath,
-    bool? enableVisionModality,
-    bool? enableAudioModality,
-    String? systemInstruction,
-    bool enableThinking = false,
-    List<Tool> tools = const [],
-    int? maxOutputTokens,
-  }) async {
+  Future<InferenceModelSession> openEngineSession(
+    SessionRequest request,
+  ) async {
     await createGate?.future;
-    return super.createSession(
-      temperature: temperature,
-      randomSeed: randomSeed,
-      topK: topK,
-      topP: topP,
-      loraPath: loraPath,
-      enableVisionModality: enableVisionModality,
-      enableAudioModality: enableAudioModality,
-      systemInstruction: systemInstruction,
-      enableThinking: enableThinking,
-      tools: tools,
-      maxOutputTokens: maxOutputTokens,
-    );
+    return super.openEngineSession(request);
   }
 }
 

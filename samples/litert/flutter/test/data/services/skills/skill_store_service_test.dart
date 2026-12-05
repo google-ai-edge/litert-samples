@@ -37,10 +37,11 @@ final class FixedBundle implements BundledSkillSource {
 }
 
 String bundledText(String name) =>
-    File('assets/skills/$name/SKILL.md').readAsStringSync();
+    File('assets/seed_skills/$name/SKILL.md').readAsStringSync();
 
 /// The user-writable skills folder.
 void main() {
+  _assetSeeds();
   late Directory root;
   late Directory skillsDir;
   late FixedBundle bundle;
@@ -234,12 +235,12 @@ void main() {
       );
       write(
         'typo/SKILL.md',
-        '---\nname: typo\ndescription: x\n---\nCall the `run_intent` tool with '
+        '---\nname: typo\ndescription: x\n---\nCall the `runIntent` tool with '
             'intent `current_tme`.',
       );
       write(
         'vague/SKILL.md',
-        '---\nname: vague\ndescription: x\n---\nCall the `run_intent` tool.',
+        '---\nname: vague\ndescription: x\n---\nCall the `runIntent` tool.',
       );
       write(
         'js/SKILL.md',
@@ -304,17 +305,17 @@ void main() {
         'heading': skill(
           'heading',
           '## Intent: tell the user the time\n'
-              'Call the `run_intent` tool with intent `current_time` and '
+              'Call the `runIntent` tool with intent `current_time` and '
               'parameters {}.',
         ),
         'guess': skill(
           'guess',
           "Figure out the user's intent: they may want the time. Then call "
-              'the `run_intent` tool with intent `current_time`.',
+              'the `runIntent` tool with intent `current_time`.',
         ),
         'plain-word': skill(
           'plain-word',
-          'Intent: Weather. Call the `run_intent` tool with intent '
+          'Intent: Weather. Call the `runIntent` tool with intent '
               '`device_info`.',
         ),
         'notes': skill(
@@ -325,7 +326,7 @@ void main() {
           'hyphens',
           '## Intent: real-time clock for kids\n'
               'Intent: kid-friendly time telling. The user\'s intent: '
-              'up-to-date facts. Call the `run_intent` tool with intent '
+              'up-to-date facts. Call the `runIntent` tool with intent '
               '`current_time`.',
         ),
       };
@@ -350,7 +351,7 @@ void main() {
       write(
         'create-calendar-event/SKILL.md',
         '---\nname: create-calendar-event\ndescription: Create an event.\n'
-            '---\nCall the `run_intent` tool with the following exact '
+            '---\nCall the `runIntent` tool with the following exact '
             'parameters:\n\n- intent: create_calendar_event\n'
             '- parameters: A JSON string',
       );
@@ -376,12 +377,12 @@ void main() {
         'Current-Time and current-time are not current_time', () async {
       write(
         'shouty/SKILL.md',
-        '---\nname: shouty\ndescription: x\n---\nCall the `run_intent` tool '
+        '---\nname: shouty\ndescription: x\n---\nCall the `runIntent` tool '
             'with intent `Current-Time`.',
       );
       write(
         'kebab/SKILL.md',
-        '---\nname: kebab\ndescription: x\n---\nCall the `run_intent` tool '
+        '---\nname: kebab\ndescription: x\n---\nCall the `runIntent` tool '
             'with intent: "current-time".',
       );
 
@@ -407,7 +408,7 @@ void main() {
       write(
         'wordy/SKILL.md',
         '---\nname: wordy\ndescription: Says a lot.\n---\nCall the '
-            '`run_intent` tool with intent `current_time`. ${'Be precise. ' * 240}',
+            '`runIntent` tool with intent `current_time`. ${'Be precise. ' * 240}',
       );
 
       final catalog = await store.scan();
@@ -516,4 +517,21 @@ void main() {
       expect(results.first, same(results.last));
     });
   });
+}
+
+void _assetSeeds() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'the app\'s asset bundle offers both seed skills from '
+    'assets/seed_skills/ (the loader\'s path matches pubspec.yaml)',
+    () async {
+      final seeds = await AssetBundledSkills().load();
+
+      expect(seeds.keys.toSet(), {'current-time', 'device-info'});
+      for (final text in seeds.values) {
+        expect(text, startsWith('---'));
+      }
+    },
+  );
 }

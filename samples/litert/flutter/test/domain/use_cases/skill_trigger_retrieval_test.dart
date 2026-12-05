@@ -65,7 +65,7 @@ void main() {
 
   test('every bundled skill has measured trigger phrases', () {
     final bundled = [
-      for (final dir in Directory('assets/skills').listSync())
+      for (final dir in Directory('assets/seed_skills').listSync())
         if (dir is Directory) dir.uri.pathSegments.lastWhere((s) => s != ''),
     ];
     expect(bundled, isNotEmpty);
@@ -82,8 +82,8 @@ void main() {
     }
   });
 
-  test('device questions clear the gate, so the agent prompts must keep '
-      'skills ahead of the excerpts', () {
+  test('device questions clear the gate, so the agent prompts must still '
+      'offer the skills beside the excerpts', () {
     expect(
       tops('device-info').where((t) => t >= kKbMinSimilarityText),
       isNotEmpty,

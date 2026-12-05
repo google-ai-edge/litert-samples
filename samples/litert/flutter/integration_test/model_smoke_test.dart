@@ -83,7 +83,7 @@ void main() {
         reason: 'requested $backend, engine loaded ${model.activeBackend}',
       );
 
-      final session = await model.createSession(maxOutputTokens: 32);
+      final session = await model.openSession(maxOutputTokens: 32);
       final reply = StringBuffer();
       final genWatch = Stopwatch()..start();
       int? firstTokenMs;

@@ -19,6 +19,7 @@
 // and package.ps1 forgets), plus PowerShell's own parser when pwsh is
 // installed (the counterpart of shellcheck).
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -131,8 +132,32 @@ void main() {
     // What Windows adds: the notices of the LiteRT-LM native bundle beside
     // the app (DirectX Shader Compiler, OpenVINO, oneTBB, ...) and
     // flutter_litert's licence for its TFLite C library.
-    expect(ps1, contains("'flutter_edge_ai_litertlm-NOTICES.txt'"));
+    expect(ps1, contains("'litertlm_dart-NOTICES.txt'"));
     expect(ps1, contains("'flutter_litert-LICENSE.txt'"));
+  });
+
+  test('the NOTICES package.ps1 copies exists in the package it names, as '
+      'this checkout resolves it (the native runtime moved to litertlm_dart; '
+      'flutter_edge_ai_litertlm 1.21 and newer ship none)', () {
+    final ps1 = File('tool/windows/package.ps1').readAsStringSync();
+    final named = RegExp(r"\$litertlm = Get-PackageRoot '([a-z_]+)'")
+        .firstMatch(ps1);
+    expect(named, isNotNull, reason: 'package.ps1 names the runtime package');
+    final config = jsonDecode(
+      File('.dart_tool/package_config.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    final entry = (config['packages']! as List<Object?>)
+        .cast<Map<String, Object?>>()
+        .firstWhere((p) => p['name'] == named!.group(1));
+    // A package's rootUri names a folder without the trailing slash.
+    final rootUri = entry['rootUri']! as String;
+    final root = Uri.directory('${Directory.current.path}/.dart_tool/')
+        .resolve(rootUri.endsWith('/') ? rootUri : '$rootUri/');
+    expect(
+      File.fromUri(root.resolve('NOTICES')).existsSync(),
+      isTrue,
+      reason: '${named!.group(1)} at $root has no NOTICES',
+    );
   });
 
   test('pwsh parses both scripts without errors (when installed)', () {

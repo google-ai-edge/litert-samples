@@ -21,7 +21,7 @@
 #                                          YOLO26n derivation script (the "source" of the bundled AGPL
 #                                          model), OpenPhonemizer's Clear BSD licence (the G2P dictionary),
 #                                          the notices of the LiteRT-LM native bundle beside the app
-#                                          (flutter_edge_ai_litertlm's NOTICES: LiteRT, LiteRT-LM, DirectX
+#                                          (litertlm_dart's NOTICES: LiteRT, LiteRT-LM, Dawn, DirectX
 #                                          Shader Compiler, OpenVINO, oneTBB, ...) and flutter_litert's
 #                                          licence (libtensorflowlite_c-win.dll, tflite_custom_ops.dll)
 #   + a .zip of that folder and its SHA-256 line.
@@ -96,7 +96,7 @@ function Get-PackageRoot([string]$package) {
   $base = New-Object System.Uri((Join-Path $root '.dart_tool\'))
   return (New-Object System.Uri($base, [string]$entry[0].rootUri)).LocalPath
 }
-$litertlm = Get-PackageRoot 'flutter_edge_ai_litertlm'
+$litertlm = Get-PackageRoot 'litertlm_dart'
 $litertlmNotices = Join-Path $litertlm 'NOTICES'
 if (-not (Test-Path -LiteralPath $litertlmNotices)) { Fail "$litertlmNotices is missing" }
 $flutterLitertLicense = Join-Path (Get-PackageRoot 'flutter_litert') 'LICENSE'
@@ -138,7 +138,7 @@ Copy-Item -LiteralPath (Join-Path $root 'licenses\AGPL-3.0.txt') -Destination (J
 Copy-Item -LiteralPath (Join-Path $root 'licenses\OpenPhonemizer-BSD-3-Clause-Clear.txt') `
   -Destination (Join-Path $licenses 'OpenPhonemizer-BSD-3-Clause-Clear.txt')
 Copy-Item -LiteralPath (Join-Path $root 'tool\prune_yolo26n_head.py') -Destination (Join-Path $licenses 'prune_yolo26n_head.py')
-Copy-Item -LiteralPath $litertlmNotices -Destination (Join-Path $licenses 'flutter_edge_ai_litertlm-NOTICES.txt')
+Copy-Item -LiteralPath $litertlmNotices -Destination (Join-Path $licenses 'litertlm_dart-NOTICES.txt')
 Copy-Item -LiteralPath $flutterLitertLicense -Destination (Join-Path $licenses 'flutter_litert-LICENSE.txt')
 # TODO: the third-party notices of libtensorflowlite_c-win.dll (the TensorFlow Lite C library that
 # flutter_litert ships) are not verified; flutter_litert's LICENSE above is the plugin's own.
@@ -154,10 +154,10 @@ Write-Text (Join-Path $licenses 'README.md') @(
   '  raw [1, 8400, 84] output. Weights are unchanged.',
   '- The speech synthesizer''s G2P dictionary `g2p_dict.txt.gz` (from OpenPhonemizer) is under the Clear BSD License',
   '  (`OpenPhonemizer-BSD-3-Clause-Clear.txt`); the other Matcha G2P files are MIT (`MODELS-NOTICE.md`).',
-  '- The LiteRT-LM native runtime beside the app (`LiteRt*.dll`, `libLiteRt*.dll`, `LiteRtLm.dll`, `*webgpu_dawn.dll`,',
-  '  `*GemmaModelConstraintProvider.dll`, `StreamProxy.dll`, `LiteRtDispatch.dll`, `dxcompiler.dll`, `dxil.dll`,',
-  '  `openvino*.dll`, `tbb*.dll`) comes with flutter_edge_ai_litertlm; its notices are in',
-  '  `flutter_edge_ai_litertlm-NOTICES.txt`: LiteRT and LiteRT-LM (Apache-2.0) and their third-party components;',
+  '- The LiteRT-LM native runtime beside the app (`LiteRt*.dll`, `libLiteRt*.dll`, `LiteRtLm.dll`, `webgpu_dawn.dll`,',
+  '  `StreamProxy.dll`, `LiteRtDispatch.dll`, `dxcompiler.dll`, `dxil.dll`, `openvino*.dll`, `tbb*.dll`) comes with',
+  '  litertlm_dart (through flutter_edge_ai_litertlm); its notices are in `litertlm_dart-NOTICES.txt`: LiteRT and',
+  '  LiteRT-LM (Apache-2.0) and their third-party components; Dawn (`webgpu_dawn.dll`) under its BSD licence;',
   '  `dxcompiler.dll` and `dxil.dll` from microsoft/DirectXShaderCompiler under the three licence files of that',
   '  release; the `openvino*.dll`, Intel OpenVINO toolkit redistributables, under the Intel OpenVINO Distribution',
   '  License; the `tbb*.dll` (oneTBB) under Apache-2.0.',

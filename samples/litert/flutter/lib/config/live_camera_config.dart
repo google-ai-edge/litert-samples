@@ -25,10 +25,10 @@ import '../utils/result.dart';
 import 'env.dart';
 
 /// Where the detector runs when nothing chose it (no `DETECTOR_BACKEND`, no
-/// saved setting): the GPU on every platform. On iOS this needs
-/// flutter_edge_ai_litertlm ≥ 1.10.0, which ships its Metal accelerator as
-/// `LiteRtLmMetalAccelerator.framework`, so flutter_litert's
-/// `LiteRtMetalAccelerator.framework` stays in the app beside it.
+/// saved setting): the GPU on every platform. On iOS and macOS LiteRT-LM's
+/// Metal accelerator is linked into `libLiteRtLm` (litertlm_dart's
+/// native-v0.20.0), so flutter_litert's `LiteRtMetalAccelerator.framework`
+/// is the only accelerator framework in the app and the two never collide.
 DetectorBackend standardDetectorBackend() => DetectorBackend.gpu;
 
 /// Most frames per second sent to the detector.
