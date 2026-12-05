@@ -29,15 +29,17 @@ Welcome to **`litert-samples`** — the central developer hub for
 Whether you want to **try a model in your browser in 30 seconds**, **drop a pre-converted model from [Hugging Face `litert-community`](https://huggingface.co/litert-community) into a mobile/desktop/web app**, or **convert, quantize, verify, and benchmark a new checkpoint on CPU, GPU, and NPU**, this repository takes you from first run to production deployment.
 
 > [!TIP]
-> **🏆 Featured Community Showcase — [Google Gemma Hardware Hackathon (AGI House)](community/gemma-hardware-hackathon/)**
+> **🚀 Featured Release — [Day-0 Qwen4-35B-A3B in LiteRT-LM](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)**
 >
-> Explore **29 verified on-device projects** built with **LiteRT** and **LiteRT-LM** across Android/iOS phones, Raspberry Pi, NVIDIA Jetson, and robots — featuring the **Best Use of LiteRT** award winners (**Sherpa Survival**, **DJemma**, and **Wonder Agent**). 👉 **[Browse the hackathon showcase, repos & demos →](community/gemma-hardware-hackathon/)**
+> Run Alibaba's multimodal MoE model (**text + vision**, tool calling, and **256K→1M dynamic context**) locally from a single self-contained `.litertlm` package — no separate `mmproj` or template wrangling required. Accelerated natively on **Apple Silicon Metal (ML Drift)**, **NVIDIA TensorRT-RTX**, and **WebGPU**, with an **OpenAI-compatible server** (`litert-lm serve`) ready for Open WebUI and agent workflows.
+>
+> 👉 **[Read the full walkthrough & setup guide →](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)** &nbsp;|&nbsp; 📦 **[Download Model Card (`litert-community/Qwen4-35B-A3B`) →](https://huggingface.co/litert-community/Qwen4-35B-A3B)**
 
 ---
 
 ## 🔥 What's New
 
-* 🚀 **Day-0 Qwen4-35B-A3B in LiteRT-LM**: Run **Qwen4-35B-A3B** (multimodal MoE, tool calling, 256K–1M context) locally across Apple Silicon Metal, NVIDIA TensorRT-RTX, and WebGPU from a single `.litertlm` file — read the [Blog Guide](https://huggingface.co/blog/litert-community/qwen4-in-litertlm) or download the [Model Card](https://huggingface.co/litert-community/Qwen4-35B-A3B).
+* 🏆 **Featured Community Showcase — [Google Gemma Hardware Hackathon (AGI House)](community/gemma-hardware-hackathon/)**: Explore **29 verified on-device projects** built with **LiteRT** and **LiteRT-LM** across Android/iOS phones, Raspberry Pi, NVIDIA Jetson, and robots — featuring the **Best Use of LiteRT** award winners (**Sherpa Survival**, **DJemma**, and **Wonder Agent**).
 * 🦋 **Cross-Platform Flutter & Intel NPU Showcases**: Added a full multimodal Flutter app ([`samples/litert/flutter/`](samples/litert/flutter/)) running voice chat, live camera detection, RAG, and agent skills across Android, iOS, macOS, Linux, Raspberry Pi 5, Jetson Orin, and Qualcomm VENTUNO Q — plus a 3-act **Intel Core Ultra NPU** showcase ([`samples/litert/flutter_intel_npu/`](samples/litert/flutter_intel_npu/)) running Gemma 4 across CPU, GPU, and NPU.
 * 📱 **LiteRT Model Zoo (34 Tasks in One App)**: Expanded [`samples/litert_model_zoo/`](samples/litert_model_zoo/) to **21 Vision, 8 Audio, and 5 Text Decision models** via the LiteRT `CompiledModel` API, streaming verified weights on-demand from [`litert-community`](https://huggingface.co/litert-community).
 * 🎙️ **Offline Voice Assistant & Embodied Robotics**: Added an offline Android voice assistant with tool calling ([`samples/litert_lm/voice_assistant/`](samples/litert_lm/voice_assistant/)) and a Raspberry Pi Reachy voice robot that sees, hears, reasons, and speaks ([`samples/litert_lm/reachy-voice-robot/`](samples/litert_lm/reachy-voice-robot/)).
