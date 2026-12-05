@@ -26,12 +26,12 @@ Welcome to **`litert-samples`** — the central developer hub for
 * **[LiteRT](https://github.com/google-ai-edge/LiteRT)** (Google's high-performance, cross-platform, production-proven on-device inference, powering Google and 3P applications globally, succeeding TensorFlow Lite) and
 * **[LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)** (Google's specialized orchestration layer for running LLMs with LiteRT, unlocking maximum performance and efficiency).
 
-Whether you want to **try a model in your browser in 30 seconds**, **drop a pre-converted model from [Hugging Face `litert-community`](https://huggingface.co/litert-community) into a mobile/desktop/web app**, or **convert, quantize, verify, and benchmark a new checkpoint on CPU, GPU, and NPU**, this repository takes you from first run to production deployment.
+Whether you want to **try a model in your browser in 30 seconds**, drop a pre-converted model from [Hugging Face `litert-community`](https://huggingface.co/litert-community) into a mobile/desktop/web app, or convert, quantize, verify, and benchmark a new checkpoint on CPU, GPU, and NPU, this repository takes you from first run to production deployment.
 
 > [!TIP]
 > **🚀 Featured Release — [Day-0 Qwen4-35B-A3B in LiteRT-LM](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)**
 >
-> Run Alibaba's multimodal MoE model (**text + vision**, tool calling, and **256K→1M dynamic context**) locally from a single self-contained `.litertlm` package — no separate `mmproj` or template wrangling required. Accelerated natively on **Apple Silicon Metal (ML Drift)**, **NVIDIA TensorRT-RTX**, and **WebGPU**, with an **OpenAI-compatible server** (`litert-lm serve`) ready for Open WebUI and agent workflows.
+> Run Qwen 4 MoE model (**text + vision**, tool calling, and **256K→1M dynamic context**) locally from a single self-contained `.litertlm` package. Accelerated natively on **Apple Silicon Metal (ML Drift)**, **NVIDIA TensorRT-RTX**, and **WebGPU**, with an **OpenAI-compatible server** (`litert-lm serve`) ready for Open WebUI and agent workflows.
 >
 > 👉 **[Read the full walkthrough & setup guide →](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)** &nbsp;|&nbsp; 📦 **[Download Model Card (`litert-community/Qwen4-35B-A3B`) →](https://huggingface.co/litert-community/Qwen4-35B-A3B)**
 
