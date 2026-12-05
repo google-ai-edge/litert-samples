@@ -50,7 +50,7 @@ jobs:
               - '.github/workflows/python_web_flutter_ci.yml'
             flutter:
               - 'samples/litert/flutter/**'
-              - 'samples/litert/flutter_intel_npu/**'
+              - 'samples/litert/desktop_demo/**'
               - '.github/workflows/python_web_flutter_ci.yml'
 
   js-web-checks:
@@ -171,9 +171,9 @@ jobs:
           # - audio_repository_test stall/drain test launches pactl inside fakeAsync on headless runners without audio
           flutter test test/ --name '^(?![\s\S]*(?:the repository LICENSE is the full Apache-2\.0 text|a stall between chunks does not end the drain early))[\s\S]*$'
 
-      - name: Analyze & test samples/litert/flutter_intel_npu
+      - name: Analyze & test samples/litert/desktop_demo
         run: |
-          cd samples/litert/flutter_intel_npu
+          cd samples/litert/desktop_demo
           flutter pub get
           flutter analyze
           flutter test
