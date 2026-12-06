@@ -47,7 +47,7 @@ class Act1Screen extends StatefulWidget {
 class _Act1ScreenState extends State<Act1Screen> with SingleTickerProviderStateMixin {
   late final BenchmarkRunner _runner = BenchmarkRunner(
     pool: widget.pool,
-    catalog: BackendCatalog(npuBuild: widget.config.npuModelPath != null),
+    catalog: widget.config.catalog,
     power: widget.power,
   );
   late PowerMode _powerMode = widget.config.powerMode;

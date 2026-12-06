@@ -505,7 +505,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
     LogicalKeyboardKey.arrowRight,
   };
 
-  late final _catalog = BackendCatalog(npuBuild: widget.config.act3.npuModelPath != null);
+  BackendCatalog get _catalog => widget.config.catalog;
 
   /// Only what this machine can run (see [BackendCatalog]).
   void _switchIfAvailable(PreferredBackend b) {
@@ -761,12 +761,15 @@ class _Controls extends StatelessWidget {
                   onSelected: (_) => narrator.stop(),
                 ),
                 for (final b in PreferredBackend.values)
-                  ChoiceChip(
-                    label: Text(backendLabel(b)),
-                    selected: narrator.backend == b && narrator.state != NarratorState.off,
-                    onSelected: catalog.status(b).isAvailable && narrator.state != NarratorState.loading
-                        ? (_) => narrator.switchTo(b)
-                        : null,
+                  Tooltip(
+                    message: catalog.status(b).reason ?? '',
+                    child: ChoiceChip(
+                      label: Text(backendLabel(b)),
+                      selected: narrator.backend == b && narrator.state != NarratorState.off,
+                      onSelected: catalog.status(b).isAvailable && narrator.state != NarratorState.loading
+                          ? (_) => narrator.switchTo(b)
+                          : null,
+                    ),
                   ),
               ]),
               const SizedBox(height: 8),

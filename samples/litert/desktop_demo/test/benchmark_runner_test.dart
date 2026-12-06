@@ -118,6 +118,25 @@ void main() {
     expect(textAt(npu.timeline, npu.timeline[1].at), 'ab');
   });
 
+  test('a lane the catalog refuses is reported, never loaded, and the others still run', () async {
+    final pool = _Pool();
+    final runner = BenchmarkRunner(pool: pool, catalog: const BackendCatalog(macOS: false));
+    final last = <PreferredBackend, BenchmarkRun>{};
+    await for (final r in runner.runComparison(
+      modelPathFor: (_) => '/m/standard.litertlm',
+      maxTokens: 4096,
+      backends: const [PreferredBackend.npu, PreferredBackend.cpu],
+      prompt: 'hi',
+      warmup: false,
+    )) {
+      last[r.requestedBackend] = r;
+    }
+    expect(pool.askedFor.keys, [PreferredBackend.cpu]);
+    expect(last[PreferredBackend.npu]!.status, BenchmarkRunStatus.unavailable);
+    expect(last[PreferredBackend.npu]!.reason, 'needs an NPU build (NPU_MODEL_PATH)');
+    expect(last[PreferredBackend.cpu]!.status, BenchmarkRunStatus.ok);
+  });
+
   test('the race is ordered by when each answer finished, failures left out', () {
     BenchmarkRun run(PreferredBackend b, int finishMs, {bool ok = true}) => BenchmarkRun(
           modelFile: 'm',

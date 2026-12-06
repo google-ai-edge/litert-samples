@@ -37,7 +37,7 @@ files are there, the app needs no network.
 Both screenshots are from the Panther Lake laptop. In the second the commentator runs on the GPU, next to the
 scene, and both lose; on the NPU neither does (see [What it measured](#what-it-measured)).
 
-On macOS the app runs on the CPU and the GPU, the 26B included; most of it was developed there. It is built on
+On macOS the app runs on the CPU and the GPU, the 26B on the GPU; most of it was developed there. It is built on
 [`flutter_edge_ai`](https://pub.dev/packages/flutter_edge_ai) and its LiteRT-LM engine
 [`flutter_edge_ai_litertlm`](https://pub.dev/packages/flutter_edge_ai_litertlm), and on
 [`flutter_scene`](https://pub.dev/packages/flutter_scene) for the 3D scene; all three are community packages, not
@@ -62,9 +62,8 @@ The app ships no model: you download the `.litertlm` files and point the app at 
   (`NPU_MODEL_PATH`). An NPU build has a fixed context (32K for Intel's 12B and 26B) and runs only on the NPU.
   Without one there is no NPU lane.
 - **The 26B's GPU file runs on LiteRT-LM's GPU artisan engine**, which is not in LiteRT-LM's open source.
-  `gpu_artisan: true` in `pubspec.yaml` makes `flutter_edge_ai_litertlm` bundle Google's prebuilt LiteRT-LM
-  library from the LiteRT-LM release and load such files through it, on the GPU only. There a tool choice other
-  than `auto` is refused; Act 4 uses `auto`.
+  `gpu_artisan: true` in `pubspec.yaml` makes `litertlm_dart`, the runtime under `flutter_edge_ai_litertlm`, bundle
+  Google's prebuilt LiteRT-LM library from the LiteRT-LM release and load such files through it, on the GPU only.
 - **Other Windows PCs**, NVIDIA and AMD GPUs included, should run the CPU and GPU rows the same way (DirectX 12);
   not run yet.
 - The app never moves a model to another processor on its own. A backend that fails to load is a failed row, not a
@@ -78,7 +77,7 @@ The app ships no model: you download the `.litertlm` files and point the app at 
 | macOS | macOS 14 or newer on Apple silicon, Xcode, CocoaPods, and Rust ([rustup](https://rustup.rs)): `flutter_scene_rapier` has no prebuilt library for the x86_64 half of the universal app and builds it with `cargo` |
 | Windows | Windows 11, Visual Studio 2022 with "Desktop development with C++", Developer Mode on (Flutter plugins need symlinks), the Visual C++ Redistributable on machines that run the build |
 | NPU | Intel Core Ultra Series 3 (Panther Lake) with the Intel NPU driver |
-| Memory | measured on a 64 GB Panther Lake laptop, with the 12B loaded on all three processors at once; Act 2's 12B also ran on a 24 GB Mac. Act 4's 26B on the GPU peaked at 11.3 GB on a Mac mini and at a 20.2 GB working set on Panther Lake. Loading an NPU build writes its weights to `%TEMP%` first (about 13 GB for the 26B) |
+| Memory | measured on a 64 GB Panther Lake laptop, with the 12B loaded on all three processors at once; Act 2's 12B also ran on a 24 GB Mac. Act 4's 26B on the GPU peaked at an 11.3 GB memory footprint on a 64 GB Mac mini (32K window) and at a 20.2 GB working set on Panther Lake (16K window). Loading an NPU build writes its weights to `%TEMP%` first (about 13 GB for the 26B) |
 | Disk | the models (above), and the GPU caches LiteRT-LM writes on a model's first GPU load, up to the model's own size again (the 12B's are 6 GB) |
 | Network | the first build downloads the LiteRT-LM native libraries and Google's prebuilt LiteRT-LM (GitHub releases, SHA-256 checked) |
 | Optional | `ffmpeg` on the PATH (or `FFMPEG=…`) for recording Act 3 to video; [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) for watts on Windows |
@@ -122,7 +121,9 @@ The home screen lists the four acts. `ACT=1` to `4` opens one directly.
 
 The first GPU load of a model is slow: LiteRT-LM compiles its GPU programs and caches them, with the weights in GPU
 layout, in the app's support folder (`%APPDATA%\com.google.ai.edge.examples\desktop_demo` on Windows). Later loads
-take a second or two.
+take a second or two. The 26B's GPU file goes through Google's engine instead, which loaded it in 13 s on the Mac
+mini and 38 s on Panther Lake. Builds from before the move to `desktop_demo` kept their caches under
+`intel_npu_demo` (`com.google.ai.edge.examples.intelNpuDemo` on macOS); that folder can be deleted.
 
 ## Using the demos
 
@@ -226,6 +227,9 @@ including frames from runs the eyes drove themselves. The model card on Hugging 
 Intel Core Ultra X7 358H (Panther Lake, Arc B390, 64 GB), Windows 11, `flutter_edge_ai_litertlm` 1.20.1, profile
 builds in the desktop session.
 
+Rechecked on 1.23.0 (LiteRT-LM 0.20.1) on the same laptop: Act 2's 12B on the GPU took the transcript in 29.1 s and
+answered at 12.7 tok/s, and in Act 3 the commentator kept 54 % of its solo speed on the GPU and 94 % on the NPU.
+
 **Act 1**, Gemma 4 12B, all three engines loaded in one process (`MAX_TOKENS=4096`), the default prompt (70 tokens
 in, about 190 out), second sweep:
 
@@ -266,8 +270,8 @@ a Mac mini (M5 Pro, 64 GB, macOS 27):
 |---|---|---|---|---|---|---|
 | 26B A4B (Intel's build) | Panther Lake NPU | 13 of 13 | 4 of 4 | 14 | 5.7 min (load 20 s) | 17 tok/s |
 | 12B (Intel's build) | Panther Lake NPU | 9 of 9 | 4 of 4 | 12 | 6.7 min (load 15 s) | 13 tok/s |
-| 26B A4B (GPU file) | Panther Lake GPU (Arc B390) | 9 of 9 | 4 of 4 | 10 | 3.2 min (load 38 s) | 22 tok/s |
-| 26B A4B (GPU file) | M5 Pro GPU (Metal) | 8 of 8 | 4 of 4 | 9 | 1.7 min (load 13 s) | 46 tok/s |
+| 26B A4B (GPU file) | Panther Lake GPU (Arc B390), 16K window | 9 of 9 | 4 of 4 | 10 | 3.2 min (load 38 s) | 22 tok/s |
+| 26B A4B (GPU file) | M5 Pro GPU (Metal), 32K window | 8 of 8 | 4 of 4 | 9 | 1.7 min (load 13 s) | 46 tok/s |
 
 ## Configuration
 
@@ -361,7 +365,7 @@ repository. Gemma 4 12B, 26B A4B and E2B, EmbeddingGemma 2, and the LiteRT-LM co
 ([Gemma 4 licence](https://ai.google.dev/gemma/docs/gemma_4_license)); the fine-tuned eyes carry the licence on their
 model card. The Hugging Face repositories are not gated. The LiteRT-LM runtime and Google's prebuilt
 LiteRT-LM for the 26B's GPU file (both Apache-2.0) and, on Windows, Intel's OpenVINO NPU runtime are downloaded by
-`flutter_edge_ai_litertlm` at build time.
+`litertlm_dart` at build time.
 
 ## Tests
 
@@ -372,9 +376,10 @@ flutter test
 
 On macOS a host `flutter test` fails while `gpu_artisan` is on and the project's path is longer than 36 characters:
 Flutter rewrites each native library's install name to its absolute path, and Google's prebuilt LiteRT-LM has no
-room for it in its header (see the [litertlm_dart README](https://pub.dev/packages/litertlm_dart)). Flutter with
+room for it in its header: 64 free bytes fit a path to the project of up to 36 characters (see also the
+[litertlm_dart README](https://pub.dev/packages/litertlm_dart)). Flutter with
 [flutter/flutter#194802](https://github.com/flutter/flutter/pull/194802) keeps the library's install name instead;
-until a release has it, run the tests from a shorter path, with `gpu_artisan: false`, or on Linux, as CI does.
+until a release has it, run the tests from a shorter path or with `gpu_artisan: false`.
 
 The tests cover the world generator (chunk seams, winding, rivers, the trail's geometry, determinism), the day
 cycle, the commentator's situation block and per-phase statistics, the load calibrator and frame budget, transcript
@@ -386,6 +391,8 @@ loop. Anything that needs a model or a GPU is checked in headless runs (above).
 
 - **The NPU is Windows on Intel Core Ultra only**, and the NPU lane needs an NPU build of the model
   (`NPU_MODEL_PATH`). Intel's builds of the 12B and the 26B are for Panther Lake.
+- **On the 26B's GPU file, Google's engine** accepts only `auto` tool choice (Act 4 uses it), and a reply cut short
+  by the context window cannot be told from a complete one.
 - **Act 3 on Windows needs a desktop session.** Over ssh (session 0) nothing renders.
 - `DEMO_WINDOW`, `DEMO_ON_TOP` and `DEMO_NO_FOCUS` are macOS only; on Windows the window opens at 1280×720.
 - The app sandbox is off on macOS: it reads models and writes results wherever the configuration says, and starts

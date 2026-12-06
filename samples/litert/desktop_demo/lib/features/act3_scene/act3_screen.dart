@@ -46,7 +46,7 @@ class Act3Screen extends StatefulWidget {
 }
 
 class _Act3ScreenState extends State<Act3Screen> {
-  late final _catalog = BackendCatalog(npuBuild: widget.config.act3.npuModelPath != null);
+  BackendCatalog get _catalog => widget.config.catalog;
   final SceneEventLog _events = SceneEventLog();
   late final ArenaGame _game = ArenaGame(events: _events);
   late final FrameTimeProbe _probe = FrameTimeProbe(
@@ -109,6 +109,12 @@ class _Act3ScreenState extends State<Act3Screen> {
     final preloadErrors = <String, String>{};
     for (final (b, _) in plan) {
       if (b == 'off') continue;
+      final status = _catalog.status(DemoConfig.parseBackend(b));
+      if (!status.isAvailable) {
+        preloadErrors[b] = 'not available here: ${status.reason}';
+        _log('ACT3_PRELOAD $b SKIPPED: ${preloadErrors[b]}');
+        continue;
+      }
       try {
         await _narrator.preload(DemoConfig.parseBackend(b));
         _log('ACT3_PRELOAD $b ok ${_narrator.loadMs}');
@@ -350,12 +356,15 @@ class _Controls extends StatelessWidget {
                   onSelected: (_) => narrator.stop(),
                 ),
                 for (final b in PreferredBackend.values)
-                  ChoiceChip(
-                    label: Text(backendLabel(b)),
-                    selected: narrator.backend == b && narrator.state != NarratorState.off,
-                    onSelected: catalog.status(b).isAvailable && narrator.state != NarratorState.loading
-                        ? (_) => narrator.switchTo(b)
-                        : null,
+                  Tooltip(
+                    message: catalog.status(b).reason ?? '',
+                    child: ChoiceChip(
+                      label: Text(backendLabel(b)),
+                      selected: narrator.backend == b && narrator.state != NarratorState.off,
+                      onSelected: catalog.status(b).isAvailable && narrator.state != NarratorState.loading
+                          ? (_) => narrator.switchTo(b)
+                          : null,
+                    ),
                   ),
               ]),
               const SizedBox(height: 8),

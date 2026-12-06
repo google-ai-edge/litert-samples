@@ -19,6 +19,7 @@ import 'dart:io';
 
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 
+import '../core/engines/backend_catalog.dart';
 import '../core/engines/engine_pool.dart';
 import '../core/power/power_source.dart';
 import '../core/world/time_of_day.dart';
@@ -27,8 +28,8 @@ import '../core/world/time_of_day.dart';
 /// which context window, which backends to sweep, and whether to run the
 /// comparison unattended (for headless verification via `flutter run`).
 ///
-/// All values come from `--dart-define` so the same binary serves the macOS
-/// dev machine and the Windows demo laptop.
+/// Values come from `--dart-define`; a JSON file named in `DEMO_CONFIG`
+/// overrides them at run time, so one build serves many runs.
 class DemoConfig {
   const DemoConfig({
     required this.modelPath,
@@ -50,6 +51,7 @@ class DemoConfig {
     required this.powerFile,
     required this.powerMode,
     this.npuModelPath,
+    this.catalog = const BackendCatalog(),
     this.errors = const [],
   });
 
@@ -66,7 +68,8 @@ class DemoConfig {
 
   /// [runtime] is the parsed `DEMO_CONFIG` object and the error reading it
   /// produced, if any. Separate from [DemoConfig.fromEnvironment] for tests.
-  factory DemoConfig.fromOverrides((Map<String, Object?>, String?) runtime) {
+  /// [macOS] stands in for the host check in tests (see [BackendCatalog]).
+  factory DemoConfig.fromOverrides((Map<String, Object?>, String?) runtime, {bool? macOS}) {
     final k = _Keys(runtime);
 
     final modelPath = k.str('MODEL_PATH', const String.fromEnvironment('MODEL_PATH'));
@@ -103,7 +106,17 @@ class DemoConfig {
     var npuModel = k.str('NPU_MODEL_PATH', const String.fromEnvironment('NPU_MODEL_PATH'));
     if (npuModel.isEmpty) npuModel = k.str('ACT3_NPU_MODEL_PATH', const String.fromEnvironment('ACT3_NPU_MODEL_PATH'));
     if (npuModel.isNotEmpty && !File(npuModel).existsSync()) k.errors.add('NPU_MODEL_PATH: no file at $npuModel');
-    final backends = backendsSet.isNotEmpty ? backendsSet : (npuModel.isNotEmpty ? 'cpu,gpu,npu' : 'cpu,gpu');
+    final catalog = BackendCatalog(npuBuild: npuModel.isNotEmpty, macOS: macOS);
+    final backends = <PreferredBackend>[
+      if (backendsSet.trim().isEmpty) ...[
+        PreferredBackend.cpu,
+        PreferredBackend.gpu,
+        if (catalog.status(PreferredBackend.npu).isAvailable) PreferredBackend.npu,
+      ] else
+        for (final b in backendsSet.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty))
+          k.backend('BACKENDS', b),
+    ];
+    if (backends.isEmpty) k.errors.add('BACKENDS: names no backend (expected cpu|gpu|npu, comma-separated)');
     final recordPath = k.str('ACT3_RECORD', const String.fromEnvironment('ACT3_RECORD'));
     final eyesModel = k.str('ACT3_EYES_MODEL', const String.fromEnvironment('ACT3_EYES_MODEL'));
     if (eyesModel.isNotEmpty && !File(eyesModel).existsSync()) k.errors.add('ACT3_EYES_MODEL: no file at $eyesModel');
@@ -138,6 +151,11 @@ class DemoConfig {
           k.fail('ACT3_TIME_OF_DAY', dayStart, 'expected ${DayPhase.values.map((p) => p.name).join('|')}', DayPhase.day),
     );
 
+    // Like ACT2_MODEL_PATH for Act 2: an NPU lane needs an NPU build.
+    if (npuModel.isEmpty && (backends.contains(PreferredBackend.npu) || act3.narratorPlan.any((p) => p.$1 == 'npu'))) {
+      k.errors.add('NPU_MODEL_PATH: required when BACKENDS or ACT3_NARRATOR_PLAN names npu (an NPU build)');
+    }
+
     final act4 = Act4Spec._parse(k);
 
     final powerFile = k.str('POWER_FILE', const String.fromEnvironment('POWER_FILE'));
@@ -162,10 +180,8 @@ class DemoConfig {
           k.fail('POWER_MODE', powerModeRaw, 'expected auto|watts|utilization', PowerMode.auto),
       modelPath: modelPath,
       maxTokens: maxTokens,
-      backends: [
-        for (final b in backends.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty))
-          k.backend('BACKENDS', b),
-      ],
+      backends: backends,
+      catalog: catalog,
       prompt: promptText,
       warmup: warmup,
       autorun: autorun,
@@ -212,6 +228,9 @@ class DemoConfig {
 
   /// Backends to sweep, in order. Runs are always sequential.
   final List<PreferredBackend> backends;
+
+  /// What this machine and configuration can run; Acts 1 and 3 ask it.
+  final BackendCatalog catalog;
 
   /// The measured prompt. Long enough that prefill is visible.
   final String prompt;
@@ -294,7 +313,8 @@ class DemoConfig {
       };
 }
 
-/// Act 2 runs a different (larger) model than Acts 1/3 and never on NPU.
+/// Act 2's long-context engine: its own file, backend and window; on the NPU
+/// an NPU build (`ACT2_MODEL_PATH`).
 class Act2Spec {
   const Act2Spec({
     required String modelPath,
@@ -426,8 +446,7 @@ class Act3Spec {
   /// best reading under load.
   final bool baseline;
 
-  /// `runner` (Dash on a generated trail) or `arena` (the original crate box,
-  /// kept as a fallback until the runner is verified on the Windows box).
+  /// `runner` (Dash on a generated trail) or `arena` (the original crate box).
   final String scene;
   bool get isRunner => scene != 'arena';
 
@@ -442,7 +461,7 @@ class Act3Spec {
   final double pilotMissRate;
 
   /// NPU-compiled bundle for the narrator's NPU row (Intel's Panther Lake
-  /// build of Gemma 4 12B). Null = same file as the other backends.
+  /// build of Gemma 4 12B). Null = no NPU lane in Act 3.
   final String? npuModelPath;
 
   final int bodyCount;

@@ -13,7 +13,7 @@
 # limitations under the License.
 
 name: desktop_demo
-description: "Gemma on the CPU, GPU and NPU from Flutter desktop: a backend benchmark, long context, and a 3D scene narrated live by the model."
+description: "Gemma 4 on the CPU, GPU and NPU from Flutter desktop: a backend benchmark, long context, a 3D scene narrated live by the model, and a meeting agent."
 publish_to: 'none'
 version: 1.0.0+1
 

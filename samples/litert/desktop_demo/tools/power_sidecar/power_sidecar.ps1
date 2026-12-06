@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Power / utilisation sidecar for the NPU demo (Windows).
+# Power / utilisation sidecar for the desktop demo (Windows).
 #
 # Writes ONE JSON object per second to $Out (atomic rename); the Flutter app
 # polls it (POWER_FILE). Two sources, always both:

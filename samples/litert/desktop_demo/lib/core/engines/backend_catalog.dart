@@ -39,9 +39,14 @@ class BackendStatus {
 
 class BackendCatalog {
   /// [npuBuild]: `NPU_MODEL_PATH` is set. A standard file does not load on an NPU.
-  const BackendCatalog({this.npuBuild = false});
+  const BackendCatalog({this.npuBuild = false, this.macOS});
 
   final bool npuBuild;
+
+  /// Stands in for the host check in tests; null asks the host.
+  final bool? macOS;
+
+  bool get _onMacOS => macOS ?? Platform.isMacOS;
 
   BackendStatus status(PreferredBackend backend) {
     switch (backend) {
@@ -52,7 +57,7 @@ class BackendCatalog {
           availability: BackendAvailability.available,
         );
       case PreferredBackend.npu:
-        if (Platform.isMacOS) {
+        if (_onMacOS) {
           return BackendStatus(
             backend: backend,
             availability: BackendAvailability.unavailable,
@@ -66,11 +71,7 @@ class BackendCatalog {
             reason: 'needs an NPU build (NPU_MODEL_PATH)',
           );
         }
-        return BackendStatus(
-          backend: backend,
-          availability: BackendAvailability.available,
-          reason: 'check activeBackend',
-        );
+        return BackendStatus(backend: backend, availability: BackendAvailability.available);
     }
   }
 }

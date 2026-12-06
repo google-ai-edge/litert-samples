@@ -20,7 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:desktop_demo/app/demo_config.dart';
 import 'package:desktop_demo/core/power/power_source.dart';
 
-DemoConfig parse(Map<String, Object?> o, [String? readError]) => DemoConfig.fromOverrides((o, readError));
+DemoConfig parse(Map<String, Object?> o, [String? readError]) => DemoConfig.fromOverrides((o, readError), macOS: false);
 
 void main() {
   group('DemoConfig', () {
@@ -152,6 +152,46 @@ void main() {
     test('a run that exits by itself is headless', () {
       expect(parse({'AUTORUN_EXIT': true}).headless, isTrue);
       expect(parse({}).headless, isFalse);
+    });
+
+    test('BACKENDS: cpu,gpu by default, and npu only with an NPU build', () {
+      const cpuGpu = [PreferredBackend.cpu, PreferredBackend.gpu];
+      final none = parse({});
+      expect(none.backends, cpuGpu);
+      expect(none.npuModelPath, isNull);
+      expect(none.catalog.npuBuild, isFalse);
+
+      final npu = _anyFile('npu.litertlm');
+      final built = parse({'NPU_MODEL_PATH': npu});
+      expect(built.errors, isEmpty);
+      expect(built.backends, [...cpuGpu, PreferredBackend.npu]);
+      expect(built.catalog.npuBuild, isTrue);
+      expect(built.modelPathFor(PreferredBackend.npu), npu);
+      expect(built.act3.npuModelPath, npu);
+      // The older name still turns the lane on.
+      expect(parse({'ACT3_NPU_MODEL_PATH': npu}).backends.last, PreferredBackend.npu);
+      // macOS has no NPU lane, even with a build configured.
+      expect(DemoConfig.fromOverrides(({'NPU_MODEL_PATH': npu}, null), macOS: true).backends, cpuGpu);
+      // A blank value counts as unset.
+      expect(parse({'BACKENDS': '  '}).backends, cpuGpu);
+    });
+
+    test('BACKENDS: an explicit list wins, and npu in it needs an NPU build', () {
+      final npu = _anyFile('npu.litertlm');
+      expect(parse({'BACKENDS': 'gpu', 'NPU_MODEL_PATH': npu}).backends, [PreferredBackend.gpu]);
+      expect(parse({'BACKENDS': 'npu,cpu', 'NPU_MODEL_PATH': npu}).errors, isEmpty);
+
+      final noBuild = parse({'BACKENDS': 'cpu,npu'});
+      expect(noBuild.errors.single, startsWith('NPU_MODEL_PATH: required'));
+      final plan = parse({'ACT3_NARRATOR_PLAN': 'off:10,npu:20'});
+      expect(plan.errors.single, startsWith('NPU_MODEL_PATH: required'));
+      expect(parse({'BACKENDS': ','}).errors.single, startsWith('BACKENDS:'));
+    });
+
+    test('the example with NPU_MODEL_PATH emptied, as on a Mac, has no NPU lane', () {
+      final example = jsonDecode(File('config.json.example').readAsStringSync()) as Map<String, Object?>;
+      final c = parse({...example, 'NPU_MODEL_PATH': ''});
+      expect(c.backends, isNot(contains(PreferredBackend.npu)));
     });
 
     test('config.json.example parses, and only its placeholder paths are missing', () {

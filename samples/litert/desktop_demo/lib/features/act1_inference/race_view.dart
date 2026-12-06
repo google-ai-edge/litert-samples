@@ -202,7 +202,7 @@ class _StatusChip extends StatelessWidget {
             BenchmarkRunStatus.generating => ('generating', Colors.blue),
             BenchmarkRunStatus.ok => ('done', Colors.green),
             BenchmarkRunStatus.failed => ('failed', Colors.red),
-            BenchmarkRunStatus.unavailable => ('not on this machine', Colors.grey),
+            BenchmarkRunStatus.unavailable => ('not available', Colors.grey),
           };
     return Tooltip(
       message: r?.error?.split('\n').first ?? r?.reason ?? '',
