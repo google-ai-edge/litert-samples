@@ -370,6 +370,12 @@ flutter analyze
 flutter test
 ```
 
+On macOS a host `flutter test` fails while `gpu_artisan` is on and the project's path is longer than 36 characters:
+Flutter rewrites each native library's install name to its absolute path, and Google's prebuilt LiteRT-LM has no
+room for it in its header (see the [litertlm_dart README](https://pub.dev/packages/litertlm_dart)). Flutter with
+[flutter/flutter#194802](https://github.com/flutter/flutter/pull/194802) keeps the library's install name instead;
+until a release has it, run the tests from a shorter path, with `gpu_artisan: false`, or on Linux, as CI does.
+
 The tests cover the world generator (chunk seams, winding, rivers, the trail's geometry, determinism), the day
 cycle, the commentator's situation block and per-phase statistics, the load calibrator and frame budget, transcript
 citations and the configuration parser. Act 4: reading a transcript, the workspace and its errors, the checklist
