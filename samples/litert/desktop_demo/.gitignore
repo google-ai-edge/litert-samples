@@ -67,6 +67,10 @@ config.json
 # Coverage / profiling output
 *.profraw
 
+# The Xcode workspaces the repository's .gitignore leaves out: `flutter build macos` needs them
+!/macos/Runner.xcworkspace
+!/macos/Runner.xcodeproj/project.xcworkspace
+
 # Platforms this sample does not ship
 /ios/
 /android/
