@@ -70,7 +70,6 @@ config.json
 # Platforms this sample does not ship
 /ios/
 /android/
-/linux/
 /web/
 
 # Models and the caches LiteRT-LM writes next to them (~0.4 GB each)
