@@ -27,7 +27,7 @@ const kAppVersion = '1.0.0+1';
 /// fails that test until this map is updated).
 const kPackageVersions = {
   'flutter_edge_ai': '2.8.0',
-  'flutter_edge_ai_litertlm': '1.22.2',
+  'flutter_edge_ai_litertlm': '1.23.1',
   'flutter_litert': '4.3.0',
 };
 
