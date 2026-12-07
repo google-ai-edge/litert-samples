@@ -3,7 +3,8 @@
 Building an on-device AI app (Gemma, speech, RAG, a camera model) with LiteRT or LiteRT-LM:
 
 - **Phones, desktops and boards, or more than one platform** — one Flutter app in Dart. Start from
-  [`samples/litert/flutter`](samples/litert/flutter) and the [`litert-flutter-app`](skills/flutter/litert-flutter-app/SKILL.md)
+  [`samples/litert/flutter`](samples/litert/flutter) (for Gemma 4 12B and 26B on a desktop,
+  [`samples/litert/desktop_demo`](samples/litert/desktop_demo)) and the [`litert-flutter-app`](skills/flutter/litert-flutter-app/SKILL.md)
   skill. Do not port the Kotlin or Swift samples to each platform behind MethodChannels.
 - **An Android-only app (Kotlin), or an existing native Android project that is not a Flutter app** —
   [`skills/android`](skills/android) and the Kotlin samples.

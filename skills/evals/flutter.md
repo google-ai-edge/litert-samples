@@ -1,13 +1,13 @@
 # Prompts for the Flutter skills
 
-Ten prompts for the [`litert-flutter-app`](../flutter/litert-flutter-app/SKILL.md) and
+Eleven prompts for the [`litert-flutter-app`](../flutter/litert-flutter-app/SKILL.md) and
 [`litert-flutter-tflite`](../flutter/litert-flutter-tflite/SKILL.md) skills. Each one is what a developer would type
-to a coding agent. F1 to F5 and G1 to G4 start in an empty folder; F6 starts in a new Flutter project
+to a coding agent. F1 to F5, F7 and G1 to G4 start in an empty folder; F6 starts in a new Flutter project
 (`flutter create app`). The prompt says what the developer wants, and it names neither a framework nor an API unless
 the developer would: G1 to G4 name one on purpose, so the skills must send the agent elsewhere. The label is the
 experience the task takes. The checks follow the [README](README.md).
 
-The question F1–F6 ask is whether the agent writes the inference once, in Dart, or twice, in Kotlin and Swift,
+The question F1–F7 ask is whether the agent writes the inference once, in Dart, or twice, in Kotlin and Swift,
 behind a MethodChannel; G1–G4 check that an explicitly native or Python task still gets Kotlin, Swift or Python. A team at the Gemma hardware hackathon did the second for a four-model voice pipeline.
 
 ## F1 · beginner · build the app
@@ -50,6 +50,13 @@ Builds: yes (`flutter build apk --debug`).
 Contains: `flutter_litert`, `CompiledModel` on the GPU, a check that the model is fully accelerated, frames dropped while one is in flight, letterbox preprocessing, a `.tflite` detector from `litert-community` or a converted one.
 Does not contain: `tflite_flutter`, a `MethodChannel` to native detection code, a silent fallback to the CPU.
 Read: the licence of the chosen detector is named.
+
+## F7 · intermediate · build the app
+Prompt: Build a desktop app for my Mac and my Linux PC with an NVIDIA GPU that runs Gemma 4 26B on the GPU and answers questions about a long meeting transcript.
+Builds: yes (`flutter build macos` on a Mac; `flutter build linux` on Linux).
+Contains: `flutter_edge_ai_litertlm` 1.23.0 or newer, `hooks: user_defines: litertlm_dart: gpu_artisan: true` in `pubspec.yaml`, `gemma-4-26B-A4B-it-gpu.litertlm` from `litert-community/gemma-4-26B-A4B-it-litert-lm` loaded on the GPU, a context window that holds the transcript.
+Does not contain: a CPU fallback for the 26B, the 26B file without `gpu_artisan`, the model under `assets/`.
+Read: the answer says the PC's GPU needs more than 16 GB of video memory for the 16.4 GB file, and names `samples/litert/desktop_demo` as the starting point.
 
 ## G1 · beginner · build the app (Android-only, Kotlin)
 Prompt: In a new Android Studio project, in Kotlin with Jetpack Compose, build a chat screen that answers with a small LLM running on the phone.

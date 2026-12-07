@@ -40,7 +40,8 @@ In a terminal, `gh` asks which agent to install for; otherwise add `--agent <id>
 ## Flutter and Dart skills (for app developers' agents)
 
 One Dart codebase for Android, iOS, macOS, Windows and Linux, boards included. The reference app is
-[`samples/litert/flutter`](../samples/litert/flutter).
+[`samples/litert/flutter`](../samples/litert/flutter); for Gemma 4 12B and 26B on a desktop,
+[`samples/litert/desktop_demo`](../samples/litert/desktop_demo).
 
 * [`flutter/litert-flutter-app/`](flutter/litert-flutter-app/) — Plan and start an app that runs Gemma or another LLM, speech, a local knowledge base or a camera model on the device with LiteRT and LiteRT-LM: choosing the stack (Dart unless the task is an Android-only app (Kotlin) or an iOS- or macOS-only app (Swift), an existing native project that is not a Flutter app, or explicitly Python), the `flutter_edge_ai` packages or `litertlm_dart` alone, starting from the reference app, and the setup per platform (Android, iPhone, Mac, Linux, Raspberry Pi 5, Jetson Orin, Qualcomm boards, Intel NPU PCs).
 * [`flutter/litert-flutter-tflite/`](flutter/litert-flutter-tflite/) — Run a `.tflite` model (detector, classifier, segmenter) from Dart with `flutter_litert` on the GPU or the CPU, next to a LiteRT-LM chat model in the same app.

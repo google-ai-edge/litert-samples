@@ -53,7 +53,7 @@ Each prompt's Builds, Contains, Does not contain and Read lines are the checks a
 
 ## Flutter prompts
 
-Ten more prompts, for the Flutter skills ([`litert-flutter-app`](../flutter/litert-flutter-app/SKILL.md), [`litert-flutter-tflite`](../flutter/litert-flutter-tflite/SKILL.md)), start in an empty folder instead of the Android template and check one more thing: that the agent writes the inference once in Dart rather than in Kotlin and Swift behind a MethodChannel. They are in [flutter.md](flutter.md).
+Eleven more prompts, for the Flutter skills ([`litert-flutter-app`](../flutter/litert-flutter-app/SKILL.md), [`litert-flutter-tflite`](../flutter/litert-flutter-tflite/SKILL.md)), start in an empty folder instead of the Android template and check one more thing: that the agent writes the inference once in Dart rather than in Kotlin and Swift behind a MethodChannel. They are in [flutter.md](flutter.md).
 
 ## Tested on
 

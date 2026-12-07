@@ -35,8 +35,9 @@ All paths below are relative to this skill's directory.
 | [references/jetson-orin.md](references/jetson-orin.md) | NVIDIA Jetson Orin: JetPack 6, the NVIDIA Vulkan driver |
 | [references/qualcomm-linux.md](references/qualcomm-linux.md) | Qualcomm Linux boards such as the Arduino VENTUNO Q: the board's NPU build, FastRPC |
 | [references/windows-intel.md](references/windows-intel.md) | Windows on Intel Core Ultra: Visual Studio, the NPU dispatch, per-family NPU files |
+| [references/desktop-large-models.md](references/desktop-large-models.md) | Gemma 4 12B and 26B A4B on a desktop: the files, `gpu_artisan` for the 26B on the GPU, memory, several engines, a 3D scene beside the model |
 | [references/sample-map.md](references/sample-map.md) | Each capability and the file of the reference app that implements it |
-| [assets/versions.json](assets/versions.json) | The package versions this skill was checked with (minimums), and `litertlm_dart`'s bounded constraint |
+| [assets/versions.json](assets/versions.json) | The package versions this skill was checked with (minimums) |
 
 ## Step 0 – Choose the stack
 
@@ -87,12 +88,10 @@ runs there and stays portable. Work inside an existing sample or project keeps t
   cd litert-samples && git sparse-checkout set samples/litert/flutter samples/platforms
   cd samples/litert/flutter && tool/fetch_models.sh && flutter pub get
   ```
-- **`litertlm_dart` used alone:** use the bounded constraint from `constraints` in `assets/versions.json` (its README
-  asks for one: a later 0.x release follows a newer LiteRT-LM and may change the Dart API); `dart pub add
-  litertlm_dart` alone writes a caret that takes those releases.
+- **`litertlm_dart` used alone:** `^0.20.1+1`, as `dart pub add litertlm_dart` writes it: no 0.20.x release breaks
+  the Dart API. Bound it at `<0.20.2` only to stay on LiteRT-LM 0.20.1.
 - **Check the versions:** compare the app's `pubspec.lock` with `floors` in `assets/versions.json`; a package below its
-  floor needs `flutter pub upgrade`, or a constraint in `pubspec.yaml` raised to the floor if the caret cannot reach it
-  (keep `litertlm_dart`'s bounded constraint; `--major-versions` lifts it).
+  floor needs `flutter pub upgrade`, or a constraint in `pubspec.yaml` raised to the floor if the caret cannot reach it.
 
 ## Step 3 – Read the package skills
 
@@ -127,6 +126,7 @@ pub.dev), including its Setup section for the platform entries.
 ## Public references
 
 - Reference app: https://github.com/google-ai-edge/litert-samples/tree/main/samples/litert/flutter
+- Gemma 4 12B and 26B on a desktop: https://github.com/google-ai-edge/litert-samples/tree/main/samples/litert/desktop_demo
 - Platform guides: https://github.com/google-ai-edge/litert-samples/tree/main/samples/platforms
 - LiteRT-LM in Flutter, Google's page: https://ai.google.dev/edge/litert-lm/flutter
 - Packages: https://pub.dev/packages/flutter_edge_ai, https://pub.dev/packages/litertlm_dart,
