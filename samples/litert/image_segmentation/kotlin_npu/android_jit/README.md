@@ -82,10 +82,6 @@ Currently, the following devices are supported:
 | Mediatek | MT6989    |  S+             | Mediatek_MT6989  |
 | Mediatek | MT6991    |  S+             | Mediatek_MT6991  |
 | Mediatek | MT6993    |  S+             | Mediatek_MT6993  |
-| Google   | Tensor G3 |  16+            | Google_Tensor_G3 |
-| Google   | Tensor G4 |  16+            | Google_Tensor_G4 |
-| Google   | Tensor G5 |  16+            | Google_Tensor_G5 |
-| Google   | Tensor G6 |  16+            | Google_Tensor_G6 |
 
 ### Intel NPU runtime libraries
 
