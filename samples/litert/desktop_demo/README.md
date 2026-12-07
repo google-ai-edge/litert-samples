@@ -73,7 +73,7 @@ The app ships no model: you download the `.litertlm` files and point the app at 
 
 | | |
 |---|---|
-| Flutter | 3.47.1 or newer, stable channel ([fvm](https://fvm.app) works). `flutter_scene` needs 3.47.0; Flutter GPU on Windows needs 3.47.1 |
+| Flutter | 3.47.1 or newer, stable channel ([fvm](https://fvm.app) works). `flutter_scene` needs 3.47.0; Flutter GPU on Windows and Linux needs 3.47.1 |
 | macOS | macOS 14 or newer on Apple silicon, Xcode, CocoaPods, and Rust ([rustup](https://rustup.rs)): `flutter_scene_rapier` has no prebuilt library for the x86_64 half of the universal app and builds it with `cargo` |
 | Linux | x64 or arm64, Ubuntu 22.04 or newer, the packages below; for the GPU a Vulkan driver (NVIDIA's own for an NVIDIA GPU, `mesa-vulkan-drivers` for a Mesa GPU) |
 | Windows | Windows 11, Visual Studio 2022 with "Desktop development with C++", Developer Mode on (Flutter plugins need symlinks), the Visual C++ Redistributable on machines that run the build |
@@ -96,9 +96,9 @@ On Linux, install the build packages first:
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libvulkan1
 ```
 
-The example is for a Panther Lake laptop. On a Mac or Linux, leave `NPU_MODEL_PATH` empty, set `ACT2_BACKEND` to `gpu`
-with `ACT2_MODEL_PATH` at `gemma-4-12B-it.litertlm`, `ACT2_MAX_TOKENS` at 16384 and `ACT2_CONTRAST_MODEL_PATH` at
-`gemma-4-E2B-it.litertlm`, and list the 26B's GPU file in `ACT4_MODELS` with `"backend": "gpu"`.
+The example is for a Panther Lake laptop. On a Mac or Linux, leave `NPU_MODEL_PATH` empty, set `ACT2_BACKEND` to
+`gpu` with `ACT2_MODEL_PATH` at `gemma-4-12B-it.litertlm`, `ACT2_MAX_TOKENS` at 16384 and `ACT2_CONTRAST_MODEL_PATH`
+at `gemma-4-E2B-it.litertlm`, and list the 26B's GPU file in `ACT4_MODELS` with `"backend": "gpu"`.
 
 Download the models from the links above (no login needed), for example with the Hugging Face CLI:
 
@@ -108,7 +108,7 @@ hf download litert-community/gemma-4-12B-it-litert-lm gemma4-12B-it-Intel_PTL_NP
 hf download litert-community/gemma-4-26B-A4B-it-litert-lm gemma4-26B-A4B-it-Intel_PTL_NPU.litertlm --local-dir ~/models   # Act 4
 hf download litert-community/gemma-4-26B-A4B-it-litert-lm gemma-4-26B-A4B-it-gpu.litertlm --local-dir ~/models   # Act 4 on a GPU
 hf download litert-community/gemma-4-E2B-it-litert-lm gemma-4-E2B-it_intel_PTL.litertlm --local-dir ~/models   # Act 2's mobile model
-hf download litert-community/gemma-4-E2B-it-litert-lm gemma-4-E2B-it.litertlm --local-dir ~/models   # the same, on a Mac
+hf download litert-community/gemma-4-E2B-it-litert-lm gemma-4-E2B-it.litertlm --local-dir ~/models   # the same, on a CPU or a GPU
 ```
 
 `config.json` is gitignored. Every setting has a default except `MODEL_PATH` (and, with Act 2 on the NPU,
@@ -199,7 +199,7 @@ answer, so the boxes are what is turned into vectors at that moment, and counts 
   GPU. Google's own is in
   [litert-community/embeddinggemma-2-text-vision-440m-litert-lm](https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm),
   `…_Intel_PTL.litertlm` for the NPU. The app gives images 70 vision tokens, the budget all of them were tuned and
-  measured at. An NPU build runs only on the NPU, so on a Mac set `ACT3_EYES_BACKEND` to `gpu` or `cpu` with
+  measured at. An NPU build runs only on the NPU, so on a Mac or Linux set `ACT3_EYES_BACKEND` to `gpu` or `cpu` with
   `eg2-440m-dash-eyes.litertlm`.
 - **The deciders.** For the two Panther Lake files on the NPU, the fine-tune and Google's, the app loads the ones
   in `assets/eyes/deciders/`, fitted on thousands of frames (a decider is bound to its model file's name and size, so
@@ -339,9 +339,9 @@ These environment variables (macOS only) keep it honest: `DEMO_WINDOW=1600x1000`
 what you type elsewhere lands in Act 3 as presenter keys).
 
 **Recording Act 3.** `ACT3_RECORD=/path/run.mp4` films the stage from inside the app through ffmpeg (H.264:
-VideoToolbox on macOS; Media Foundation on Windows, not yet tried there), at `ACT3_RECORD_FPS` (30). If ffmpeg is
-missing or fails, the act carries on and the log says `ACT3_RECORD_FAILED`. `ACT3_RECORD_SCALE=2` keeps a Retina
-frame as drawn: `DEMO_WINDOW=1280x720` gives 2560×1440. The read-back costs GPU time, so a recorded run is for
+VideoToolbox on macOS, libx264 on Linux; Media Foundation on Windows, not yet tried there), at `ACT3_RECORD_FPS`
+(30). If ffmpeg is missing or fails, the act carries on and the log says `ACT3_RECORD_FAILED`. `ACT3_RECORD_SCALE=2`
+keeps a Retina frame as drawn: `DEMO_WINDOW=1280x720` gives 2560×1440. The read-back costs GPU time, so a recorded run is for
 showing, not measuring; with the GPU commentator add `ACT3_RENDER_SCALE=0.75`, or the densest forest repeats frames.
 
 **Power and load on Windows.** [`tools/power_sidecar/power_sidecar.ps1`](tools/power_sidecar/power_sidecar.ps1)
