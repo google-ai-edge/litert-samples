@@ -79,8 +79,6 @@ Check a bundle by its replies, not by its hash.
 
 ## Check a bundle on a phone
 
-These steps have not been run with a bundle from this folder yet.
-
 As in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone), with `--vision_backend=npu` and the test images: `reference` writes `WORK/prompts/<name>.txt` for the three images, with `[image:test_images/<file>]` in front of the question, and for the text recipe's two prompts.
 
 ```bash
@@ -124,8 +122,10 @@ The decoder, its metadata and its template are the text recipe's ([what it chang
   - The NPU export and embedder stages give the four hashes above.
   - `reference`: all five prompts end with the stop id; the reply to the 4 x 4 grid reads all 16 numbers. `parity`: for the three images and the arithmetic prompt the 32 greedy tokens equal those of the float32 checkpoint in PyTorch, and the first step's logits correlate at 0.9988 to 0.9998.
   - The CPU bundle through `litert-lm run` of the `litert-lm` 0.20.1 wheel on the CPU (`--attachment` for the image, `--vision-backend cpu`): `compare` finds 4 of 5 replies equal to `reference.json`; the passage reply differs at a step where the reference's two best tokens are 0.231 apart.
+- LFM2.5-VL-450M on Linux x86_64, from that export: the Tensor G6 and SM8850 compile stages put every operator of the decoder and the vision encoder on the NPU, and the bundle stage reads both bundles back section by section.
+- Both bundles by the steps above, with `litert_lm_advanced_main` of stock LiteRT-LM (main at `aec2e807`, built for `android_arm64`): on a Pixel 11 Pro (Tensor G6, LiteRT 2.4.0's `libLiteRtDispatch_GoogleTensor.so`) and on a Galaxy S26 Ultra (SM8850, LiteRT's Qualcomm dispatch library with the QNN HTP libraries), `compare` finds all five replies equal to `reference.json` (5 of 5 on each phone).
 
-Not run from this folder yet: the other four checkpoints, the Tensor G6 and SM8850 compiles, the bundle stage, and any bundle on a phone.
+Not run from this folder yet: the other four checkpoints.
 
 ## Files
 
