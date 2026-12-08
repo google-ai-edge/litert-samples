@@ -210,7 +210,7 @@ def reference(args) -> int:
   for name, ids, pixels, phone_prompt in _cases(ex, images):
     (args.work / "prompts" / f"{name}.txt").write_text(phone_prompt)
     out, gaps, _ = _generate(ex, ids, pixels)
-    reply = [i for i in out if i != ex.eos]
+    reply = [i for i in out if i not in ex.stop_ids]
     refs[name] = {
         "context_ids": len(ids),
         "ids": out,
@@ -224,7 +224,7 @@ def reference(args) -> int:
     }
     print(
         f"{name}: {len(ids)} prompt ids, {len(out)} tokens,"
-        f" {'ends with stop id' if out[-1] == ex.eos else 'no stop id'},"
+        f" {'ends with stop id' if out[-1] in ex.stop_ids else 'no stop id'},"
         f" {sum(g < 0.3 for g in gaps)} steps < 0.3 (min {min(gaps)})",
         flush=True,
     )
@@ -261,7 +261,7 @@ def parity(args) -> int:
       r = float(np.corrcoef(pt_logits, tfl_logits)[0, 1])
       past = pt_out.past_key_values
       pt_ids = [int(np.argmax(pt_logits))]
-      while len(pt_ids) < 32 and pt_ids[-1] != ex.eos:
+      while len(pt_ids) < 32 and pt_ids[-1] not in ex.stop_ids:
         o = pt_model(input_ids=torch.tensor([[pt_ids[-1]]]),
                      past_key_values=past, use_cache=True)
         past = o.past_key_values
