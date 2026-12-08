@@ -62,13 +62,11 @@ Check a bundle by its replies, not by its hash.
 
 ## Check a bundle on a compatible Tensor G6 device
 
-These steps have not been run yet, neither with a bundle from this recipe nor with stock LiteRT-LM.
-
-You need LiteRT-LM's `litert_lm_advanced_main` built for Android arm64 (`bazel build --config=android_arm64 //runtime/engine:litert_lm_advanced_main`, as LiteRT-LM's build guide describes) with `libGemmaModelConstraintProvider.so` from LiteRT-LM's `prebuilt/android_arm64/`, and LiteRT 2.4.0's dispatch library for Google Tensor, [`libLiteRtDispatch_GoogleTensor.so`](https://storage.googleapis.com/litert/binaries/2.4.0/android_arm64/libLiteRtDispatch_GoogleTensor.so). The bundle turns on the NPU executor's handwritten sampler, masks and cache update itself, so the command line needs no NPU flag.
+You need LiteRT-LM's `litert_lm_advanced_main` built for Android arm64 (`bazel build --config=android_arm64 //runtime/engine:litert_lm_advanced_main`, as LiteRT-LM's build guide describes) and LiteRT 2.4.0's dispatch library for Google Tensor, [`libLiteRtDispatch_GoogleTensor.so`](https://storage.googleapis.com/litert/binaries/2.4.0/android_arm64/libLiteRtDispatch_GoogleTensor.so). If `readelf -d litert_lm_advanced_main` lists `libGemmaModelConstraintProvider.so`, as builds before LiteRT-LM made LLGuidance the default constraint provider do, push that file from LiteRT-LM's `prebuilt/android_arm64/` too. The bundle turns on the NPU executor's handwritten sampler, masks and cache update itself, so the command line needs no NPU flag.
 
 ```bash
 adb shell mkdir -p /data/local/tmp/lfm3
-adb push litert_lm_advanced_main libGemmaModelConstraintProvider.so libLiteRtDispatch_GoogleTensor.so \
+adb push litert_lm_advanced_main libLiteRtDispatch_GoogleTensor.so \
     out_g6/LFM3-1.7B_Google_Tensor_G6.litertlm prompts /data/local/tmp/lfm3/
 mkdir -p replies
 for p in arithmetic passage; do
@@ -79,7 +77,7 @@ done
 python verify_lfm3_1_7b_g6.py compare --work out_g6 --replies replies
 ```
 
-`compare` takes the CLI's `[thought]` markers out of each reply and compares it with the CPU's text for the same prompt from `reference.json`: the uncompiled export through ai_edge_litert's interpreter, greedy, fed as the NPU executor feeds the bundle. `arithmetic` ends with the stop token after 55 tokens; `passage` asks about a 7,939-character text, so its 1,779 prompt tokens and 256 reply tokens fill the cache up to position 2,033 and every ring cache wraps around. On a difference it prints both texts there and how far apart the CPU's two best tokens were at that step: under about 0.3, the TPU's 16-bit floats can pick the other token.
+`compare` takes the line the Pixel's `libedgetpu_litert.so` prints to stdout and the CLI's `[thought]` markers out of each reply and compares it with the CPU's text for the same prompt from `reference.json`: the uncompiled export through ai_edge_litert's interpreter, greedy, fed as the NPU executor feeds the bundle. `arithmetic` ends with the stop token after 55 tokens; `passage` asks about a 7,939-character text, so its 1,779 prompt tokens and 256 reply tokens fill the cache up to position 2,033 and every ring cache wraps around. On a difference it prints both texts there and how far apart the CPU's two best tokens were at that step: under about 0.3, the TPU's 16-bit floats can pick the other token.
 
 ## What the extension changes, and why
 
@@ -114,7 +112,7 @@ The other checks compare with a bundle made from the same changes inside litert-
 - The compile and bundle stages give its six sections byte for byte, the compiled model included; the two files differ only in the header's uuid, timestamp and sections' sha256 entries.
 - The reference stage gives the tokens of its CPU references, and `compare` finds its phone replies equal to `reference.json`.
 
-Not run yet: a bundle from this recipe on a phone, and stock LiteRT-LM with any of these bundles.
+This recipe's bundle on a Pixel 11 Pro, with stock LiteRT-LM (main at `aec2e807`, built as above) and LiteRT 2.4.0's dispatch library, by the steps in [Check a bundle](#check-a-bundle-on-a-compatible-tensor-g6-device): `compare` finds both replies equal to `reference.json` (2 of 2).
 
 ## Files
 

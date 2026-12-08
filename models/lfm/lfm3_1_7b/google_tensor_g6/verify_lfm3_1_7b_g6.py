@@ -148,6 +148,8 @@ class Export:
 
 def bare(text):
   """The reply without the thought markers of the CLI or of the tokenizer."""
+  # The Pixel's libedgetpu_litert.so prints this to stdout, ahead of the reply.
+  text = text.removeprefix("SouthBound symbols resolved by 'libedgetpu_litert.so'")
   for mark in ("[thought] ", "[thought]", "[/thought]\n", "[/thought]",
                "<think>", "</think>"):
     text = text.replace(mark, "", 1)
