@@ -79,13 +79,13 @@ The pools hold each rule's, route's or the text's tokens weighted 1 / count, bui
 
 These steps have not been run with a graph from this folder yet.
 
-`reference` runs the export on the host's CPU for the task's test inputs and writes the core's inputs as `.raw` files with an input list for LiteRT's `run_model`, and the outputs to compare with. Push `run_model` and `libLiteRt.so` of LiteRT 2.4.0 ([`android_arm64`](https://storage.googleapis.com/litert/binaries/2.4.0/android_arm64/run_model)), the SoC's dispatch library (as in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone)) and the compiled model:
+`reference` runs the export on the host's CPU for the task's test inputs and writes the core's inputs as `.raw` files with an input list for LiteRT's `run_model`, and the outputs to compare with. Push `run_model` and `libLiteRt.so` of LiteRT 2.4.0 ([`android_arm64`](https://storage.googleapis.com/litert/binaries/2.4.0/android_arm64/run_model)), the SoC's dispatch library (as in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone)) and the compiled model (for SM8850 `compiled_qualcomm_sm8850/model_compiled_SM8850.tflite`):
 
 ```bash
 python verify_lfm2_5_encoders.py reference --slug lfm2_5_encoder_230m --work out_230m  # out_230m/device_inputs/, reference.npz
 adb shell mkdir -p /data/local/tmp/lfm2_5_enc
 adb push run_model libLiteRt.so <dispatch library> out_230m/device_inputs /data/local/tmp/lfm2_5_enc/
-adb push out_230m/compiled_tensor_g6/<compiled model>.tflite /data/local/tmp/lfm2_5_enc/model.tflite
+adb push out_230m/compiled_tensor_g6/model_quantized_Google_Tensor_G6_apply_plugin.tflite /data/local/tmp/lfm2_5_enc/model.tflite
 adb shell "cd /data/local/tmp/lfm2_5_enc && LD_LIBRARY_PATH=. ./run_model --graph=model.tflite \
     --accelerator=npu --dispatch_library_dir=. --input_list=device_inputs/input_list.txt --output_dir=out"
 adb pull /data/local/tmp/lfm2_5_enc/out outputs
@@ -117,9 +117,19 @@ For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--ac
 
 - `lfm2_5_encoder_npu_test.py`: 6 of 6 on macOS arm64.
 - All 9 checkpoints in float32 PyTorch on macOS arm64, on `verify_lfm2_5_encoders.py`'s test inputs: the reference and the core (before conversion) against each checkpoint's own modeling code from its repository, run on each input cut to its real length (ColBERT queries: the 32 query tokens): every row's cosine similarity at least 0.999999, every decision equal.
-- LFM2.5-Encoder-230M on macOS arm64 in the environment above: `download export` gives the two hashes above; `parity` finds Pearson r 0.999488 or more and the masked token of all 5 prompts equal to the float32 checkpoint's.
+- ColBERT against PyLate 1.6.0 (`models.ColBERT` in float32): the token ids and attention mask of a query and a document are the ones PyLate feeds (`<|startoftext|>`, the `[Q] ` or `[D] ` token, the text; a query padded with `<|im_end|>` to 32 tokens, mask 0 there), and the reference's and the core's vectors equal PyLate's `encode` output (largest difference 6.5e-7; a document without the skiplist tokens).
+- `download export` then `parity` on macOS arm64 in the environment above:
 
-Not run from this folder yet: the export of the other eight checkpoints, the Tensor G6 and SM8850 compiles, and any graph on a phone.
+  | Checkpoint | Least Pearson r | Equal decisions |
+  |---|---:|---|
+  | LFM2.5-Encoder-230M (hashes above) | 0.999488 | 5 of 5 masked tokens |
+  | LFM2.5-ColBERT-350M | 0.999894 | top document of 5 of 5 queries |
+  | LFM2.5-Encoder-350M-Prompt-Router | 1.000000 | 5 of 5 routes |
+  | LFM2.5-Encoder-350M-Spellchecker | 0.999603 | 48 of 48 tags |
+
+- `compile` of those four exports on Linux x86_64, for `tensor_g6` (`ai-edge-litert` 2.3.0 with the Tensor SDK) and `qualcomm_sm8850` (`ai-edge-litert` and `ai-edge-litert-sdk-qualcomm` 2.4.0): every operator on the NPU, each compiled model one `DISPATCH_OP`. On Tensor G6 that is 1,838 (Encoder-230M), 1,965 (ColBERT), 1,993 (Prompt-Router) and 1,958 (Spellchecker) operators.
+
+Not run from this folder yet: the export and compile of the other five checkpoints, and any graph on a phone.
 
 ## Files
 
