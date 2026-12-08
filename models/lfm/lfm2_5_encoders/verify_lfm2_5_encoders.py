@@ -335,20 +335,28 @@ def reference(args):
   return 0
 
 
+def read_output(path, shape):
+  """A run_model output file as float32 values of `shape`."""
+  a = np.fromfile(path, "<f4")
+  n = int(np.prod(shape))
+  # The Tensor dispatch library gives 64-byte-aligned output buffers and
+  # run_model writes the whole buffer (the delegate warns of "contradictory
+  # buffer requirements"): accept that size only, with a zero tail.
+  padded = -(-n * 4 // 64) * 64 // 4
+  if a.size != n and not (a.size == padded and not a[n:].any()):
+    raise SystemExit(f"{path}: {a.size} values, expected {n}")
+  return a[:n].reshape(shape)
+
+
 def compare(args):
   spec, _, cs = _load(args)
   ref = np.load(args.work / "reference.npz")
   want, got = [], []
   for i in range(len(cs)):
     w = {k.split("/", 1)[1]: ref[k] for k in ref.files if k.startswith(f"{i}/")}
-    g = {}
-    for k, v in w.items():
-      a = np.fromfile(args.outputs / f"Result_{i}" / f"{k}.raw", "<f4")
-      if a.size != v.size:
-        raise SystemExit(f"Result_{i}/{k}.raw: {a.size} values, expected {v.size}")
-      g[k] = a.reshape(v.shape)
     want.append(w)
-    got.append(g)
+    got.append({k: read_output(args.outputs / f"Result_{i}" / f"{k}.raw",
+                               v.shape) for k, v in w.items()})
   report = check(spec.task, cs, got, want, MIN_R[args.target])
   return _write(args.outputs / "compare.json", report)
 

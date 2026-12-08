@@ -21,7 +21,7 @@ Run from this folder, with the text recipe on the path: its scripts and extensio
 
 ```bash
 export PYTHONPATH=$PWD/../lfm2_5
-python lfm2_5_encoder_npu_test.py                                       # 6 tests, CPU, no download
+python lfm2_5_encoder_npu_test.py                                       # 7 tests, CPU, no download
 
 python build_lfm2_5_encoders.py download export --slug lfm2_5_encoder_230m --target tensor_g6 --work out_230m
 python verify_lfm2_5_encoders.py parity --slug lfm2_5_encoder_230m --work out_230m      # out_230m/pytorch_vs_tflite_parity.json
@@ -92,7 +92,7 @@ adb pull /data/local/tmp/lfm2_5_enc/out outputs
 python verify_lfm2_5_encoders.py compare --slug lfm2_5_encoder_230m --work out_230m --outputs outputs --target tensor_g6
 ```
 
-For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--accelerator=cpu` and `--target cpu`. `compare` reads `outputs/Result_<i>/<output>.raw` and checks each output's Pearson r against the reference (at least 0.995 on an NPU, 0.998 on the CPU) and the task's decisions ([Checked](#checked)). It stops when an output file holds more or fewer values than the output: on the Pixel 11 Pro, `run_model` writes the router's `logits` (8 values) as 64 bytes, after the dispatch library reports a 64-byte buffer for that output.
+For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--accelerator=cpu` and `--target cpu`. `compare` reads `outputs/Result_<i>/<output>.raw` and checks each output's Pearson r against the reference (at least 0.995 on an NPU, 0.998 on the CPU) and the task's decisions ([Checked](#checked)). On the Pixel 11 Pro, `run_model` wrote the router's 8 `logits` (32 bytes) as a 64-byte file with zeros after the values, as the Tensor dispatch library gives 64-byte-aligned output buffers; `compare` takes a file of the output's size rounded up to 64 bytes with a zero tail, and stops on any other size or a nonzero tail.
 
 ## What the module changes, and why
 
@@ -115,7 +115,7 @@ For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--ac
 
 ## Checked
 
-- `lfm2_5_encoder_npu_test.py`: 6 of 6 on macOS arm64.
+- `lfm2_5_encoder_npu_test.py`: 7 of 7 on macOS arm64.
 - All 9 checkpoints in float32 PyTorch on macOS arm64, on `verify_lfm2_5_encoders.py`'s test inputs: the reference and the core (before conversion) against each checkpoint's own modeling code from its repository, run on each input cut to its real length (ColBERT queries: the 32 query tokens): every row's cosine similarity at least 0.999999, every decision equal.
 - ColBERT against PyLate 1.6.0 (`models.ColBERT` in float32): the token ids and attention mask of a query and a document are the ones PyLate feeds (`<|startoftext|>`, the `[Q] ` or `[D] ` token, the text; a query padded with `<|im_end|>` to 32 tokens, mask 0 there), and the reference's and the core's vectors equal PyLate's `encode` output (largest difference 6.5e-7; a document without the skiplist tokens).
 - `download export` then `parity` on macOS arm64 in the environment above:
@@ -135,15 +135,15 @@ For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--ac
   | LFM2.5-Encoder-230M | least r 0.999934, 5 of 5 masked tokens | least r 0.999995, 5 of 5 masked tokens |
   | LFM2.5-ColBERT-350M | least r 0.999794, top document of 5 of 5 queries | least r 0.999999, top document of 5 of 5 queries |
   | LFM2.5-Encoder-350M-Spellchecker | least r 0.999889, 48 of 48 tags | least r 0.999995, 48 of 48 tags |
-  | LFM2.5-Encoder-350M-Prompt-Router | stops: 16 values in each `logits.raw`, expected 8 ([above](#check-a-graph-on-a-phone)) | least r 1.000000, 5 of 5 routes |
+  | LFM2.5-Encoder-350M-Prompt-Router | least r 1.000000, 5 of 5 routes | least r 1.000000, 5 of 5 routes |
 
-Not run from this folder yet: the export and compile of the other five checkpoints, a phone's CPU, and a check of the router's outputs on the Pixel 11 Pro.
+Not run from this folder yet: the export and compile of the other five checkpoints, and a phone's CPU.
 
 ## Files
 
 | File | What |
 |---|---|
 | `lfm2_5_encoder_npu.py` | The embedder and the core with the forms above, and the float32 reference of each checkpoint |
-| `lfm2_5_encoder_npu_test.py` | Cases on a small LFM2: the core of each head against the reference, padding, ColBERT query expansion, the L2 norm in 16-bit floats, builtin operators and int8 weights after export, the embedder's int8 table; CPU, no download |
+| `lfm2_5_encoder_npu_test.py` | Cases on a small LFM2: the core of each head against the reference, padding, ColBERT query expansion, the L2 norm in 16-bit floats, builtin operators and int8 weights after export, the embedder's int8 table, `compare` reading a 64-byte padded output; CPU, no download |
 | `build_lfm2_5_encoders.py` | The three stages and the checkpoint list |
 | `verify_lfm2_5_encoders.py` | `parity` (the export against the float32 checkpoint), `reference` (CPU outputs and `run_model` inputs) and `compare` (the phone's outputs against the reference) |

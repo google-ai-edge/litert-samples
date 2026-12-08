@@ -36,6 +36,7 @@ from transformers.models.lfm2 import configuration_lfm2
 
 import build_lfm2_5 as text
 import lfm2_5_encoder_npu as enc
+import verify_lfm2_5_encoders as verify
 
 T = enc.SEQ_LEN
 H = 64
@@ -180,6 +181,20 @@ class EncoderTest(absltest.TestCase):
         for k, v in want.items():
           r = np.corrcoef(got[k].ravel(), v.numpy().ravel())[0, 1]
           self.assertGreater(r, 0.995, k)
+
+  def test_compare_reads_a_64_byte_padded_output_only_with_a_zero_tail(self):
+    want = np.arange(1, 9, dtype=np.float32).reshape(1, 8)
+    with tempfile.TemporaryDirectory() as td:
+      path = pathlib.Path(td) / "logits.raw"
+      for values in (want.ravel(), np.r_[want.ravel(), np.zeros(8, np.float32)]):
+        values.astype("<f4").tofile(path)
+        np.testing.assert_array_equal(verify.read_output(path, (1, 8)), want)
+      for values in (np.r_[want.ravel(), np.zeros(7, np.float32), 1.0],
+                     np.r_[want.ravel(), np.zeros(4, np.float32)],
+                     np.r_[want.ravel(), np.zeros(24, np.float32)]):
+        values.astype("<f4").tofile(path)
+        with self.assertRaises(SystemExit):
+          verify.read_output(path, (1, 8))
 
   def test_embedder_reads_its_int8_table(self):
     with tempfile.TemporaryDirectory() as td:
