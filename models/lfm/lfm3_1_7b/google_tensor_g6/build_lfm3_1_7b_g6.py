@@ -196,28 +196,36 @@ def compile_model(args):
 
 
 def bundle(args):
-  from litert_lm_builder import litertlm_builder  # pylint: disable=g-import-not-at-top
-  from litert_lm_builder import litertlm_peek  # pylint: disable=g-import-not-at-top
   from litert_lm_builder.runtime.proto import llm_metadata_pb2  # pylint: disable=g-import-not-at-top
 
   ex = args.export_dir
   (compiled,) = sorted((args.work / "compiled").glob("*.tflite"))
   kind = llm_metadata_pb2.LlmMetadata
-  sources = [ex / "llm_metadata.pb", ex / "executor_metadata.pb",
-             ex / "tokenizer.json", compiled, ex / "embedder_direct.tflite",
-             ex / "auxiliary.tflite"]
+  write_bundle(args.work / BUNDLE, ex, [
+      (compiled, kind.TF_LITE_PREFILL_DECODE),
+      (ex / "embedder_direct.tflite", kind.TF_LITE_EMBEDDER),
+      (ex / "auxiliary.tflite", kind.TF_LITE_AUX),
+  ])
+
+
+def write_bundle(out, export_dir, models):
+  """The export's metadata and tokenizer, then `models` ((path, kind) pairs)."""
+  from litert_lm_builder import litertlm_builder  # pylint: disable=g-import-not-at-top
+  from litert_lm_builder import litertlm_peek  # pylint: disable=g-import-not-at-top
+
+  sources = [export_dir / "llm_metadata.pb",
+             export_dir / "executor_metadata.pb", export_dir / "tokenizer.json",
+             *(path for path, _ in models)]
   # The sections and system metadata of the exporter's own bundle, with the
-  # compiled model and the direct embedder in place of the uncompiled ones.
+  # compiled models and the direct embedder in place of the uncompiled ones.
   builder = litertlm_builder.LitertLmFileBuilder()
   builder.add_system_metadata(litertlm_builder.Metadata(
       key="Authors", value="ODML", dtype=litertlm_builder.DType.STRING))
   builder.add_llm_metadata(str(sources[0]))
   builder.add_executor_metadata(str(sources[1]))
   builder.add_hf_tokenizer(str(sources[2]))
-  builder.add_tflite_model(str(sources[3]), kind.TF_LITE_PREFILL_DECODE)
-  builder.add_tflite_model(str(sources[4]), kind.TF_LITE_EMBEDDER)
-  builder.add_tflite_model(str(sources[5]), kind.TF_LITE_AUX)
-  out = args.work / BUNDLE
+  for path, kind in models:
+    builder.add_tflite_model(str(path), kind)
   with open(out, "wb") as f:
     builder.build(f, weights_in_model_graph=True)
 
