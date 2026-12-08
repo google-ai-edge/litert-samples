@@ -38,7 +38,7 @@ import java.nio.ByteBuffer
 
 class ImageClassificationHelper(
     private val context: Context,
-    private var options: Options = Options(),
+    @Volatile private var options: Options = Options(),
 ) {
     class Options(
         /** The enum contains the model file name, relative to the assets/ directory */
@@ -74,6 +74,15 @@ class ImageClassificationHelper(
             }
         }
 
+        fun shouldReinitialize(
+            hasActiveModel: Boolean,
+            activeModel: Model?,
+            activeDelegate: AcceleratorEnum?,
+            requestedModel: Model,
+            requestedDelegate: AcceleratorEnum,
+        ): Boolean =
+            !hasActiveModel || activeModel != requestedModel || activeDelegate != requestedDelegate
+
         fun topCategories(
             labels: List<String>,
             output: FloatArray,
@@ -102,25 +111,39 @@ class ImageClassificationHelper(
 
     private var model: CompiledModel? = null
     private var environment: Environment? = null
+    private var activeModel: Model? = null
+    private var activeDelegate: AcceleratorEnum? = null
     private lateinit var labels: List<String>
     private val singleThreadDispatcher = Dispatchers.IO.limitedParallelism(1, "ModelDispatcher")
 
     /** Init a CompiledModel from [Model] with [AcceleratorEnum]*/
     suspend fun initClassifier() {
-        cleanup()
+        val targetOptions = options
         try {
             withContext(singleThreadDispatcher) {
+                if (!shouldReinitialize(
+                        hasActiveModel = model != null,
+                        activeModel = activeModel,
+                        activeDelegate = activeDelegate,
+                        requestedModel = targetOptions.model,
+                        requestedDelegate = targetOptions.delegate,
+                    )
+                ) {
+                    return@withContext
+                }
+                closeResources()
+
                 // Load metadata first using a ByteBuffer
                 val assetManager = context.assets
-                val modelStream = assetManager.open(options.model.fileName)
+                val modelStream = assetManager.open(targetOptions.model.fileName)
                 val modelBytes = modelStream.readBytes()
                 val modelBuffer = ByteBuffer.wrap(modelBytes)
                 labels = getModelMetadata(modelBuffer)
                 modelStream.close()
 
                 val appContext = context.applicationContext
-                val accelerator = toAccelerator(options.delegate)
-                val createdEnv: Environment = if (options.delegate == AcceleratorEnum.NPU) {
+                val accelerator = toAccelerator(targetOptions.delegate)
+                val createdEnv: Environment = if (targetOptions.delegate == AcceleratorEnum.NPU) {
                     runCatching {
                         System.loadLibrary("QnnSystem")
                         System.loadLibrary("QnnHtp")
@@ -140,7 +163,7 @@ class ImageClassificationHelper(
                 }
 
                 val modelOptions = CompiledModel.Options(accelerator).apply {
-                    if (options.delegate == AcceleratorEnum.NPU) {
+                    if (targetOptions.delegate == AcceleratorEnum.NPU) {
                         qualcommOptions = CompiledModel.QualcommOptions(
                             htpPerformanceMode =
                                 CompiledModel.QualcommOptions.HtpPerformanceMode.HIGH_PERFORMANCE
@@ -151,24 +174,33 @@ class ImageClassificationHelper(
                 environment = createdEnv
                 model = CompiledModel.create(
                     assetManager,
-                    options.model.fileName,
+                    targetOptions.model.fileName,
                     modelOptions,
                     createdEnv
                 )
-                Log.i(TAG, "Done creating CompiledModel from ${options.model.fileName} on ${options.delegate}")
+                activeModel = targetOptions.model
+                activeDelegate = targetOptions.delegate
+                Log.i(TAG, "Done creating CompiledModel from ${targetOptions.model.fileName} on ${targetOptions.delegate}")
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Create CompiledModel from ${options.model.fileName} on ${options.delegate} failed: ${e.message}", e)
+            withContext(singleThreadDispatcher) { closeResources() }
+            Log.e(TAG, "Create CompiledModel from ${targetOptions.model.fileName} on ${targetOptions.delegate} failed: ${e.message}", e)
             _error.emit(e)
         }
     }
 
+    private fun closeResources() {
+        runCatching { model?.close() }
+        model = null
+        runCatching { environment?.close() }
+        environment = null
+        activeModel = null
+        activeDelegate = null
+    }
+
     suspend fun cleanup() {
         withContext(singleThreadDispatcher) {
-            runCatching { model?.close() }
-            model = null
-            runCatching { environment?.close() }
-            environment = null
+            closeResources()
         }
     }
 

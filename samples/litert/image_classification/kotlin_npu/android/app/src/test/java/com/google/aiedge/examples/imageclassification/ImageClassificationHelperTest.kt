@@ -18,7 +18,10 @@ package com.google.aiedge.examples.imageclassification
 
 import com.google.ai.edge.litert.Accelerator
 import com.google.aiedge.examples.imageclassification.ImageClassificationHelper.AcceleratorEnum
+import com.google.aiedge.examples.imageclassification.ImageClassificationHelper.Model
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImageClassificationHelperTest {
@@ -48,5 +51,45 @@ class ImageClassificationHelperTest {
         assertEquals(0.67f, result[1].score, 1e-6f)
         assertEquals("white_shark", result[2].label)
         assertEquals(0.42f, result[2].score, 1e-6f)
+    }
+
+    @Test
+    fun shouldReinitialize_onlyWhenNoModelOrModelOrDelegateChanges() {
+        assertTrue(
+            ImageClassificationHelper.shouldReinitialize(
+                hasActiveModel = false,
+                activeModel = Model.EfficientNetLite0,
+                activeDelegate = AcceleratorEnum.NPU,
+                requestedModel = Model.EfficientNetLite0,
+                requestedDelegate = AcceleratorEnum.NPU,
+            )
+        )
+        assertFalse(
+            ImageClassificationHelper.shouldReinitialize(
+                hasActiveModel = true,
+                activeModel = Model.EfficientNetLite0,
+                activeDelegate = AcceleratorEnum.NPU,
+                requestedModel = Model.EfficientNetLite0,
+                requestedDelegate = AcceleratorEnum.NPU,
+            )
+        )
+        assertTrue(
+            ImageClassificationHelper.shouldReinitialize(
+                hasActiveModel = true,
+                activeModel = Model.EfficientNetLite0,
+                activeDelegate = AcceleratorEnum.NPU,
+                requestedModel = Model.EfficientNetLite2,
+                requestedDelegate = AcceleratorEnum.NPU,
+            )
+        )
+        assertTrue(
+            ImageClassificationHelper.shouldReinitialize(
+                hasActiveModel = true,
+                activeModel = Model.EfficientNetLite0,
+                activeDelegate = AcceleratorEnum.NPU,
+                requestedModel = Model.EfficientNetLite0,
+                requestedDelegate = AcceleratorEnum.GPU,
+            )
+        )
     }
 }
