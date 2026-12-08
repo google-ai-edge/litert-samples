@@ -394,6 +394,11 @@ def patch_lfm3_model(model, export_config):
         'lfm3_g6_extension: the norm, lm_head and MLP weights are rescaled in'
         ' memory, which use_v2 (meta-device weights) would drop; export with'
         ' use_v2=False.')
+  # Under litert-torch's core patches other models' norms are RMSNorm too,
+  # such as those of LFM3-Audio's LFM2 audio encoder; only the LFM3 decoder's
+  # are replaced.
+  decoder_modules = {id(m) for lm in model.modules()
+                     if type(lm).__name__ == 'Lfm3Model' for m in lm.modules()}
   replaced = []  # (parent, attribute, original module)
   forwards = []  # modules given an instance `forward`
   functions = []  # (remote modeling module, original rotate_half)
@@ -404,7 +409,8 @@ def patch_lfm3_model(model, export_config):
         if kind == 'Lfm3ShortConv':
           setattr(parent, name, Lfm3LiteRTShortConv(child))
           replaced.append((parent, name, child))
-        elif kind in ('Lfm3RMSNorm', 'RMSNorm'):
+        elif (kind in ('Lfm3RMSNorm', 'RMSNorm')
+              and id(child) in decoder_modules):
           weight = child.weight
           scale = {'embedding_norm': _LM_HEAD_SCALE, 'ffn_norm': _FFN_SCALE}
           if name in scale:
