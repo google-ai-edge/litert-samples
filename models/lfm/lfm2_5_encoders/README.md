@@ -77,7 +77,7 @@ The pools hold each rule's, route's or the text's tokens weighted 1 / count, bui
 
 ## Check a graph on a phone
 
-These steps have not been run with a graph from this folder yet.
+These steps were run on a Pixel 11 Pro (Tensor G6) and a Galaxy S26 Ultra (SM8850) for four checkpoints ([Checked](#checked)).
 
 `reference` runs the export on the host's CPU for the task's test inputs and writes the core's inputs as `.raw` files with an input list for LiteRT's `run_model`, and the outputs to compare with. Push `run_model` and `libLiteRt.so` of LiteRT 2.4.0 ([`android_arm64`](https://storage.googleapis.com/litert/binaries/2.4.0/android_arm64/run_model)), the SoC's dispatch library (as in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone)) and the compiled model (for SM8850 `compiled_qualcomm_sm8850/model_compiled_SM8850.tflite`):
 
@@ -92,7 +92,7 @@ adb pull /data/local/tmp/lfm2_5_enc/out outputs
 python verify_lfm2_5_encoders.py compare --slug lfm2_5_encoder_230m --work out_230m --outputs outputs --target tensor_g6
 ```
 
-For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--accelerator=cpu` and `--target cpu`. `compare` reads `outputs/Result_<i>/<output>.raw` and checks each output's Pearson r against the reference (at least 0.995 on an NPU, 0.998 on the CPU) and the task's decisions ([Checked](#checked)).
+For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--accelerator=cpu` and `--target cpu`. `compare` reads `outputs/Result_<i>/<output>.raw` and checks each output's Pearson r against the reference (at least 0.995 on an NPU, 0.998 on the CPU) and the task's decisions ([Checked](#checked)). It stops when an output file holds more or fewer values than the output: on the Pixel 11 Pro, `run_model` writes the router's `logits` (8 values) as 64 bytes, after the dispatch library reports a 64-byte buffer for that output.
 
 ## What the module changes, and why
 
@@ -128,8 +128,16 @@ For the phone's CPU push `out_230m/export/model_quantized.tflite` and pass `--ac
   | LFM2.5-Encoder-350M-Spellchecker | 0.999603 | 48 of 48 tags |
 
 - `compile` of those four exports on Linux x86_64, for `tensor_g6` (`ai-edge-litert` 2.3.0 with the Tensor SDK) and `qualcomm_sm8850` (`ai-edge-litert` and `ai-edge-litert-sdk-qualcomm` 2.4.0): every operator on the NPU, each compiled model one `DISPATCH_OP`. On Tensor G6 that is 1,838 (Encoder-230M), 1,965 (ColBERT), 1,993 (Prompt-Router) and 1,958 (Spellchecker) operators.
+- Those compiled models on the phones' NPUs through `run_model --accelerator=npu` of LiteRT 2.4.0, with LiteRT 2.4.0's dispatch library (on the S26 Ultra with the Qualcomm AI Runtime's HTP libraries); the logs show one dispatch partition for the whole graph. `compare` against the reference of the same export:
 
-Not run from this folder yet: the export and compile of the other five checkpoints, and any graph on a phone.
+  | Checkpoint | Pixel 11 Pro (Tensor G6) | Galaxy S26 Ultra (SM8850) |
+  |---|---|---|
+  | LFM2.5-Encoder-230M | least r 0.999934, 5 of 5 masked tokens | least r 0.999995, 5 of 5 masked tokens |
+  | LFM2.5-ColBERT-350M | least r 0.999794, top document of 5 of 5 queries | least r 0.999999, top document of 5 of 5 queries |
+  | LFM2.5-Encoder-350M-Spellchecker | least r 0.999889, 48 of 48 tags | least r 0.999995, 48 of 48 tags |
+  | LFM2.5-Encoder-350M-Prompt-Router | stops: 16 values in each `logits.raw`, expected 8 ([above](#check-a-graph-on-a-phone)) | least r 1.000000, 5 of 5 routes |
+
+Not run from this folder yet: the export and compile of the other five checkpoints, a phone's CPU, and a check of the router's outputs on the Pixel 11 Pro.
 
 ## Files
 
