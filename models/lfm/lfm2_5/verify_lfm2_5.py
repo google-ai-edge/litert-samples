@@ -94,7 +94,7 @@ class Export:
       self.bos = self.tok.token_to_id(meta.start_token.token_str)
     else:
       self.bos = int(meta.start_token.token_ids.ids[0])
-    ((self.eos,),) = [s.token_ids.ids for s in meta.stop_tokens]
+    self.stop_ids = {i for s in meta.stop_tokens for i in s.token_ids.ids}
     sigs = self.interpreter("model_quantized.tflite").get_signature_list()
     self.t = int(next(s for s in sigs if s.startswith("prefill_"))[8:])
 
@@ -201,7 +201,7 @@ class Export:
       nxt = int(first)
       out.append(nxt)
       gaps.append(round(float(logits[first] - logits[second]), 3))
-      if nxt == self.eos:
+      if nxt in self.stop_ids:
         break
     return out, gaps, step0_logits
 
@@ -232,7 +232,7 @@ def reference(args) -> int:
   for path in prompt_files:
     ids = ex.render(path.read_text())
     out, gaps, _ = ex.generate(ids, max_steps=STEPS)
-    reply = [i for i in out if i != ex.eos]
+    reply = [i for i in out if i not in ex.stop_ids]
     text = ex.tok.decode(reply, skip_special_tokens=False)
     ends = [
         len(bare(ex.tok.decode(reply[: i + 1], skip_special_tokens=False)))
@@ -247,7 +247,7 @@ def reference(args) -> int:
     }
     print(
         f"{path.stem}: {len(ids)} prompt ids, {len(out)} tokens,"
-        f" {'ends with stop id' if out[-1] == ex.eos else 'no stop id'},"
+        f" {'ends with stop id' if out[-1] in ex.stop_ids else 'no stop id'},"
         f" {sum(g < 0.3 for g in gaps)} steps < 0.3 (min {min(gaps)})",
         flush=True,
     )
@@ -256,7 +256,7 @@ def reference(args) -> int:
     for name, prompt in BASE_CONTINUATION_PROMPTS.items():
       ids = ex.encode_raw(prompt)
       out, gaps, _ = ex.generate(ids, max_steps=BASE_CONT_STEPS)
-      reply = [i for i in out if i != ex.eos]
+      reply = [i for i in out if i not in ex.stop_ids]
       text = ex.tok.decode(reply, skip_special_tokens=False)
       ends = [
           len(bare(ex.tok.decode(reply[: i + 1], skip_special_tokens=False)))
@@ -299,7 +299,7 @@ def parity(args) -> int:
       past = pt_out.past_key_values
       pt_ids = [int(np.argmax(pt_logits))]
       for _ in range(31):
-        if pt_ids[-1] == ex.eos:
+        if pt_ids[-1] in ex.stop_ids:
           break
         o = pt_model(
             torch.tensor([[pt_ids[-1]]], dtype=torch.long),
