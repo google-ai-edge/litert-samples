@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+  Copyright 2026 The Google AI Edge Authors. All Rights Reserved.
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NEON VOID</title>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="llm-panel">
+      <div id="llm-panel-head">
+        AI DIRECTOR
+        <button id="llm-backend-toggle" class="head-toggle" title="Which on-device model runs the director: Gemma 4 E4B or Gemma 4 26B A4B (reloads to switch)">MODEL: E4B</button>
+        <button id="llm-think-toggle" class="head-toggle" title="Thinking, OFF by default (too slow for the game): AUTO uses the model's default, ON or OFF overrides it">THINK</button>
+        <button id="llm-auto-toggle" class="head-toggle" title="Design ahead: keep 1 enemy design and 1 boss buffered, releasing one per wave">AUTO: ON</button>
+      </div>
+      <div id="llm-panel-tabs">
+        <button class="ptab active" data-tab="log">LOG</button>
+        <button class="ptab" data-tab="files">FILES</button>
+      </div>
+      <div id="llm-panel-stream"></div>
+      <div id="llm-panel-files"></div>
+      <div id="llm-panel-ask">
+        <input id="llm-ask" type="text" maxlength="400" autocomplete="off" spellcheck="false" placeholder="Ask the director for an enemy… (Enter)" title="Describe an enemy and the director builds exactly that and spawns it — no class window, budget or hp limits" />
+      </div>
+    </div>
+    <button id="llm-toggle" title="Toggle AI Director panel">AI LOG</button>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

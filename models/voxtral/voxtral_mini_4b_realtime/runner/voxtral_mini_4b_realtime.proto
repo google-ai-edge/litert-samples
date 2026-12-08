@@ -1,0 +1,71 @@
+// Copyright 2026 The ODML Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package litert.lm.proto;
+
+option java_multiple_files = true;
+
+// Architecture-specific configuration for Voxtral-Mini-4B-Realtime-2602
+// streaming speech-to-text packed into `Speech2TextModelType.custom_model`.
+// Sample rate, vocabulary size, and EOS stop token ID are read from the
+// enclosing `Speech2TextMetadata` (`sample_rate_hz`, `vocab_size`, and
+// `decode_stop_token_id`).
+message VoxtralRealtime {
+  // STFT window / FFT length in samples (default: 400).
+  optional int32 n_fft = 1;
+  // STFT hop length in samples (default: 160).
+  optional int32 hop_length = 2;
+  // Number of Slaney mel filterbank bins (default: 128).
+  optional int32 n_mels = 3;
+  // Fixed global log10 mel clamping ceiling (default: 1.5).
+  optional float global_log_mel_max = 4;
+  // Number of 10 ms mel frames per 80 ms audio token (default: 8).
+  optional int32 mel_frames_per_token = 5;
+  // Causal audio encoder hidden dimension (default: 1280).
+  optional int32 encoder_dim = 6;
+  // Number of causal audio encoder transformer layers (default: 32).
+  optional int32 encoder_layers = 7;
+  // Number of causal audio encoder attention heads (default: 32).
+  optional int32 encoder_heads = 8;
+  // Head dimension in causal audio encoder attention (default: 64).
+  optional int32 encoder_head_dim = 9;
+  // Causal audio encoder sliding-window KV cache length in 50 Hz frames
+  // (default: 750).
+  optional int32 encoder_sliding_window = 10;
+  // Number of 50 Hz causal encoder frames produced before adapter pooling per
+  // 80 ms audio token (default: 4).
+  optional int32 encoder_downsample_factor = 11;
+  // Decoder language model hidden dimension (default: 3072).
+  optional int32 llm_hidden_size = 12;
+  // Delayed-streams transcription lookahead in 80 ms audio tokens (default: 6,
+  // corresponding to 480 ms).
+  optional int32 delay_tokens = 13;
+  // Number of silence audio tokens prepended before stream start (default: 32).
+  optional int32 left_pad_tokens = 14;
+  // Extra silence audio tokens appended beyond `delay_tokens + 1` on flush
+  // (default: 10).
+  optional int32 right_pad_extra_tokens = 15;
+  // Beginning-of-sequence token ID (default: 1).
+  optional int32 bos_token_id = 16;
+  // Streaming pad token ID `[STREAMING_PAD]` (default: 32).
+  optional int32 streaming_pad_token_id = 17;
+  // Number of leading Tekken control/special tokens filtered during decoding
+  // (`token_id < num_special_tokens`, matching upstream
+  // `skip_special_tokens=True`; default: 1000).
+  optional int32 num_special_tokens = 18;
+  // Maximum decoder KV cache length in tokens (default: 2048).
+  optional int32 max_cache_length = 19;
+}

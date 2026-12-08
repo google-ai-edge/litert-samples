@@ -1,0 +1,179 @@
+name: Python, Web & Flutter CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: "Detect Changed Areas"
+    runs-on: ubuntu-latest
+    outputs:
+      js_web: ${{ steps.filter.outputs.js_web }}
+      python: ${{ steps.filter.outputs.python }}
+      flutter: ${{ steps.filter.outputs.flutter }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        with:
+          filters: |
+            js_web:
+              - 'community/**'
+              - 'models/sam2/sam2_hiera_tiny_video/web_demo/app/**'
+              - 'samples/web_demos/**'
+              - '.github/workflows/python_web_flutter_ci.yml'
+            python:
+              - 'configure.py'
+              - 'benchmark/**'
+              - 'utilities/**'
+              - 'samples/end_to_end/imagenet/**'
+              - 'samples/litert/qualcomm/**'
+              - 'skills/*/scripts/**'
+              - '.github/workflows/python_web_flutter_ci.yml'
+            flutter:
+              - 'samples/litert/flutter/**'
+              - 'samples/litert/flutter_intel_npu/**'
+              - '.github/workflows/python_web_flutter_ci.yml'
+
+  js-web-checks:
+    name: "Web, Node & Community JS Checks"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.js_web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Run Community Page Node tests
+        run: node --test community/models_page/test/app.test.mjs community/trending_page/test/app.test.mjs
+
+      - name: Typecheck, test, and build SAM2 Web Demo
+        run: |
+          cd models/sam2/sam2_hiera_tiny_video/web_demo/app
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Build LiteRT Web Demos
+        run: |
+          cd samples/web_demos
+          npm ci
+          npm run build
+
+      - name: Build Chrome Extension Demo
+        run: |
+          cd samples/web_demos/chrome_extension
+          npm ci
+          npm run build
+
+  python-checks:
+    name: "Python Unit & Syntax Checks"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip pyyaml numpy pytest ai-edge-litert flatbuffers
+
+      - name: Run Benchmark Driver & iOS Runner unit tests
+        run: |
+          python -m unittest discover -s benchmark/driver -p "*_test.py" -v
+          # GitHub Ubuntu runners pre-install /usr/bin/gcloud, while run_ddp_ios_test.py hardcodes PATH=/usr/bin:/bin for gcloud=False.
+          pytest -v benchmark/ios/run_ddp_ios_test.py -k "not test_gcloud_missing"
+
+      - name: Run GPU Toolkit & Qualcomm NPU compiler tests
+        run: |
+          pytest -v utilities/litert_gpu_toolkit/tests/test_bisect.py
+          python -m unittest discover -s samples/litert/qualcomm/gemma3/npu/tests -p "test_*.py" -v
+          python -m unittest discover -s samples/litert/qualcomm/llm_chatbot_npu/tests -p "test_*.py" -v
+
+      - name: Syntax-check standalone Python tools
+        run: |
+          python -m py_compile \
+            configure.py \
+            benchmark/driver/*.py \
+            samples/end_to_end/imagenet/*.py \
+            skills/litert-google-tensor/scripts/*.py
+
+  flutter-checks:
+    name: "Flutter Analyze & Unit Tests"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.flutter == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python for model asset fetch
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version-file: samples/litert/flutter/.fvmrc
+          channel: stable
+          cache: true
+
+      - name: Cache Flutter bundled model assets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: samples/litert/flutter/assets/models
+          key: flutter-models-${{ hashFiles('samples/litert/flutter/tool/models.lock') }}
+
+      - name: Fetch model assets, analyze, and test samples/litert/flutter
+        run: |
+          cd samples/litert/flutter
+          sh tool/fetch_models.sh
+          flutter pub get
+          flutter analyze
+          # Skip two pre-existing environment-dependent tests:
+          # - licenses_test expects File('LICENSE') inside samples/litert/flutter (LICENSE lives at repo root)
+          # - audio_repository_test stall/drain test launches pactl inside fakeAsync on headless runners without audio
+          flutter test test/ --name '^(?![\s\S]*(?:the repository LICENSE is the full Apache-2\.0 text|a stall between chunks does not end the drain early))[\s\S]*$'
+
+      - name: Analyze & test samples/litert/flutter_intel_npu
+        run: |
+          cd samples/litert/flutter_intel_npu
+          flutter pub get
+          flutter analyze
+          flutter test
