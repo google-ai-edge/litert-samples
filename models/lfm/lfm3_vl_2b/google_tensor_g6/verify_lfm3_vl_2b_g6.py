@@ -206,7 +206,7 @@ def reference(args):
     (args.work / "prompts" / f"{name}.txt").write_text(phone_prompt)
     out, gaps = (ex.generate(ids) if pixels is None
                  else ex.generate_with_image(ids, pixels))
-    reply = [i for i in out if i != ex.eos]
+    reply = [i for i in out if i not in ex.stop_ids]
     refs[name] = {
         "context_ids": len(ids),
         "ids": out,
@@ -217,7 +217,7 @@ def reference(args):
                  for i in range(len(reply))],
     }
     print(f"{name}: {len(ids)} prompt ids, {len(out)} tokens,"
-          f" {'ends with the stop id' if out[-1] == ex.eos else 'no stop id'},"
+          f" {'ends with a stop id' if out[-1] in ex.stop_ids else 'no stop id'},"
           f" {sum(g < 0.3 for g in gaps)} steps with the top two under 0.3"
           f" apart (smallest {min(gaps)})", flush=True)
   out_path = args.work / "reference.json"
@@ -250,7 +250,7 @@ def parity(args):
                       image_grid_thw=processed["image_grid_thw"])
       out = model(**inputs, use_cache=True)
       pt_ids = [int(out.logits[0, -1].argmax())]
-      while len(pt_ids) < PARITY_STEPS and pt_ids[-1] != ex.eos:
+      while len(pt_ids) < PARITY_STEPS and pt_ids[-1] not in ex.stop_ids:
         out = model(input_ids=torch.tensor([[pt_ids[-1]]]),
                     past_key_values=out.past_key_values, use_cache=True)
         pt_ids.append(int(out.logits[0, -1].argmax()))
