@@ -101,7 +101,7 @@ done
 python verify_lfm2_5.py compare --slug lfm2_5_230m --work out_230m --replies replies
 ```
 
-`reference.json` also holds `jp_qa` for the two JP models and the continuations `base_capital` and `base_math` for the base models; capture a reply for each name it holds. `compare` takes the CLI's `[thought]` markers out of each reply and compares it with the CPU's text for the same prompt: the uncompiled export through ai_edge_litert's interpreter, greedy, fed as the NPU executor feeds the bundle. On a difference it prints both texts there and how far apart the CPU's two best tokens were at that step: under about 0.3, the NPU's 16-bit floats can pick the other token.
+`reference.json` also holds `jp_qa` for the two JP models and the continuations `base_capital` and `base_math` for the base models; capture a reply for each name it holds. `compare` takes the line the Pixel's `libedgetpu_litert.so` prints to stdout and the CLI's `[thought]` markers out of each reply and compares it with the CPU's text for the same prompt: the uncompiled export through ai_edge_litert's interpreter, greedy, fed as the NPU executor feeds the bundle. On a difference it prints both texts there and how far apart the CPU's two best tokens were at that step: under about 0.3, the NPU's 16-bit floats can pick the other token.
 
 ## What the extensions change, and why
 

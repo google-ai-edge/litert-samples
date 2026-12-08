@@ -207,6 +207,8 @@ class Export:
 
 
 def bare(text: str) -> str:
+  # The Pixel's libedgetpu_litert.so prints this to stdout, ahead of the reply.
+  text = text.removeprefix("SouthBound symbols resolved by 'libedgetpu_litert.so'")
   for mark in (
       "[thought] ",
       "[thought]",
