@@ -77,7 +77,7 @@ class Export:
     meta.ParseFromString((export_dir / "llm_metadata.pb").read_bytes())
     self.template = meta.jinja_prompt_template
     self.bos = self.tok.token_to_id(meta.start_token.token_str)
-    ((self.eos,),) = [s.token_ids.ids for s in meta.stop_tokens]
+    self.stop_ids = {i for s in meta.stop_tokens for i in s.token_ids.ids}
     sigs = self.interpreter("model_quantized.tflite").get_signature_list()
     self.t = int(next(s for s in sigs if s.startswith("prefill_"))[8:])
 
@@ -141,7 +141,7 @@ class Export:
       nxt = int(first)
       out.append(nxt)
       gaps.append(round(float(logits[first] - logits[second]), 3))
-      if nxt == self.eos:
+      if nxt in self.stop_ids:
         break
     return out, gaps
 
@@ -162,7 +162,7 @@ def reference(args):
   for path in sorted(PROMPTS.glob("*.txt")):
     ids = ex.render(path.read_text())
     out, gaps = ex.generate(ids)
-    reply = [i for i in out if i != ex.eos]
+    reply = [i for i in out if i not in ex.stop_ids]
     text = ex.tok.decode(reply, skip_special_tokens=False)
     # Where each step's token ends in the bare text, to place a difference.
     ends = [len(bare(ex.tok.decode(reply[:i + 1], skip_special_tokens=False)))
@@ -170,7 +170,7 @@ def reference(args):
     refs[path.stem] = {"context_ids": len(ids), "ids": out, "text": text,
                        "gaps": gaps, "ends": ends}
     print(f"{path.stem}: {len(ids)} prompt ids, {len(out)} tokens,"
-          f" {'ends with the stop id' if out[-1] == ex.eos else 'no stop id'},"
+          f" {'ends with a stop id' if out[-1] in ex.stop_ids else 'no stop id'},"
           f" {sum(g < 0.3 for g in gaps)} steps with the top two under 0.3"
           f" apart (smallest {min(gaps)})", flush=True)
   out_path = args.work / "reference.json"
