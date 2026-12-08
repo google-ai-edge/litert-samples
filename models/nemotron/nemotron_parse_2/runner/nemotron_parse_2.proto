@@ -1,0 +1,66 @@
+// Copyright 2026 The ODML Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package litert.lm.proto;
+
+option java_multiple_files = true;
+
+// Architecture-specific parameters for nvidia/NVIDIA-Nemotron-Parse-2.0:
+// C-RADIOv2-H vision encoder + RadioWithNeck 4x horizontal adapter, static
+// cross-attention KV projector, and 10-layer mBART NoPE cross-attention
+// autoregressive document-parsing decoder.
+message NemotronParse2 {
+  // Static target input canvas height in pixels (default 1280; full native
+  // resolution 2048; must be a positive multiple of `patch_size`).
+  optional int32 image_height = 1;
+  // Static target input canvas width in pixels (default 1024; full native
+  // resolution 1664; must be a positive multiple of `4 * patch_size`).
+  optional int32 image_width = 2;
+  // Vision encoder ViT patch size in pixels (default 16).
+  optional int32 patch_size = 3;
+  // Number of vision encoder output tokens after the 4x horizontal neck plus
+  // 1 projected summary token: `(image_height / patch_size) *
+  // (image_width / (4 * patch_size)) + 1` (default 1281 at 1280x1024).
+  optional int32 num_encoder_tokens = 4;
+  // Neck output and mBART decoder hidden dimension (default 1024).
+  optional int32 hidden_size = 5;
+  // Number of mBART decoder layers (default 10).
+  optional int32 decoder_num_layers = 6;
+  // Number of self-attention and cross-attention heads per decoder layer
+  // (default 16).
+  optional int32 decoder_num_heads = 7;
+  // Per-head dimension in decoder self-attention and cross-attention
+  // (default 64).
+  optional int32 decoder_head_dim = 8;
+  // Padded decoder vocabulary / tied LM head output size (default 72256).
+  optional int32 vocab_size = 9;
+  // Static self-attention KV cache sequence capacity (default 4096).
+  optional int32 max_cache_length = 10;
+  // Default maximum number of new tokens to generate per document page
+  // (default 4096).
+  optional int32 max_new_tokens = 11;
+  // Beginning-of-sequence token ID `<s>` (default 0).
+  optional int32 bos_token_id = 12;
+  // Padding token ID `<pad>` (default 1).
+  optional int32 pad_token_id = 13;
+  // End-of-sequence / decoder start token ID `</s>` (default 2).
+  optional int32 eos_token_id = 14;
+  // Sign-aware Hugging Face repetition penalty applied to seen prompt and
+  // generated tokens (default 1.1; 1.0 disables penalty).
+  optional float repetition_penalty = 15;
+  // Default task prompt used when the caller supplies an image without text.
+  optional string default_prompt = 16;
+}
