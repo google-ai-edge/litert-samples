@@ -4,3 +4,4 @@ Model recipes, conversion scripts, instructions, and utilities for LFM3-1.7B, Li
 
 - [`converted/`](converted/): the CPU and GPU files of litert-community/LFM3-1.7B-LiteRT.
 - [`google_tensor_g6/`](google_tensor_g6/): a bundle for the Google Tensor G6 NPU (`SocModel.TENSOR_G6`), compiled with your own Tensor SDK access.
+- [`qualcomm_sm8850/`](qualcomm_sm8850/): a bundle for the Qualcomm SM8850 NPU, from the same export.
