@@ -122,7 +122,7 @@ def export(args):
     raise SystemExit(f"{args.export_dir} exists; remove it to export again")
   # The extension goes in by module name, as tensor names carry it (a file
   # path would put a hash of the path in them). PYTHONHASHSEED=0 as for the
-  # export checked on a Pixel 11; offline, as the checkpoint is local.
+  # reference AOT export; offline, as the checkpoint is local.
   env = dict(os.environ, PYTHONHASHSEED="0", HF_HUB_OFFLINE="1",
              PYTHONPATH=os.pathsep.join(
                  filter(None, [str(HERE), os.environ.get("PYTHONPATH")])))
@@ -180,7 +180,7 @@ def compile_model(args):
       output_dir=out,
       target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
       keep_going=False,
-      # As for the bundle checked on a Pixel 11: 16-bit floats, which the
+      # 16-bit float activations for SocModel.TENSOR_G6, which the
       # model changes of lfm3_g6_extension.py keep in range, and the compiler
       # options of Google's Gemma 3 1B G6 bundle.
       google_tensor_truncation_type="half",

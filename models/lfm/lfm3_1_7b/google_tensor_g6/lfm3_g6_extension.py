@@ -24,19 +24,18 @@ turns rendered without their thought. Its own hooks:
   * `get_export_defaults`: the Jinja template, which the NPU preset turns off
     and which renders LFM3's thought channel, and LiteRT-LM's handwritten NPU
     sampler, masks and cache update.
-  * `patch_model`: the conv layers on the split cache, and the forms the
-    Pixel 11 compiles and computes right in its 16-bit floats:
-    - every RMSNorm as plain ops on x / max|x| (the Pixel 11's on-device
-      compiler fails to import the `odml.rms_norm` composite, and 16-bit
-      floats lose the squares of small activations);
-    - `Lfm3Attention.forward` with the per-head gate spread by a matmul (the
-      on-device compiler scrambles the gate's `unsqueeze(-1)`), the queries of
-      a prefill longer than 26 tokens in blocks of 26 (it rejects 32, 64 and
-      128), or in one block in a sliding layer whose cache is its window, and
-      a sliding layer's decode mask floored (it turns LiteRT-LM's -1e9 into
-      NaN over a 256-slot cache);
-    - the remote module's `rotate_half` as a matmul (it rejects the half-width
-      slices of a 128-wide head);
+  * `patch_model`: the conv layers on the split cache, and the static builtin
+    TFLite lowerings and 16-bit float range adjustments for `SocModel.TENSOR_G6`
+    AOT compilation:
+    - every RMSNorm as plain ops on x / max|x| (avoids `odml.rms_norm`
+      composites, and keeps 16-bit floats from underflowing on the squares of
+      small activations);
+    - `Lfm3Attention.forward` with the per-head gate spread by a matmul, the
+      queries of a prefill longer than 26 tokens in blocks of 26 (or in one
+      block in a sliding layer whose cache is its window), and a sliding
+      layer's decode mask floored at -3e4 (LiteRT-LM's -1e9 is -inf in 16-bit
+      floats and gave NaN over a 256-slot cache);
+    - the remote module's `rotate_half` as a signed-permutation matmul;
     - `lm_head` with a copy of its weight times 8 fed by the final norm with
       its weight over 8 (untied from the input embedding; same logits), and
       each MLP's `w1` and `w3` with copies of their weights times 4 fed by its
@@ -65,13 +64,11 @@ _cpu_gpu = extension.load_extension_file(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir,
                  'converted', 'lfm3_extension.py'))
 
-# Queries per attention block of a longer prefill. The Pixel 11's on-device
-# compiler takes LFM3's attention against 2,048 + 128 keys at up to 30
-# queries, not at 32; the bundle checked on a Pixel 11 uses 26. Against a
-# sliding layer's 256-slot cache it takes all 128 at once.
+# Queries per attention block of a longer prefill against 2,048 + 128 keys;
+# against a sliding layer's 256-slot cache all 128 queries run in one block.
 _QUERY_BLOCK = 26
-# LiteRT-LM's -1e9 is -inf in the TPU's 16-bit floats, which the Pixel 11 turns
-# into NaN in a sliding layer's decode attention over a 256-slot cache.
+# LiteRT-LM's -1e9 is -inf in the TPU's 16-bit floats, which gave NaN in a
+# sliding layer's decode attention over a 256-slot cache.
 _MASK_FLOOR = -3e4
 # The TPU keeps the sum of an int8 fully connected layer before its per-row
 # scale in 16-bit floats; lm_head and the MLP's w1 and w3 come closest to 65,504.
@@ -96,16 +93,15 @@ class Lfm3LiteRTShortConv(torch.nn.Module):
     del kwargs
     layer = past_key_values.layers[self.layer_idx]
     if attention_mask is None and hidden_states.shape[1] == 1:
-      # Decode: one product with the stacked taps and one sum. `short_conv`
-      # adds the taps one by one over six one-row slices of the state, which
-      # the Pixel 11's on-device compiler fails on in pieces of 7 or 8 layers
-      # ("Does not support overlap yet").
+      # Decode: one product with the stacked taps and one keepdim sum for
+      # single-partition static AOT lowering (instead of six one-row state
+      # slices).
       b, c, x_proj = self.in_proj(hidden_states).chunk(3, dim=-1)
       padded = torch.cat([layer.conv_states, b * x_proj], dim=1)
       # The depthwise weight [hidden, 1, L] as channels-last [1, L, hidden].
       taps = self.conv.weight.squeeze(1).transpose(0, 1).unsqueeze(0)
       # `tfl.sum`: the converter drops the kept axis of `Tensor.sum` ahead of
-      # a mul, and the Pixel 11 was checked with the axis kept.
+      # a mul.
       conv_out = torch.ops.tfl.sum(padded * taps, [1], True)
       if self.conv.bias is not None:
         conv_out = conv_out + self.conv.bias
@@ -129,10 +125,10 @@ class Lfm3LiteRTShortConv(torch.nn.Module):
 class PlainRMSNorm(torch.nn.Module):
   """RMSNorm without the `odml.rms_norm` composite, safe in 16-bit floats.
 
-  The Pixel 11's TPU computes in 16-bit floats, where the squares of LFM3's
-  small activations (about 1e-3 after a branch, before the sandwich norms)
-  underflow to 0. Dividing by the largest magnitude m first keeps the squares
-  near 1: x / sqrt(mean(x^2) + eps) = y / sqrt(mean(y^2) + eps / m^2), y = x / m.
+  In 16-bit float activations, the squares of LFM3's small activations (about
+  1e-3 after a branch, before the sandwich norms) underflow to 0. Dividing by
+  the largest magnitude m first keeps the squares near 1:
+  x / sqrt(mean(x^2) + eps) = y / sqrt(mean(y^2) + eps / m^2), y = x / m.
   """
 
   def __init__(self, weight: torch.nn.Parameter, eps: float):
@@ -161,10 +157,8 @@ def _attention_forward(
 ):
   """`Lfm3Attention.forward` with the per-head gate spread by a matmul.
 
-  The HF forward broadcasts the gate `[b, t, heads]` over each head with
-  `unsqueeze(-1)`; the Pixel 11's on-device compiler scrambles that reshape to
-  `[b, t, heads, 1]`. A matmul with a constant 0/1 matrix copies each head's
-  gate to its `head_dim` channels instead.
+  Replaces the HF forward's `unsqueeze(-1)` broadcast over `[b, t, heads]` with
+  a constant 0/1 matmul that copies each head's gate to its `head_dim` channels.
   """
   if hidden_states.shape[1] > _QUERY_BLOCK:
     return _query_block_attention_forward(
@@ -235,13 +229,12 @@ def _query_block_attention_forward(
 ):
   """`_attention_forward` of a split-cache prefill longer than 26 tokens.
 
-  The Pixel 11's on-device compiler rejects LFM3's attention against 2,048 + T
-  keys at 32, 64 and 128 queries ("Reshape input/output slice mismatch",
-  "Sharding failed: Invalid shards") and a reshape of a slice of the queries.
-  So each block of 26 queries computes them from its own rows of
-  `hidden_states` and attends to the S cached and all T new keys, a score block
-  `[1, kv_heads, groups * 26, S + T]`; K and V still come from all T tokens. A
-  sliding layer whose cache is its window takes all T queries in one block.
+  Tiles prefill attention into 26-query blocks for static KV+prefill attention
+  lowering against 2,048 + T keys: each block of 26 queries computes them from
+  its own rows of `hidden_states` and attends to the S cached and all T new
+  keys, a score block `[1, kv_heads, groups * 26, S + T]`; K and V still come
+  from all T tokens. A sliding layer whose cache is its window takes all T
+  queries in one block.
   """
   if (kwargs.get('k_ts_idx'), kwargs.get('v_ts_idx')) != (2, 3):
     raise ValueError('lfm3_g6_extension: query blocks need k_ts_idx=2 and'
@@ -292,11 +285,7 @@ def _query_block_attention_forward(
 
 
 def rotate_half_by_matmul(x: torch.Tensor) -> torch.Tensor:
-  """`rotate_half` as a matmul with a constant signed permutation.
-
-  The Pixel 11's on-device compiler rejects the half-width slices of a
-  128-wide head ("slice ... larger than allocated").
-  """
+  """`rotate_half` as a matmul with a constant signed permutation."""
   d = x.shape[-1]
   half = np.arange(d // 2)
   r = np.zeros((d, d), dtype=np.float32)
@@ -311,10 +300,10 @@ def _real_slots_from_split_mask(mask: torch.Tensor) -> torch.Tensor:
   The last T columns of a split-cache mask `[1, 1, T, S + T]` are this call's
   tokens; LiteRT-LM masks the column of every padding slot, so the diagonal of
   that block is unmasked exactly on the real slots. A strided slice reads the
-  diagonal (`torch.eye` lowers to `STABLEHLO_IOTA`, which the Pixel 11's
-  LiteRT runtime does not register) of the comparison, not of the raw mask:
-  LiteRT-LM's -1e9 is -inf in the TPU's 16-bit floats, and the raw read gave
-  all-zero conv states there.
+  diagonal (`torch.eye` lowers to `STABLEHLO_IOTA`, which LiteRT's runtime does
+  not register) of the comparison, not of the raw mask: LiteRT-LM's -1e9 is
+  -inf in the TPU's 16-bit floats, and the raw read gave all-zero conv states
+  there.
   """
   t = mask.shape[2]
   visible = mask[0, 0, :, -t:] > -1.0
@@ -347,8 +336,7 @@ def _model_forward(
 ):
   """`Lfm3Model.forward` for export: the exportable supplies masks and cache."""
   # The exportable's `valid_mask` reads the same diagonal with `>= 0`; the conv
-  # layers keep `_real_slots_from_split_mask`, as in the bundle checked on a
-  # Pixel 11.
+  # layers keep `_real_slots_from_split_mask`, as in the reference AOT export.
   del use_cache, cache_position, valid_mask
   hidden_states = (
       self.embed_tokens(input_ids) if inputs_embeds is None else inputs_embeds
@@ -458,8 +446,7 @@ class Lfm3G6Extension(_cpu_gpu.Lfm3Extension):
   def get_export_defaults(self, config_dict, task=None, target='cpu_gpu'):
     del config_dict, task, target
     # LiteRT-LM's NPU executor runs its handwritten sampler, masks and cache
-    # update only when the bundle asks for them; the bundle checked on a
-    # Pixel 11 asks for all three.
+    # update only when the bundle asks for them.
     return extension.ExportDefaults(export_kwargs={
         'use_jinja_template': True,
         'enable_neon_for_npu_greedy_sampling': True,
