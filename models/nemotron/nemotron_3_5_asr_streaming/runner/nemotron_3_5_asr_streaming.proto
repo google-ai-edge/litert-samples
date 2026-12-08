@@ -1,0 +1,50 @@
+// Copyright 2026 The ODML Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package litert.lm.proto;
+
+option java_multiple_files = true;
+
+// Model-intrinsic configuration for NVIDIA Nemotron-3.5-ASR-Streaming
+// cache-aware streaming FastConformer-RNNT speech recognition models, packed
+// into `Speech2TextModelType.custom_model` (field 100).
+message Nemotron35AsrStreaming {
+  // Audio frontend parameters (matching NemotronAsrStreamingFeatureExtractor).
+  optional int32 sample_rate_hz = 1;
+  optional int32 num_mel_bins = 2;
+  optional int32 win_length = 3;
+  optional int32 hop_length = 4;
+  optional int32 n_fft = 5;
+  optional float preemphasis = 6;
+  optional float log_zero_guard = 7;
+
+  // Cache-aware streaming FastConformer chunking & context parameters.
+  optional int32 subsampling_factor = 8;
+  optional int32 left_context_frames = 9;
+  optional int32 num_lookahead_tokens = 10;
+
+  // Language prompt conditioning parameters.
+  optional int32 num_prompts = 11;
+  optional int32 default_prompt_id = 12;
+  map<string, int32> prompt_dictionary = 13;
+
+  // RNN-T decoder & detokenizer parameters.
+  optional int32 decoder_hidden_size = 14;
+  optional int32 vocab_size = 15;
+  optional int32 blank_token_id = 16;
+  optional int32 max_symbols_per_step = 17;
+  optional bool skip_special_tokens = 18;
+}

@@ -1,0 +1,356 @@
+/*
+ * Copyright 2026 The Google AI Edge Authors. All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #04060f;
+}
+canvas {
+  display: block;
+  /* an OS-rendered reticle: it keeps moving while the GPU is saturated by
+     the model (prefill/decode), when a canvas-drawn one would freeze */
+  cursor: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2232%22%20height=%2232%22%20viewBox=%220%200%2032%2032%22%3E%3Cg%20fill=%22none%22%20stroke=%22%238ef7ff%22%20stroke-width=%221.6%22%20stroke-linecap=%22round%22%3E%3Ccircle%20cx=%2216%22%20cy=%2216%22%20r=%229%22%20stroke-opacity=%220.95%22/%3E%3Cpath%20d=%22M16%203v4M16%2025v4M3%2016h4M25%2016h4%22/%3E%3C/g%3E%3Ccircle%20cx=%2216%22%20cy=%2216%22%20r=%221.2%22%20fill=%22%23ffffff%22/%3E%3C/svg%3E") 16 16, crosshair;
+}
+
+/* --- AI Director side panel --- */
+#llm-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 360px;
+  background: rgba(6, 10, 22, 0.96);
+  border-left: 1px solid rgba(25, 230, 255, 0.35);
+  transform: translateX(100%);
+  transition: transform 0.25s ease;
+  display: flex;
+  flex-direction: column;
+  z-index: 10;
+  font-family: Consolas, 'Courier New', monospace;
+  cursor: default;
+}
+#llm-panel.open {
+  transform: translateX(0);
+}
+#llm-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  color: #19e6ff;
+  font-weight: bold;
+  letter-spacing: 2px;
+  border-bottom: 1px solid rgba(25, 230, 255, 0.25);
+  user-select: none;
+}
+/* every toggle is as wide as its longest label, so a change of text
+   (MODEL: E4B -> MODEL: 26B, THINK: OFF -> THINK: AUTO (ON)) never
+   shifts its neighbours */
+#llm-panel-head .head-toggle {
+  flex: none;
+  box-sizing: border-box;
+  text-align: center;
+  background: none;
+  border: 1px solid rgba(25, 230, 255, 0.4);
+  border-radius: 10px;
+  color: #19e6ff;
+  font: bold 10px Consolas, 'Courier New', monospace;
+  letter-spacing: 1px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+#llm-backend-toggle,
+#llm-think-toggle {
+  min-width: calc(13ch + 30px);
+}
+#llm-auto-toggle {
+  min-width: calc(9ch + 30px);
+}
+#llm-panel-head .head-toggle.off {
+  color: rgba(160, 200, 255, 0.4);
+  border-color: rgba(160, 200, 255, 0.25);
+}
+#llm-panel-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(25, 230, 255, 0.25);
+}
+.ptab {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: rgba(160, 200, 255, 0.55);
+  font: bold 11px Consolas, 'Courier New', monospace;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.ptab.active {
+  color: #19e6ff;
+  border-color: rgba(25, 230, 255, 0.4);
+}
+#llm-panel.files-mode #llm-panel-stream {
+  display: none;
+}
+#llm-panel-files {
+  display: none;
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  color: rgba(210, 230, 255, 0.85);
+  cursor: default;
+}
+#llm-panel.files-mode #llm-panel-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.file-list {
+  max-height: 168px;
+  overflow-y: auto;
+  border-bottom: 1px solid rgba(25, 230, 255, 0.2);
+  padding-bottom: 4px;
+}
+.file-view {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+.file-row {
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 3px;
+}
+.file-row.active {
+  background: rgba(25, 230, 255, 0.12);
+  color: #19e6ff;
+}
+.file-row:hover {
+  background: rgba(25, 230, 255, 0.08);
+}
+.file-row .bytes {
+  color: rgba(160, 200, 255, 0.4);
+  margin-left: 8px;
+}
+.file-head {
+  color: #19e6ff;
+  font-weight: bold;
+  margin-bottom: 6px;
+}
+.file-src {
+  white-space: pre-wrap;
+  background: rgba(4, 6, 15, 0.8);
+  border: 1px solid rgba(25, 230, 255, 0.15);
+  border-radius: 4px;
+  padding: 8px;
+  margin: 0;
+  overflow-x: auto;
+  line-height: 1.5;
+  user-select: text;
+}
+/* highlight.js tokens — neon theme (cyans/magentas/greens on the dark panel) */
+.file-src .hljs {
+  color: rgba(210, 230, 255, 0.9);
+  background: transparent;
+}
+.file-src .hljs-comment,
+.file-src .hljs-quote {
+  color: rgba(160, 200, 255, 0.38);
+  font-style: italic;
+}
+.file-src .hljs-keyword,
+.file-src .hljs-selector-tag,
+.file-src .hljs-deletion {
+  color: #ff5cf4;
+}
+.file-src .hljs-string,
+.file-src .hljs-regexp,
+.file-src .hljs-addition {
+  color: #5cff8f;
+}
+.file-src .hljs-title,
+.file-src .hljs-title.function_,
+.file-src .hljs-section {
+  color: #19e6ff;
+}
+.file-src .hljs-title.class_,
+.file-src .hljs-built_in,
+.file-src .hljs-literal,
+.file-src .hljs-type {
+  color: #ffd24d;
+}
+.file-src .hljs-number,
+.file-src .hljs-symbol,
+.file-src .hljs-bullet,
+.file-src .hljs-link {
+  color: rgba(180, 160, 255, 0.95);
+}
+.file-src .hljs-attr,
+.file-src .hljs-attribute,
+.file-src .hljs-variable,
+.file-src .hljs-template-variable,
+.file-src .hljs-params,
+.file-src .hljs-property {
+  color: rgba(210, 230, 255, 0.85);
+}
+.file-src .hljs-meta,
+.file-src .hljs-doctag {
+  color: rgba(255, 210, 77, 0.7);
+}
+.file-src .hljs-operator,
+.file-src .hljs-punctuation {
+  color: rgba(160, 200, 255, 0.65);
+}
+.file-src .hljs-emphasis {
+  font-style: italic;
+}
+.file-src .hljs-strong {
+  font-weight: bold;
+}
+#llm-panel-stream {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(210, 230, 255, 0.85);
+  user-select: text;
+}
+#llm-panel-ask {
+  padding: 8px 10px;
+  border-top: 1px solid rgba(25, 230, 255, 0.25);
+}
+#llm-ask {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(10, 16, 32, 0.9);
+  border: 1px solid rgba(25, 230, 255, 0.35);
+  border-radius: 3px;
+  color: #dff6ff;
+  font: 12px Consolas, 'Courier New', monospace;
+  padding: 6px 8px;
+  outline: none;
+}
+#llm-ask:focus {
+  border-color: #19e6ff;
+}
+#llm-ask::placeholder {
+  color: rgba(160, 200, 255, 0.45);
+}
+#llm-panel-stream .ok {
+  color: #5cff8f;
+}
+#llm-panel-stream .err {
+  color: #ff5cf4;
+}
+#llm-panel-stream .neutral {
+  color: rgba(210, 230, 255, 0.8);
+}
+#llm-panel-stream .thought {
+  color: rgba(180, 160, 255, 0.9);
+  font-style: italic;
+}
+#llm-panel-stream .def {
+  color: #19e6ff;
+}
+#llm-panel-stream .time {
+  color: rgba(160, 200, 255, 0.4);
+  margin-right: 6px;
+}
+#llm-panel-stream .gen {
+  border: 1px solid rgba(25, 230, 255, 0.25);
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin: 6px 0;
+}
+#llm-panel-stream .genhead {
+  color: rgba(160, 200, 255, 0.5);
+  font-size: 10px;
+  letter-spacing: 1px;
+  margin-bottom: 2px;
+}
+#llm-panel-stream .pthought {
+  color: rgba(180, 160, 255, 0.85);
+  font-style: italic;
+  font-size: 11px;
+  white-space: pre-wrap;
+  margin-bottom: 2px;
+}
+#llm-panel-stream .pbody {
+  white-space: pre-wrap;
+}
+#llm-panel-stream .chip-row {
+  margin: 4px 0;
+}
+#llm-panel-stream .chip {
+  display: inline-block;
+  border: 1px solid rgba(25, 230, 255, 0.35);
+  border-radius: 10px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: rgba(210, 230, 255, 0.9);
+  background: rgba(25, 230, 255, 0.06);
+}
+#llm-panel-stream .chip-running {
+  border-style: dashed;
+  color: #19e6ff;
+  animation: chip-pulse 1s ease-in-out infinite;
+}
+#llm-panel-stream .chip-ok {
+  border-color: rgba(92, 255, 143, 0.5);
+  color: #5cff8f;
+}
+#llm-panel-stream .chip-err {
+  border-color: rgba(255, 92, 244, 0.5);
+  color: #ff5cf4;
+}
+@keyframes chip-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+#llm-toggle {
+  position: fixed;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  z-index: 11;
+  background: rgba(6, 10, 22, 0.9);
+  color: #19e6ff;
+  border: 1px solid rgba(25, 230, 255, 0.4);
+  border-right: none;
+  padding: 14px 6px;
+  cursor: pointer;
+  font: bold 12px Consolas, 'Courier New', monospace;
+  writing-mode: vertical-rl;
+  letter-spacing: 3px;
+  transition: right 0.25s ease;
+}
+body.panel-open #llm-toggle {
+  right: 360px;
+}
+
+/* the right stick owns aim: the canvas draws the reticle, hide the pointer */
+body.pad-aim canvas#game {
+  cursor: none;
+}
