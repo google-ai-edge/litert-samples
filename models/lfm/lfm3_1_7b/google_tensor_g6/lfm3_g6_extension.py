@@ -74,6 +74,7 @@ _MASK_FLOOR = -3e4
 # scale in 16-bit floats; lm_head and the MLP's w1 and w3 come closest to 65,504.
 _LM_HEAD_SCALE = 8.0
 _FFN_SCALE = 4.0
+_PATCHED = '_lfm3_g6_patched'
 
 
 class Lfm3LiteRTShortConv(torch.nn.Module):
@@ -376,6 +377,12 @@ def _model_forward(
 @contextlib.contextmanager
 def patch_lfm3_model(model, export_config):
   """Applies the G6 export patches to every LFM3 module under `model`."""
+  if getattr(model, _PATCHED, False):
+    # litert-torch composes the registered extension with an explicit
+    # `model_extension` of the same class, which enters this patch twice; a
+    # second pass would rescale lm_head, w1 and w3 again.
+    yield
+    return
   if not getattr(export_config, 'split_cache', False):
     raise NotImplementedError(
         'lfm3_g6_extension: split-cache exports only (--split_cache=True);'
@@ -389,48 +396,51 @@ def patch_lfm3_model(model, export_config):
         ' use_v2=False.')
   replaced = []  # (parent, attribute, original module)
   forwards = []  # modules given an instance `forward`
-  for parent in list(model.modules()):
-    for name, child in list(parent.named_children()):
-      kind = type(child).__name__
-      if kind == 'Lfm3ShortConv':
-        setattr(parent, name, Lfm3LiteRTShortConv(child))
-        replaced.append((parent, name, child))
-      elif kind in ('Lfm3RMSNorm', 'RMSNorm'):
-        weight = child.weight
-        scale = {'embedding_norm': _LM_HEAD_SCALE, 'ffn_norm': _FFN_SCALE}
-        if name in scale:
-          weight = torch.nn.Parameter(
-              weight.detach() / scale[name], requires_grad=False
-          )
-        setattr(parent, name, PlainRMSNorm(weight, child.variance_epsilon))
-        replaced.append((parent, name, child))
-      elif name == 'lm_head':
-        setattr(parent, name, _scaled_linear(child, _LM_HEAD_SCALE))
-        replaced.append((parent, name, child))
-      elif type(parent).__name__ == 'Lfm3MLP' and name in ('w1', 'w3'):
-        setattr(parent, name, _scaled_linear(child, _FFN_SCALE))
-        replaced.append((parent, name, child))
   functions = []  # (remote modeling module, original rotate_half)
-  for module in model.modules():
-    kind = type(module).__name__
-    if kind == 'Lfm3Attention':
-      module.forward = functools.partial(_attention_forward, module)
-      forwards.append(module)
-    elif kind == 'Lfm3Model':
-      module.forward = functools.partial(_model_forward, module)
-      forwards.append(module)
-      modeling = sys.modules[type(module).__module__]
-      if modeling.rotate_half is not rotate_half_by_matmul:
-        functions.append((modeling, modeling.rotate_half))
-        modeling.rotate_half = rotate_half_by_matmul
-  if not any(type(m).__name__ == 'Lfm3Model' for m in forwards):
-    raise ValueError('lfm3_g6_extension: no Lfm3Model under the exported'
-                     ' module.')
-  print(f'lfm3_g6_extension: {len(replaced)} modules replaced,'
-        f' {len(forwards)} forwards')
   try:
+    for parent in list(model.modules()):
+      for name, child in list(parent.named_children()):
+        kind = type(child).__name__
+        if kind == 'Lfm3ShortConv':
+          setattr(parent, name, Lfm3LiteRTShortConv(child))
+          replaced.append((parent, name, child))
+        elif kind in ('Lfm3RMSNorm', 'RMSNorm'):
+          weight = child.weight
+          scale = {'embedding_norm': _LM_HEAD_SCALE, 'ffn_norm': _FFN_SCALE}
+          if name in scale:
+            weight = torch.nn.Parameter(
+                weight.detach() / scale[name], requires_grad=False
+            )
+          setattr(parent, name, PlainRMSNorm(weight, child.variance_epsilon))
+          replaced.append((parent, name, child))
+        elif name == 'lm_head':
+          setattr(parent, name, _scaled_linear(child, _LM_HEAD_SCALE))
+          replaced.append((parent, name, child))
+        elif type(parent).__name__ == 'Lfm3MLP' and name in ('w1', 'w3'):
+          setattr(parent, name, _scaled_linear(child, _FFN_SCALE))
+          replaced.append((parent, name, child))
+    for module in model.modules():
+      kind = type(module).__name__
+      if kind == 'Lfm3Attention':
+        module.forward = functools.partial(_attention_forward, module)
+        forwards.append(module)
+      elif kind == 'Lfm3Model':
+        module.forward = functools.partial(_model_forward, module)
+        forwards.append(module)
+        modeling = sys.modules[type(module).__module__]
+        if modeling.rotate_half is not rotate_half_by_matmul:
+          functions.append((modeling, modeling.rotate_half))
+          modeling.rotate_half = rotate_half_by_matmul
+    if not any(type(m).__name__ == 'Lfm3Model' for m in forwards):
+      raise ValueError('lfm3_g6_extension: no Lfm3Model under the exported'
+                       ' module.')
+    print(f'lfm3_g6_extension: {len(replaced)} modules replaced,'
+          f' {len(forwards)} forwards')
+    setattr(model, _PATCHED, True)
     yield
   finally:
+    if hasattr(model, _PATCHED):
+      delattr(model, _PATCHED)
     for modeling, original in functions:
       modeling.rotate_half = original
     for module in forwards:

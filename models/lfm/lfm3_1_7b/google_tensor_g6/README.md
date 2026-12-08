@@ -103,7 +103,7 @@ python verify_lfm3_1_7b_g6.py compare --work out_g6 --replies replies
 
 ## Checked
 
-- `lfm3_g6_extension_test.py`: 19 of 19 on Linux x86_64 and on macOS arm64.
+- `lfm3_g6_extension_test.py`: 21 of 21 on macOS arm64 (19 of 19 on Linux x86_64 before the two re-entry and restore tests).
 - The export and embedder stages, on Linux x86_64 in the environment above, from two copies of the recipe and of the checkpoint in different folders: the six files of the table, the same from both.
 
 The other checks compare with a bundle made from the same changes inside litert-torch, whose replies to both prompts on a compatible Tensor G6 device match the CPU reference text (with a LiteRT-LM CLI that has changes for multi-turn conversations, which are not upstream):

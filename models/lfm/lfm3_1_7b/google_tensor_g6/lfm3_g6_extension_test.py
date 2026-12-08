@@ -231,6 +231,25 @@ class PatchTest(absltest.TestCase):
     self.assertTrue(torch.equal(mlp.w1.weight, w1))
     self.assertIsInstance(layer.ffn_norm, Lfm3RMSNorm)
 
+  def test_nested_patch_scales_once(self):
+    model = Lfm3ForCausalLM()
+    mlp = model.model.layers[0].feed_forward
+    w1 = mlp.w1.weight.detach().clone()
+    with g6.patch_lfm3_model(model, _SPLIT):
+      with g6.patch_lfm3_model(model, _SPLIT):
+        self.assertTrue(torch.equal(mlp.w1.weight, w1 * 4))
+      self.assertTrue(torch.equal(mlp.w1.weight, w1 * 4))
+    self.assertTrue(torch.equal(mlp.w1.weight, w1))
+
+  def test_failed_patch_restores_the_model(self):
+    layer = Lfm3ForCausalLM().model.layers[0]
+    norm, w1 = layer.ffn_norm, layer.feed_forward.w1
+    with self.assertRaisesRegex(ValueError, 'no Lfm3Model'):
+      with g6.patch_lfm3_model(layer, _SPLIT):
+        pass
+    self.assertIs(layer.ffn_norm, norm)
+    self.assertIs(layer.feed_forward.w1, w1)
+
   def test_refuses_meta_weights(self):
     # How export_lib loads a checkpoint for use_v2.
     with weights_loader.init_params_on_meta():
