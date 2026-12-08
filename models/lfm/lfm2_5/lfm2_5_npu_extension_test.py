@@ -511,7 +511,7 @@ class Lfm25NpuExtensionTest(
       self.assertTrue(getattr(npu_meta, name))
 
   def test_stops_come_from_eos_id_for_65k_and_128k_models(self):
-    for eos in (7, [124900]):
+    for eos, want in ((7, [7]), ([124900], [124900]), ([7, 7], [7])):
       model = types.SimpleNamespace(
           generation_config=types.SimpleNamespace(eos_token_id=eos)
       )
@@ -524,7 +524,6 @@ class Lfm25NpuExtensionTest(
       meta = self.get_extension().build_llm_metadata(
           types.SimpleNamespace(model=model, tokenizer=None), None, None, meta
       )
-      want = [eos] if isinstance(eos, int) else eos
       self.assertEqual(
           [list(t.token_ids.ids) for t in meta.stop_tokens], [[i] for i in want]
       )

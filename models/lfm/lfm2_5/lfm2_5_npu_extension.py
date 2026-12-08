@@ -111,8 +111,12 @@ _HISTORY_THINKING_REWRITES = (
         'preserve_thinking',
     ),
     (
-        'and not keep_past_thinking and loop.index0 != ns.last_assistant_index',
-        'and not keep_past_thinking',
+        '(keep_past_thinking or loop.index0 == ns.last_assistant_index)',
+        'keep_past_thinking',
+    ),
+    (
+        'not keep_past_thinking and loop.index0 != ns.last_assistant_index',
+        'not keep_past_thinking',
     ),
 )
 
@@ -536,7 +540,10 @@ def _eos_ids(source_model_artifacts):
     eos = getattr(tokenizer, 'eos_token_id', None)
   if eos is None:
     return []
-  return [int(eos)] if isinstance(eos, int) else [int(i) for i in eos]
+  if isinstance(eos, int):
+    return [eos]
+  # Some generation configs list the same id twice ([7, 7]).
+  return list(dict.fromkeys(int(i) for i in eos))
 
 
 @extension.register_model_extension()
