@@ -41,6 +41,17 @@ from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
+# The reply's length bound, sent as `max_completion_tokens` (the field
+# `litert-lm serve` reads). About 250 characters: above a typical spoken
+# reply (~6 s at ~27 chars/s), short of a monologue. A reply cut at the bound
+# still ends with finish_reason "stop" and [DONE], so it is spoken as is.
+MAX_REPLY_TOKENS = 64
+
+
+class LlmStreamError(RuntimeError):
+    """A streamed reply that the server cut: an error frame, or no [DONE]."""
+
+
 # The prefill cliff was measured precisely on live Gemma E2B: a TOTAL prompt
 # (system + user) up to ~490 characters holds TTFT at 1.2 s, while at ~518 it
 # jumps to 10.6 s and stays flat beyond that (the litert-lm model bills a
@@ -222,7 +233,7 @@ class LlmClient:
         body = {
             "model": self.model,
             "stream": stream,
-            "max_tokens": 64,
+            "max_completion_tokens": MAX_REPLY_TOKENS,
             "messages": [
                 {"role": "system", "content": system or SYSTEM},
                 {"role": "user", "content": prompt},
@@ -242,7 +253,8 @@ class LlmClient:
         # offline path, where the text is synthesized in one call. The
         # reply_stream below does NOT truncate by max_chars — chunks go to
         # TTS as they arrive, and reply length is kept in check by the short
-        # system prompt, not by truncating after the fact.
+        # system prompt and the server-side MAX_REPLY_TOKENS bound, not by
+        # truncating after the fact.
         # content is a required key (its absence is contract drift → KeyError,
         # fail loud), but its VALUE can legitimately be null when a completion
         # ends on tool_calls — coerce that to "" so .strip() can't AttributeError.
@@ -260,7 +272,8 @@ class LlmClient:
         Each event is a dict: `{"type": "content", "text": ...}` — a chunk of
         the reply, to be synthesized as before; `{"type": "tool_call",
         "name": ..., "arguments": {...}}` — a function call (see
-        MOVE_HEAD_TOOL in demo/serve.py). Verified live on serve 0.15.0: the
+        MOVE_HEAD_TOOL in demo/serve.py). Verified live on serve 0.15.0 (and the
+        tool-call-or-text split again on 0.20.0): the
         runtime emits tool_calls AND content mutually exclusively (gesture — silent,
         speech — no tool_calls), in one chunk with no splitting — but the
         code still accumulates `function.arguments` by index in case the
@@ -268,6 +281,7 @@ class LlmClient:
         yields the tool_call once the stream has ended.
         """
         calls: dict[int, dict] = {}
+        done = False
         with self._post(prompt, stream=True, system=system,
                         tools=tools) as response:
             for raw in response:
@@ -276,6 +290,7 @@ class LlmClient:
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    done = True
                     break
                 try:
                     chunk = json.loads(data)
@@ -287,6 +302,11 @@ class LlmClient:
                     logger.warning("reply_stream: dropped malformed SSE chunk: %r",
                                    data)
                     continue
+                if isinstance(chunk, dict) and "error" in chunk:
+                    # litert-lm serve's `event: response.error` frame: the
+                    # reply failed mid-way and no [DONE] follows.
+                    raise LlmStreamError(
+                        f"litert-lm serve: {str(chunk['error']).strip()}")
                 choices = chunk.get("choices") or []
                 if not choices:
                     # A usage-only / keepalive chunk (choices == []) is valid in
@@ -306,6 +326,8 @@ class LlmClient:
                         entry["name"] = fn["name"]
                     if fn.get("arguments"):
                         entry["arguments"] += fn["arguments"]
+        if not done:
+            raise LlmStreamError("the reply stream ended without [DONE]")
         for entry in calls.values():
             if not entry["name"]:
                 # A tool_call accumulated arguments but never a name. The

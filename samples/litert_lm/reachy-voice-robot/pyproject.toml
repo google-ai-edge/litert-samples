@@ -4,8 +4,8 @@ version = "0.1.0"
 requires-python = "==3.12.*"
 dependencies = [
     "certifi>=2026.10.23",
-    "litert-lm==0.15.0",
-    "ai-edge-litert==2.3.0",
+    "litert-lm==0.20.0",
+    "ai-edge-litert==2.4.1",
     # Required by the LiteRT CompiledModel API (the current API; Interpreter is
     # deprecated) — vision and speech-to-text run through it.
     "ml-dtypes>=0.5",
