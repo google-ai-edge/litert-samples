@@ -124,7 +124,7 @@ final class const SeedReport({
 /// Reads and seeds the runtime skills directory. No state:
 /// [SkillRepository] holds the latest scan.
 class SkillStoreService {
-  /// [intents]: the executor the agent chat runs `run_intent` calls with; an
+  /// [intents]: the executor the agent chat runs `runIntent` calls with; an
   /// intent skill loads only when it can run every intent it names
   /// ([NativeIntentExecutor.isWhitelisted]).
   SkillStoreService({
@@ -360,7 +360,7 @@ class SkillStoreService {
       case SkillType.js || SkillType.mcp:
         return (
           null,
-          'Calls run_${skill.type.name}; this app runs only run_intent and '
+          'Calls run_${skill.type.name}; this app runs only runIntent and '
               'instruction-only skills',
         );
       case SkillType.intent:
@@ -369,7 +369,7 @@ class SkillStoreService {
         if (named.isEmpty) {
           return (
             null,
-            'Calls run_intent but names no intent: write intent `name` or '
+            'Calls runIntent but names no intent: write intent `name` or '
                 'intent: name, with one of the intents the executor accepts: '
                 '$runnable',
           );

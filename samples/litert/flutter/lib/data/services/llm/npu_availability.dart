@@ -27,14 +27,16 @@ import '../hardware/system_access.dart';
 import '../hardware/windows_hardware_info_service.dart'
     show encodePowerShellCommand, parseWindowsProbeOutput;
 
-/// The app's copy of flutter_edge_ai_litertlm 1.17.0's private NPU gate for
+/// The app's copy of litertlm_dart 0.20.1's private NPU gate for
 /// the stacks this app builds with. The plugin decides per vendor
 /// (`chooseNpuVendor` in `lib/src/ffi/npu_vendor_host.dart`): the vendors of
-/// the host's ABI (`NpuVendor.forAbi`), and for each whether the build carries
+/// the host's ABI (`NpuStack.forAbi`), and for each whether the build carries
 /// its stack (`npuStackOf`), then whether the device reaches it
 /// (`npuUnreachable` in `lib/src/ffi/backend_preference.dart`). It mirrors a
 /// private check because the plugin has no public API for "would a load reach
-/// the NPU here" (a plugin gap): none of these is exported.
+/// the NPU here" (a plugin gap): these are reachable only through its
+/// internal libraries (`internal_io.dart`), which carry no compatibility
+/// promise.
 ///
 /// The stacks here, by [abi] ([kAppNpuStacks]):
 /// - `android_arm64`: Qualcomm, which this app opts in to
@@ -95,8 +97,8 @@ NpuAvailability npuAvailabilityFor(
   _ => NpuUnavailable('no NPU dispatch stack ships for $abi', soc: soc),
 };
 
-/// The NPU vendor this build runs on each ABI: flutter_edge_ai_litertlm's
-/// `NpuVendor.abis`, narrowed to the stacks the app bundles (Qualcomm by its
+/// The NPU vendor this build runs on each ABI: litertlm_dart's
+/// `NpuStack.abis`, narrowed to the stacks the app bundles (Qualcomm by its
 /// opt-in, Intel in every Windows x64 build).
 const kAppNpuStacks = {
   'android_arm64': 'Qualcomm',
@@ -132,7 +134,7 @@ String? npuBuildRefusal(LiteRtLmNpuTarget target, String abi) {
         'compiled for the $target NPU, and this build has no '
             'MediaTek NPU stack (opt-in, not enabled)',
       _ =>
-        'compiled for the $target NPU, and flutter_edge_ai_litertlm runs '
+        'compiled for the $target NPU, and litertlm_dart runs '
             'Qualcomm, Google Tensor, MediaTek and Intel NPU builds only',
     };
   }
@@ -353,7 +355,7 @@ final class PlatformNpuProbes implements NpuProbes {
     }
   }
 
-  /// flutter_edge_ai_litertlm 1.17.0's `_linuxQualcommNpuError` (private:
+  /// litertlm_dart 0.20.1's `_linuxQualcommNpuError` (private:
   /// mirrored, as above), asked only on linux_arm64. The device files are
   /// opened read-only and closed at once: that maps no memory and opens no
   /// DSP session.
@@ -384,7 +386,7 @@ final class PlatformNpuProbes implements NpuProbes {
     return null;
   }
 
-  /// flutter_edge_ai_litertlm 1.17.0's `checkIntelNpuStack` over the
+  /// litertlm_dart 0.20.1's `checkIntelNpuStack` over the
   /// executable's directory, with its wording.
   @override
   String? windowsIntelDispatch() {
@@ -392,7 +394,7 @@ final class PlatformNpuProbes implements NpuProbes {
     return File(p.join(dir, 'LiteRtDispatch.dll')).existsSync()
         ? null
         : 'LiteRtDispatch.dll is not beside the executable ($dir). Every '
-              'Windows x64 build with flutter_edge_ai_litertlm puts the Intel '
+              'Windows x64 build with litertlm_dart puts the Intel '
               'NPU stack there; ship all the DLLs the build put next to the '
               'executable with the app';
   }

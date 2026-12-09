@@ -2,7 +2,7 @@
   "format": "kb-prebuilt/2",
   "key": {
     "format": "kb-index/3",
-    "documents": "c526cda32930fcc5e3fd3212694b143775612068215eb13330da94df088b165d",
+    "documents": "1d9717b59401b39625082704b7abfa6d80fc95e139f0f08b81c48b45b476a9da",
     "chunker": "md-chunker-1/1400/300",
     "documentPrefix": "title: none | text: ",
     "modelId": "embeddinggemma-2-740m",
@@ -10,11 +10,11 @@
     "dim": 768
   },
   "profileId": "embeddinggemma-2-740m-litertlm-24d962e9-e7a8a220-text-retrieval-prefix-v1",
-  "chunks": 355,
-  "dbBytes": 3743744,
-  "dbSha256": "2f79873ea3d99d05df00f7a441d2116e15c010d7fb40decf022b98ac8814859f",
-  "store": "flutter_edge_ai_sqlite 2.1.1",
+  "chunks": 354,
+  "dbBytes": 3735552,
+  "dbSha256": "b49c2ac5b00400a20ef73663ee8f7bf3fb728a1704c234aa58c2e4a52992423a",
+  "store": "flutter_edge_ai_sqlite 2.3.0",
   "embedderBackend": "cpu",
   "builtOn": "macos",
-  "builtAt": "2026-10-22T21:22:36.915738Z"
+  "builtAt": "2026-12-07T10:24:04.542750Z"
 }

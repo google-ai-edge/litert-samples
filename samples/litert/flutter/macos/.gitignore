@@ -19,3 +19,8 @@
 # Xcode-related
 **/dgph
 **/xcuserdata/
+
+# litert-samples' root .gitignore leaves out *.xcworkspace, and Flutter cannot
+# build this platform without Runner.xcworkspace ("No ... project configured").
+!Runner.xcworkspace/
+!Runner.xcodeproj/project.xcworkspace/

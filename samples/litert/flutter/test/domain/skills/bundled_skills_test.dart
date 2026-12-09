@@ -47,6 +47,18 @@ void main() {
         expect(skill.type, SkillType.intent);
       });
 
+      test('calls the intent tool by the name the chat declares', () {
+        // The chat declares the agent package's runIntentTool
+        // (AgentToolNames.runIntent); a skill naming another tool made the
+        // model answer "I do not have access" after loading it.
+        final instructions = parseSkillMd(text).instructions;
+        expect(
+          instructions,
+          contains('`${agent.AgentToolNames.runIntent}` tool'),
+        );
+        expect(instructions, isNot(contains('run_intent')));
+      });
+
       test('names only intents the app has', () {
         final named = intentsNamedIn(parseSkillMd(text).instructions);
         expect(named, isNotEmpty);

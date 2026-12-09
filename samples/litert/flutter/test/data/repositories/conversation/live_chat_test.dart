@@ -38,6 +38,7 @@ void main() {
   late FakeToolModel model;
   late LiveChat live;
   final cats = Uint8List.fromList([1, 2, 3]);
+  final dogs = Uint8List.fromList([4, 5, 6]);
   final skills = [_bundled('current-time')];
 
   setUp(() async {
@@ -194,7 +195,6 @@ void main() {
         'send); one that produced something keeps it, and one that sent none '
         'keeps the image in context', () {
       final chat = open().chat;
-      final dogs = Uint8List.fromList([4, 5, 6]);
       settle(stopped: false, sentImage: cats);
       settle(stopped: true, sentImage: null);
 
@@ -212,22 +212,37 @@ void main() {
       expect(live.imageInContext, same(dogs), reason: 'it answered');
     });
 
-    test('a failed turn loses the image; the prefill stays measurable unless '
-        'a stop was requested', () async {
+    test('a failed turn is taken back (litertlm_dart rebuilds the '
+        'conversation without it): an earlier image stays, the one it sent is '
+        'lost, and the next prefill is unmeasurable', () {
       final chat = open().chat;
       settle(stopped: false, sentImage: cats);
 
       live.failTurn(sentImage: null);
 
-      expect(live.prepareSend(chat, cats).resent, ImageLoss.failure);
-      expect(live.prepareSend(chat, null).rebuildPending, isFalse);
+      expect(live.imageInContext, same(cats));
+      final next = live.prepareSend(chat, cats);
+      expect(next.image, isNull);
+      expect(next.rebuildPending, isTrue);
 
-      final done = live.beginTurn();
-      final stopping = live.stop();
-      live.failTurn(sentImage: cats);
-      live.endTurn(done);
-      await stopping;
-      expect(live.prepareSend(chat, null).rebuildPending, isTrue);
+      live.failTurn(sentImage: dogs);
+
+      expect(live.imageInContext, same(cats));
+      expect(live.prepareSend(chat, dogs).resent, ImageLoss.failure);
+    });
+
+    test('a stop before any output takes the turn back: the image it sent '
+        'is lost, an earlier one stays', () {
+      final chat = open().chat;
+      settle(stopped: false, sentImage: cats);
+
+      settle(stopped: true, sentImage: dogs, responded: false);
+
+      expect(live.imageInContext, same(cats));
+      final next = live.prepareSend(chat, dogs);
+      expect(next.image, same(dogs));
+      expect(next.resent, ImageLoss.stop);
+      expect(next.rebuildPending, isTrue);
     });
 
     test('a cancelled turn counts as a stop: the image stays, the next '
@@ -274,37 +289,36 @@ void main() {
       },
     );
 
-    test(
-      'a rebuild from the mirror (a transcript for a replayed placeholder) '
-      'clears the pending recovery and loses the image (rebuild); a stopped '
-      'turn after it that produced nothing keeps the image it sent',
-      () async {
-        final chat = open().chat;
-        settle(stopped: false, sentImage: cats);
-        final slot = live.mirror.begin(
-          user: kSpokenQuestionPlaceholder,
-          turn: 7,
-          audio: true,
-        );
-        live.mirror
-          ..reply(slot, 'Paris.')
-          ..replayed(live.mirror.turns);
-        expect(live.mirror.setUser(7, 'Capital of France?'), isTrue);
-        settle(stopped: true, sentImage: null);
-        expect(live.mirrorRebuildDue, isTrue);
+    test('a rebuild from the mirror (a transcript for a replayed placeholder) '
+        'clears the pending recovery and loses the image (rebuild); a stopped '
+        'turn after it that produced nothing is taken back with the image it '
+        'sent', () async {
+      final chat = open().chat;
+      settle(stopped: false, sentImage: cats);
+      final slot = live.mirror.begin(
+        user: kSpokenQuestionPlaceholder,
+        turn: 7,
+        audio: true,
+      );
+      live.mirror
+        ..reply(slot, 'Paris.')
+        ..replayed(live.mirror.turns);
+      expect(live.mirror.setUser(7, 'Capital of France?'), isTrue);
+      settle(stopped: true, sentImage: null);
+      expect(live.mirrorRebuildDue, isTrue);
 
-        final plan = await live.planReplay(chat, (full: 2000, afterReset: 900));
-        expect(plan!.clear, isTrue);
-        await live.applyReplay(chat, plan);
+      final plan = await live.planReplay(chat, (full: 2000, afterReset: 900));
+      expect(plan!.clear, isTrue);
+      await live.applyReplay(chat, plan);
 
-        expect(live.mirrorRebuildDue, isFalse);
-        final next = live.prepareSend(chat, cats);
-        expect(next.rebuildPending, isFalse);
-        expect(next.resent, ImageLoss.rebuild);
-        settle(stopped: true, sentImage: cats, responded: false);
-        expect(live.imageInContext, same(cats), reason: 'no stop was pending');
-      },
-    );
+      expect(live.mirrorRebuildDue, isFalse);
+      final next = live.prepareSend(chat, cats);
+      expect(next.rebuildPending, isFalse);
+      expect(next.resent, ImageLoss.rebuild);
+      settle(stopped: true, sentImage: cats, responded: false);
+      expect(live.imageInContext, isNull);
+      expect(live.prepareSend(chat, cats).resent, ImageLoss.stop);
+    });
 
     test('the metrics before the turn are the live session\'s', () {
       final chat = open().chat;
@@ -314,8 +328,8 @@ void main() {
     });
 
     test('a budget recreate loses the image (budget) and clears the pending '
-        'recovery: a stopped turn on the fresh chat that produced nothing keeps '
-        'the image it sent', () async {
+        'recovery: a stopped turn on the fresh chat that produced nothing is '
+        'taken back with the image it sent', () async {
       final chat = open().chat;
       settle(stopped: false, sentImage: cats);
       settle(stopped: true, sentImage: null);
@@ -329,7 +343,8 @@ void main() {
       expect(next.resent, ImageLoss.budget);
       expect(next.rebuildPending, isFalse);
       settle(stopped: true, sentImage: cats, responded: false);
-      expect(live.imageInContext, same(cats));
+      expect(live.imageInContext, isNull);
+      expect(live.prepareSend(fresh, cats).resent, ImageLoss.stop);
     });
 
     test('a rebuild loses the image (reset)', () async {
@@ -342,7 +357,7 @@ void main() {
   });
 
   group(
-    'the native conversation on the NPU (rebuilt from text after a stop)',
+    'the native conversation on the NPU (rebuilt with its media after a stop)',
     () {
       setUp(() async {
         await live.close();
@@ -362,52 +377,50 @@ void main() {
         await live.rebuild(kVoiceChatProfile, const []);
       });
 
-      test('a stopped turn loses the image and makes the next prefill '
-          'unmeasurable', () {
+      test('a stopped turn keeps the image (litertlm_dart replays it) and '
+          'makes the next prefill unmeasurable', () {
         final chat = open().chat;
         settle(stopped: false, sentImage: cats);
 
         settle(stopped: true, sentImage: null);
 
         final next = live.prepareSend(chat, cats);
-        expect(next.image, same(cats));
-        expect(next.resent, ImageLoss.stop);
+        expect(next.image, isNull);
+        expect(next.resent, isNull);
         expect(next.rebuildPending, isTrue);
-        expect(live.imageInContext, isNull);
-        settle(stopped: false, sentImage: cats);
+        expect(live.imageInContext, same(cats));
+        settle(stopped: false, sentImage: null);
         expect(live.prepareSend(chat, null).rebuildPending, isFalse);
       });
 
-      test('a stop in the turn that first sent the image loses it', () {
+      test('a stop in the turn that first sent the image keeps it', () {
         settle(stopped: true, sentImage: cats);
 
-        expect(live.prepareSend(open().chat, cats).resent, ImageLoss.stop);
+        expect(live.prepareSend(open().chat, cats).resent, isNull);
       });
 
-      test('a cancelled turn counts as a stop', () {
+      test('a cancelled turn keeps the image like a stop', () {
         final chat = open().chat;
 
         live.cancelTurn(sentImage: cats);
 
         final next = live.prepareSend(chat, cats);
-        expect(next.resent, ImageLoss.stop);
+        expect(next.resent, isNull);
         expect(next.rebuildPending, isTrue);
       });
 
-      test('a stopped audio turn makes the next turn rebuild from the '
-          'mirror, which clears the pending recovery', () async {
+      test('a stopped audio turn rebuilds nothing from the mirror: the '
+          'plugin replays the recording', () async {
         final chat = open().chat;
         live.mirror.begin(user: kSpokenQuestionPlaceholder, audio: true);
 
         settle(stopped: true, sentImage: null);
 
-        expect(live.mirrorRebuildDue, isTrue);
-        final plan = await live.planReplay(chat, (full: 2000, afterReset: 900));
-        expect(plan!.clear, isTrue);
-        expect(plan.why, ContextResetReason.rebuildAfterStop);
-        await live.applyReplay(chat, plan);
         expect(live.mirrorRebuildDue, isFalse);
-        expect(live.prepareSend(chat, null).rebuildPending, isFalse);
+        expect(
+          await live.planReplay(chat, (full: 2000, afterReset: 900)),
+          isNull,
+        );
       });
     },
   );

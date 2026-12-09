@@ -31,28 +31,42 @@ abstract final class PromptBuilder {
       skills.isEmpty ? '' : ' (${skills.join(', ')})';
 
   /// On an agent chat, the instruction of a turn with excerpts, typed or
-  /// spoken (after "The question is in this audio."): a request one of
-  /// [skills] serves goes to that skill, anything else is answered from the
-  /// excerpts without a tool call. A per-turn tool restriction does not
-  /// exist: `InferenceChat.tools` and `toolChoice` are fixed at creation
-  /// (in flutter_edge_ai 2.4.0's `InferenceChat`, `lib/src/chat.dart`,
-  /// `toolChoice` is a final field and `tools` a fixed view of the final
-  /// `_tools`).
+  /// spoken (after "The question is in this audio."): a question about this
+  /// app, the machine it runs on or this moment goes to the matching one of
+  /// [skills], anything else is answered from the excerpts without a tool
+  /// call. A run-time skill outside those three is not invited on a turn
+  /// with excerpts; on a turn without them it is, as before. A per-turn tool
+  /// restriction does not exist: `InferenceChat.tools` and `toolChoice` are
+  /// fixed at creation (flutter_edge_ai 2.8.0 `lib/src/chat.dart`).
   ///
   /// It names the skills, from the chat's own list, and no intent: named
-  /// skills are followed better than a generic "use your skills", and a
-  /// skill added at run time whose request clears the gate stays reachable,
-  /// where an instruction to answer with no tool call would silence it.
+  /// skills are followed better than a generic "use your skills". Its three
+  /// scopes are the trade-off: a skill about the here and now stays
+  /// reachable when its question clears the gate, any other skill waits for
+  /// a turn without excerpts.
   /// Spoken device questions can clear the audio gate against the
   /// accelerator, backend and memory docs, so they reach this instruction
   /// with excerpts. Without any instruction a knowledge question can be
   /// pulled into a `runIntent` call: a detour with a failed step on screen.
   /// With any wording a turn can end with an empty reply, most often right
   /// after a `loadSkill`.
+  ///
+  /// The excerpts come first as general documentation and a skill only for
+  /// a question about this app, the machine it runs on or this moment (no
+  /// topic of a bundled skill is named): measured on
+  /// Gemma 4 E2B (LiteRT-LM 0.20, GPU), the earlier "If the request matches
+  /// one of your skills (…), load it and follow it instead of the excerpts"
+  /// loaded a skill for "Which entitlements does an iPhone app need to load a
+  /// big model?" on 16 of 20 seeds (greedy too), at times `current-time`;
+  /// this wording, decoded greedily as the app does ([kSampler]), loads none
+  /// for knowledge questions (five tried) and still loads
+  /// `device-info` for "How much memory does this device have?" and
+  /// `current-time` for "What time is it?".
   static String excerptSkills(List<String> skills) =>
-      'If the request matches one of your skills${_named(skills)}, load it '
-      'and follow it instead of the excerpts; otherwise answer from the '
-      'excerpts with no tool call. ';
+      'These excerpts are general documentation. Answer from them with no '
+      'tool call, unless the question is about this app, the machine it runs '
+      'on, or this moment right now; then load the matching one of your '
+      'skills${_named(skills)} and follow it instead. ';
 
   /// Appended to an image turn on an agent chat that is not a question the
   /// app recognizes: the picture alone takes no tool, a request one of
@@ -70,8 +84,9 @@ abstract final class PromptBuilder {
   /// numbered from 1, the instruction, then the question.
   ///
   /// [skills]: the names of the agent chat's skills (empty: a plain chat).
-  /// With some, the excerpts are framed as reference documentation and the
-  /// skills come first ([excerptSkills]).
+  /// With some, the excerpts are framed as general documentation and a skill
+  /// is for a question about this app, the machine it runs on or this moment
+  /// ([excerptSkills]).
   static String build(
     String question,
     List<Passage> passages, {
@@ -111,7 +126,8 @@ abstract final class PromptBuilder {
   /// [spokenQuestionWithSkills]). With them: the excerpts numbered from 1, then
   /// the instruction. On an agent chat ([skills]: the names of its skills) a
   /// spoken question cannot be routed before the reply (there are no words
-  /// yet), so the excerpts never forbid a skill ([excerptSkills]). [image]: a
+  /// yet), so the excerpts leave the skills of [excerptSkills]'s three
+  /// scopes reachable. [image]: a
   /// picture goes with the turn ([spokenImageHint] on an agent chat).
   static String buildSpoken(
     List<Passage> passages, {

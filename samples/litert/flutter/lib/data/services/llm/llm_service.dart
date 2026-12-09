@@ -329,9 +329,8 @@ class LlmService {
   }
 
   /// One tiny generation so the first real turn does not pay for lazy native
-  /// setup. Uses the shared chat sampler: on `.litertlm` the
-  /// first session's sampler can stay in effect for later ones. The session
-  /// is closed before any chat opens.
+  /// setup. Uses the shared chat sampler ([kSampler]), as every chat does.
+  /// The session is closed before any chat opens.
   ///
   /// [withImage] (the model was loaded with image support): the prompt also
   /// carries a 32×32 PNG, so the vision encoder's first use (~1.3 s extra)
@@ -354,7 +353,7 @@ class LlmService {
     try {
       final image = withImage ? await _warmUpImage() : null;
       final audio = withAudio ? _warmUpAudio() : null;
-      session = await model.createSession(
+      session = await model.openSession(
         temperature: sampler.temperature,
         topK: sampler.topK,
         maxOutputTokens: 1,

@@ -68,10 +68,13 @@ each one runs:
 | File | Source | Compiled for | Text | Vision and audio towers |
 |---|---|---|---|---|
 | `gemma-4-E2B-it.litertlm` (2.6 GB) | [litert-community/gemma-4-E2B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) | no chip: any device | GPU or CPU | CPU |
-| Qualcomm NPU build for phones: `gemma-4-E2B-it_qualcomm_sm8750.litertlm` | the same repository | Snapdragon 8 Elite (SM8750) phones | NPU | CPU: its towers are not compiled for the NPU |
 | Qualcomm NPU build for boards: `gemma-4-E2B-it_Qualcomm_QCS8275.litertlm` | the same repository | QCS8275 boards such as the VENTUNO Q | NPU | NPU |
 | Intel NPU builds, compiled for one processor family each: `…_intel_LNL.litertlm`, `…_intel_PTL.litertlm` | the same repository | Intel Core Ultra 200V (Lunar Lake); Core Ultra series 3 (Panther Lake) | NPU | CPU |
 | Gemma 4 E2B with the vision and audio towers compiled for the NPU too, one file per chip | provided by Google, not yet published | one chip each | NPU | NPU |
+
+The same repository also publishes Google Tensor builds (`…_Google_Tensor_G5.litertlm`, `…_Google_Tensor_G6.litertlm`).
+This app does not enable the Google Tensor NPU stack (litertlm_dart's `google_tensor_npu` opt-in), so it refuses
+them and says so.
 
 The app does not choose where a tower runs: it loads every tower the file has and leaves the backend to
 flutter_edge_ai_litertlm, which places each one from the file (a backend the tower declares, the NPU for a tower
@@ -85,8 +88,7 @@ photo, from the moment the app hands the question to the chat.
 | Phone | Chat model | Text | Towers | Spoken question, first token | Photo, first token |
 |---|---|---|---|---|---|
 | Galaxy S24 (Snapdragon 8 Gen 3, SM8650) | `gemma-4-E2B-it.litertlm` | GPU | CPU | 0.86 s | 5.5 s |
-| Galaxy S25 Ultra (Snapdragon 8 Elite, SM8750) | `gemma-4-E2B-it_qualcomm_sm8750.litertlm` | NPU | CPU | 0.32 s | 3.2 s |
-| Galaxy S24, S25 Ultra, S26 (SM8850) | the builds with NPU towers, one for each phone's chip | NPU | NPU | 0.27–0.32 s | 0.64–0.76 s |
+| Galaxy S24 (SM8650), S25 Ultra (SM8750), S26 (SM8850) | the builds with NPU towers, one for each phone's chip | NPU | NPU | 0.27–0.32 s | 0.64–0.76 s |
 
 The app never moves a model to another backend on its own. The chat model's engine is registered without its
 backend fallback (`LiteRtLmEngine(backendFallback: false)`): a load runs on the backend asked for or fails, and the

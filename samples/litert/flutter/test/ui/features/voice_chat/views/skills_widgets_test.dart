@@ -188,7 +188,7 @@ void main() {
       'up a new skill and says the conversation started over', (tester) async {
     final timeText =
         '---\nname: current-time\ndescription: The time.\n---\nCall the '
-        '`run_intent` tool with intent `current_time`.';
+        '`runIntent` tool with intent `current_time`.';
     final store = FakeSkillStore(
       catalog: catalogOf(
         [timeText],

@@ -14,13 +14,15 @@
 
 import 'dart:async';
 
+import 'package:flutter_edge_ai/engine.dart'
+    show ChatRequest, ResolvedChatRequest, SessionRequest;
 import 'package:flutter_edge_ai/flutter_edge_ai.dart' hide ModelSpec;
 
 /// [InferenceModelSession] driven by the test. It mimics the `.litertlm` FFI
 /// session: the prompt is buffered until [getResponseAsync] is listened to,
 /// and [stopGeneration] cancels natively only while a reply is streaming —
 /// the stream then closes cleanly, like native `CANCELLED`.
-class FakeInferenceSession implements InferenceModelSession {
+class FakeInferenceSession extends InferenceModelSession {
   final List<Message> queries = [];
   StreamController<String>? _reply;
   bool _streaming = false;
@@ -155,26 +157,27 @@ class FakeInferenceModel extends InferenceModel {
   int chatsCreated = 0;
   int closeCalls = 0;
 
-  /// When set, [createSession] waits for it, like a slow conversation create.
+  /// When set, opening a session waits for it, like a slow conversation
+  /// create.
   Completer<void>? createGate;
   int _creating = 0;
 
-  /// Most [createSession] calls ever in flight at once.
+  /// Most session opens ever in flight at once.
   int maxConcurrentCreates = 0;
   double? nativeTokensPerSecond;
-  FakeInferenceSession? _session;
-
   FakeInferenceSession get lastSession =>
       created.isEmpty ? throw StateError('No session yet') : created.last;
-
-  @override
-  InferenceModelSession? get session => _session;
 
   @override
   final int maxTokens;
 
   @override
   ModelFileType get fileType => ModelFileType.litertlm;
+
+  /// The legacy singleton lane is never used: the app opens its chats and
+  /// sessions with `openChat` / `openSession`.
+  @override
+  InferenceModelSession? get session => null;
 
   @override
   Future<InferenceModelSession> createSession({
@@ -189,7 +192,16 @@ class FakeInferenceModel extends InferenceModel {
     bool enableThinking = false,
     List<Tool> tools = const [],
     int? maxOutputTokens,
-  }) async {
+  }) => throw UnsupportedError('createSession: use openSession');
+
+  @override
+  List<InferenceModelSession> get engineSessions =>
+      created.where((s) => !s.closed).toList();
+
+  @override
+  Future<InferenceModelSession> openEngineSession(
+    SessionRequest request,
+  ) async {
     _creating++;
     if (_creating > maxConcurrentCreates) maxConcurrentCreates = _creating;
     try {
@@ -197,55 +209,42 @@ class FakeInferenceModel extends InferenceModel {
     } finally {
       _creating--;
     }
-    await _session?.close();
     final session = FakeInferenceSession()
       ..nativeTokensPerSecond = nativeTokensPerSecond;
     created.add(session);
     sessionSettings.add((
-      temperature: temperature,
-      topK: topK,
-      maxOutputTokens: maxOutputTokens,
+      temperature: request.temperature,
+      topK: request.topK,
+      maxOutputTokens: request.maxOutputTokens,
     ));
-    return _session = session;
+    return session;
   }
 
+  /// Counts each `openChat`; like the FFI model, a chat with no type gets the
+  /// installed one (Gemma 4).
   @override
-  Future<InferenceChat> createChat({
-    double? temperature,
-    int? randomSeed,
-    int? topK,
-    double? topP,
-    int tokenBuffer = 256,
-    String? loraPath,
-    bool? supportImage,
-    bool? supportAudio,
-    List<Tool> tools = const [],
-    bool? supportsFunctionCalls,
-    bool enableThinking = false,
-    ModelType? modelType,
-    ToolChoice toolChoice = ToolChoice.auto,
-    int? maxFunctionBufferLength,
-    String? systemInstruction,
-    int? maxOutputTokens,
-  }) {
+  ResolvedChatRequest resolveChatRequest(ChatRequest request) {
     chatsCreated++;
-    return super.createChat(
-      temperature: temperature,
-      randomSeed: randomSeed,
-      topK: topK,
-      topP: topP,
-      tokenBuffer: tokenBuffer,
-      loraPath: loraPath,
-      supportImage: supportImage,
-      supportAudio: supportAudio,
-      tools: tools,
-      supportsFunctionCalls: supportsFunctionCalls,
-      enableThinking: enableThinking,
-      modelType: modelType ?? ModelType.gemma4,
-      toolChoice: toolChoice,
-      maxFunctionBufferLength: maxFunctionBufferLength,
-      systemInstruction: systemInstruction,
-      maxOutputTokens: maxOutputTokens,
+    return super.resolveChatRequest(
+      ChatRequest(
+        temperature: request.temperature,
+        randomSeed: request.randomSeed,
+        topK: request.topK,
+        topP: request.topP,
+        tokenBuffer: request.tokenBuffer,
+        loraPath: request.loraPath,
+        supportImage: request.supportImage,
+        supportAudio: request.supportAudio,
+        tools: request.tools,
+        supportsFunctionCalls: request.supportsFunctionCalls,
+        enableThinking: request.enableThinking,
+        modelType: request.modelType ?? ModelType.gemma4,
+        toolChoice: request.toolChoice,
+        maxFunctionBufferLength: request.maxFunctionBufferLength,
+        systemInstruction: request.systemInstruction,
+        maxOutputTokens: request.maxOutputTokens,
+        responseFormat: request.responseFormat,
+      ),
     );
   }
 
@@ -255,6 +254,8 @@ class FakeInferenceModel extends InferenceModel {
   @override
   Future<void> close() async {
     closeCalls++;
-    await _session?.close();
+    for (final session in created) {
+      await session.close();
+    }
   }
 }

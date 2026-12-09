@@ -65,32 +65,12 @@ final class ChatFactory {
     ),
   };
 
-  /// Whether flutter_edge_ai_litertlm (1.15.0 on) rewinds a stopped turn in
-  /// place: as the next turn starts, the native conversation is put back to
-  /// before the stopped turn and given that turn again — the message as it was
-  /// sent, image and recording included, and the partial reply — so it keeps
-  /// every earlier image and recording too (`RecoveringConversationHandle`,
-  /// `canRewind` in `ffi_inference_model.dart`). True on the GPU and the CPU.
-  /// On the NPU, whose executor rolls back one token at most, it rebuilds the
-  /// conversation from the turns' text instead. A backend the engine does not
-  /// report counts as the NPU here (the plugin rewinds then, but the app
-  /// would rather send an image twice than lose it). On the GPU and the CPU
-  /// the plugin also falls back to that rebuild when a rewind fails or the
-  /// stopped turn does not wind down within 5 s, and the app cannot tell
-  /// (only a log line says so).
-  bool get stopRewinds =>
-      _llm.isLoaded &&
-      switch (_llm.model.activeBackend) {
-        PreferredBackend.gpu || PreferredBackend.cpu => true,
-        PreferredBackend.npu || null => false,
-      };
-
   /// A plain chat: no tool declarations at all (`tools` stays empty, so the
   /// native session gets no `tools_json`). Built with the chat model's image
   /// and audio support (a chat without `supportAudio` would drop a recording
   /// without a word).
   Future<InferenceChat> plain(ConversationProfile profile) =>
-      _llm.model.createChat(
+      _llm.model.openChat(
         temperature: _sampler.temperature,
         topK: _sampler.topK,
         maxOutputTokens: profile.maxOutputTokens,
@@ -104,7 +84,7 @@ final class ChatFactory {
   /// template and [skills] is not empty, otherwise the plain one.
   ///
   /// Every skill is added selected: `addAll` defaults to unselected, which
-  /// would leave the prompt's skill list empty. Built over our own `createChat`
+  /// would leave the prompt's skill list empty. Built over our own `openChat`
   /// with the shared [kSampler], only the two tools Demo 1 uses
   /// ([kAgentTools]) and the chat model's image and audio support (audio is
   /// what `AgentSession.ask(audioBytes:)` requires). `AgentSession.fromModel`
@@ -112,10 +92,10 @@ final class ChatFactory {
   /// declares all four `agentTools` (`runSkill` and `runMcp` as well, which no
   /// executor here runs) and always passes a `modelType` to the chat
   /// (`gemma4` unless told). No `modelType` here: the native session takes its
-  /// tool format from the type the model was installed with
-  /// (flutter_edge_ai_litertlm 1.14.0 `FfiInferenceModel._nativeToolsJson`
-  /// reads the model's type, not the chat's), and a chat-only type would
-  /// disagree with it. A chat model with tools off always gets the plain chat.
+  /// tool format and model type from the model it was installed as
+  /// (flutter_edge_ai_litertlm 1.22 `FfiInferenceModel.resolveChatRequest`
+  /// and `_nativeTools`), and a chat-only type would disagree with it. A chat
+  /// model with tools off always gets the plain chat.
   Future<(InferenceChat, AgentChat?)> build(
     ConversationProfile profile,
     List<Skill> skills,
@@ -129,7 +109,7 @@ final class ChatFactory {
       registry,
       systemPromptTemplate: template,
     );
-    final chat = await _llm.model.createChat(
+    final chat = await _llm.model.openChat(
       temperature: _sampler.temperature,
       topK: _sampler.topK,
       maxOutputTokens: profile.maxOutputTokens,

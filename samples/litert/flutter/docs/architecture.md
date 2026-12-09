@@ -126,12 +126,12 @@ the detector with `tool/prune_yolo26n_head.py`.
   through the same text encoder.
 - **Two LiteRT copies.** `flutter_litert` carries its own LiteRT runtime, and the LiteRT-LM native bundle of
   `flutter_edge_ai_litertlm` contains another. Whisper, moonshine and Inflect run through the LiteRT C API of that
-  bundle (`LiteRtBindings` in `flutter_edge_ai_litertlm`) and EmbeddingGemma 2 through its LiteRT-LM embedding engine,
+  bundle (`LiteRtBindings` in `litertlm_dart`) and EmbeddingGemma 2 through its LiteRT-LM embedding engine,
   the same copy as the chat model; only the detector uses `flutter_litert`'s. The two copies coexist; never link both
   statically.
   - Android: LiteRT-LM links LiteRT into its own library; `flutter_litert` loads its separate `libLiteRt.so`.
-  - iOS and macOS: each copy is its own image with two-level symbol binding, and each ships a Metal accelerator under
-    its own name (LiteRT-LM's is `LiteRtLmMetalAccelerator`), so both GPU paths work side by side.
+  - iOS and macOS: each copy is its own image with two-level symbol binding; LiteRT-LM's Metal accelerator is linked
+    into `libLiteRtLm` and `flutter_litert` ships its own as a framework, so both GPU paths work side by side.
   - Linux and Windows: both packages would install a LiteRT library of the same name next to the app, and the
     LiteRT-LM bundle loads it with `RTLD_GLOBAL` on Linux, so the process has one LiteRT. The runner's `CMakeLists.txt`
     sets `FLUTTER_LITERT_BUNDLE_DESKTOP_RUNTIME` to `OFF` (flutter_litert 4.1.0 and newer): `flutter_litert` then
@@ -217,22 +217,24 @@ record (PCM16 16 kHz mono) -> push-to-talk capture -> energy gate -> VoiceSessio
    skills are examples: no prompt names a skill, an intent or a topic, and the only skill names the model sees are the
    loaded catalog's, listed in the agent chat's system prompt and in the per-turn hints `PromptBuilder` builds from
    that list.
-7. **Streaming reply.** One chat slot (`createChat`) serves both demos; entering a demo opens it with that demo's
+7. **Streaming reply.** One chat (`openChat`) serves both demos; entering a demo opens it with that demo's
    profile (`kVoiceChatProfile`, `kCameraProfile`). Text deltas update the bubble through `partialReply`. A budget
    guard starts the chat over before the context overflows (a recording counts 25 tokens per second), and before
    `InferenceChat`'s own trim would fire (`kContextHeadroomTokens`). The repository keeps a text mirror of the
    conversation (`HistoryMirror`: the question — "[voice question]" for an audio turn until its transcript arrives —
-   and the reply). After a stop flutter_edge_ai_litertlm rewinds the conversation in place on the GPU and the CPU:
-   the stopped turn's image, recording and partial reply stay, so the app does not send the image again (only after
-   a stopped turn that began during the plugin's recovery from an earlier stop and produced nothing, which may never
-   have reached the model). When a rewind fails or the stopped turn does not wind down, the plugin rebuilds the
-   conversation from text instead and only logs it, so the app cannot tell that the earlier images and recordings
-   are gone. LiteRT-LM's token count holds a rewound stopped exchange twice, so after a stop the budget guard errs
-   high (both reported upstream). On the NPU the plugin always rebuilds the conversation from text only.
-   A chat that must be rebuilt replays the mirror's newest turns as text: after a stop on the NPU while an audio
-   turn is in it (`clearHistory(replayHistory:)`, instead of the plugin's own rebuild, which replays the text only,
-   so an audio question would have no words) and after an interrupted skill call every
-   turn that fits beside the next one, after a budget reset at most a quarter of the window. `InferenceChat`'s
+   and the reply). After a stop litertlm_dart recovers the conversation as the next turn starts: it rewinds it in
+   place where it can, and rebuilds it from the full messages, images and recordings included, where it cannot (the
+   NPU, a failed rewind, and a session that shares one native conversation with others — which `openChat` does on
+   iOS, on the Linux and Windows GPU, on Android's CPU and GPUs other than Adreno and Mali, and on the Linux
+   Qualcomm NPU, so a barge-in there replays the whole conversation). Either way the stopped turn's image, recording
+   and partial reply stay, so the app does not send the image again. A turn stopped before it produced anything is
+   taken back on both sides, and so is a failed turn: the image that turn sent is lost and the next turn sends it
+   again, while earlier images stay. LiteRT-LM's token count holds a rewound stopped exchange twice, so after a stop
+   the budget guard errs high (reported upstream).
+   A chat the app itself rebuilds replays the mirror's newest turns as text (`clearHistory(replayHistory:)`, or a
+   fresh chat): after a transcript arrives for a spoken question the live chat holds only as its placeholder, and
+   after an interrupted skill call every turn that fits beside the next one, after a budget reset at most a quarter
+   of the window. `InferenceChat`'s
    history (flutter_edge_ai) holds each turn's WAV (≤ ~960 KB per 30 s question) until the next rebuild or reset;
    the context budget bounds that to about six 30 s questions at 8192 tokens.
    **Transcript job (audio mode).** Once the reply's playback has drained and the turn is idle, Whisper transcribes
@@ -412,8 +414,8 @@ error the UI shows, with an explicit way out (Run on NPU / GPU / CPU, Run detect
   `NpuDispatchUnavailableException.message` (the NPU cannot be reached here). A file compiled for an NPU
   (`isCompiledForNpu`) runs on no other backend, and a file read as compiled for none never on the NPU; a file whose
   header the plugin cannot read keeps every backend, so the card offers it the NPU where this device offers one (flutter_edge_ai_litertlm
-  1.17.0's README,
-  [Where a model runs](https://pub.dev/packages/flutter_edge_ai_litertlm/versions/1.17.0#where-a-model-runs)): the
+  1.23.1's README,
+  [Where a model runs](https://pub.dev/packages/flutter_edge_ai_litertlm/versions/1.23.1#where-a-model-runs)): the
   strict load refuses the GPU and the CPU for the first and the NPU for the second (`wrongBackend`). A file compiled
   for an NPU vendor this build does not run on this ABI (`npuBuildRefusal` in
   `lib/data/services/llm/npu_availability.dart`: Qualcomm runs on Android and Linux arm64, Intel on Windows x64, the
@@ -431,11 +433,11 @@ error the UI shows, with an explicit way out (Run on NPU / GPU / CPU, Run detect
   `bundleProblem`: no Retry. For `wrongBackend` over a build compiled for an NPU, the card offers Run on NPU while the NPU is offered. For
   a generic file, a `wrongBackend` refusal or a retryable engine failure offers Run on GPU / Run on CPU, whichever it is not on; the other refusals (an incomplete
   file, an NPU this package has no dispatch for) and a failure that is not retryable offer none.
-  `lib/data/services/llm/npu_availability.dart` mirrors flutter_edge_ai_litertlm 1.17.0's private per-vendor NPU
+  `lib/data/services/llm/npu_availability.dart` mirrors litertlm_dart 0.20.1's private per-vendor NPU
   gate (`chooseNpuVendor` / `npuStackOf` in `lib/src/ffi/npu_vendor_host.dart`, `npuUnreachable` in
   `lib/src/ffi/backend_preference.dart`) for the stacks this app builds with, because the plugin has no public API
   for it: Qualcomm on Android arm64 when `libcdsprpc.so` opens and on Linux arm64 when the Qualcomm probe passes
-  (bundled only because `pubspec.yaml` sets `qualcomm_npu: true` for `flutter_edge_ai_litertlm` under
+  (bundled only because `pubspec.yaml` sets `qualcomm_npu: true` for `litertlm_dart` under
   `hooks: user_defines`; the Google Tensor and MediaTek stacks are opt-in and not enabled), and Intel on Windows x64
   when `LiteRtDispatch.dll` is beside the executable. The plugin has no Windows device probe, so the app adds one:
   the present compute accelerators as `Get-PnpDevice -Class ComputeAccelerator -PresentOnly` lists them (Windows
