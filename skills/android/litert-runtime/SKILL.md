@@ -8,7 +8,6 @@ description: Configures and implements LiteRT (.tflite) on-device inference on A
   Play services (play-services-litert), migrating from legacy org.tensorflow.lite.Interpreter,
   GpuDelegate, or play-services-tflite, and latency benchmarking. Don't use for running
   generative text LLMs with .litertlm files or for Python model conversion.
-  Android-only (Kotlin); for Flutter or cross-platform apps use litert-flutter-tflite.
 license: Complete terms in LICENSE.txt
 metadata:
   author: Google LLC
