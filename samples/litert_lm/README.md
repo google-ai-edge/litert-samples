@@ -2,7 +2,7 @@
 
 Usage examples and inference workflows for LiteRT-LM.
 
-For one app on Android, iOS, macOS, Windows and Linux in Dart, see the Flutter sample, [`samples/litert/flutter/`](../litert/flutter/).
+For one Dart app on Android, iOS, macOS, Windows and Linux, see the [Flutter sample](../litert/flutter/).
 
 ## Samples
 

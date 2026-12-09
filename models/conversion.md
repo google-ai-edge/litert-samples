@@ -330,7 +330,7 @@ Vision, audio, diffusion and encoder models produce one or more `.tflite` graphs
 2. [accuracy-safe-quantization](../skills/accuracy-safe-quantization/SKILL.md): the ladder from fp16 float-casting through dynamic int8 to int4 blockwise, verifying parity against the float source after every step.
 3. [on-device-verification](../skills/on-device-verification/SKILL.md): reference dumps from the source model, device CPU as the control, a strict GPU compile (never CPU-or-GPU, which hides fallback), the residency line, and three gates.
 
-[compiled-model-app-scaffolding](../skills/compiled-model-app-scaffolding/SKILL.md) then builds the Android app around the verified model; for one app on every platform, the Flutter skills [litert-flutter-tflite](../skills/flutter/litert-flutter-tflite/SKILL.md) and [litert-flutter-app](../skills/flutter/litert-flutter-app/SKILL.md) build it in Dart. Worked examples: [SAM 3](sam3/sam3_image/converted/), [Qwen3-TTS](qwen/qwen3_tts/converted/) and [Bonsai Image 4B](bonsai/bonsai_image_4b/) below.
+[compiled-model-app-scaffolding](../skills/compiled-model-app-scaffolding/SKILL.md) then builds the Android app around the verified model. For one app on every platform in Dart, [litert-flutter-tflite](../skills/flutter/litert-flutter-tflite/SKILL.md) runs a `.tflite` model directly, and [litert-flutter-app](../skills/flutter/litert-flutter-app/SKILL.md) runs speech and embedding models through the `flutter_edge_ai` packages. The [Flutter sample](../samples/litert/flutter/) runs a detector, Whisper, moonshine, Inflect and EmbeddingGemma 2 this way. Worked examples: [SAM 3](sam3/sam3_image/converted/), [Qwen3-TTS](qwen/qwen3_tts/converted/) and [Bonsai Image 4B](bonsai/bonsai_image_4b/) below.
 
 ## 13. Recipes in this directory
 
