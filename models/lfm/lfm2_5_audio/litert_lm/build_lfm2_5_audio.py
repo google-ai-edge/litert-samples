@@ -153,9 +153,8 @@ def compile_model(args):
   if args.compiled_dir.exists():
     raise SystemExit(f"{args.compiled_dir} exists; remove it to compile again")
   decoder = args.export_dir / "model_quantized.tflite"
-  # The float32 encoder: each NPU runs it in its own 16-bit format (Tensor
-  # G6 bfloat16, SM8850 float16), which keeps the DFT and mel matrices at
-  # full width instead of int8.
+  # The float32 encoder, which each NPU runs in 16-bit floats: the DFT and
+  # mel matrices keep their full width instead of int8.
   encoder = args.export_dir / "audio_encoder.tflite"
   dec_dir = args.compiled_dir / "decoder"
   enc_dir = args.compiled_dir / "audio_encoder"
@@ -169,14 +168,13 @@ def compile_model(args):
     if text.sha256(args.options_file) != text.OPTIONS_SHA256:
       raise SystemExit(f"{args.options_file} is not {text.OPTIONS_FILE} of"
                        f" {text.OPTIONS_REPO} at {text.OPTIONS_REVISION}")
-    # The decoder as the text recipe compiles it; the encoder with bfloat16
-    # truncation and without the decoder's option file. With "half", the
-    # Pixel's encoder output broke the transcription and the answer.
+    # The decoder as the text recipe compiles it; the encoder with 16-bit
+    # floats too, without the decoder's option file.
     for src, out_dir, extra in (
         (decoder, dec_dir, {"google_tensor_truncation_type": "half",
                             "google_tensor_extra_options_path":
                                 str(args.options_file)}),
-        (encoder, enc_dir, {"google_tensor_truncation_type": "bfloat16"}),
+        (encoder, enc_dir, {"google_tensor_truncation_type": "half"}),
     ):
       result = aot_lib.aot_compile(
           str(src), output_dir=out_dir,

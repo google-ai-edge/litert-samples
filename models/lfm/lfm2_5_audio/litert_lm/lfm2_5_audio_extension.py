@@ -292,9 +292,12 @@ class NemoLogMel(nn.Module):
     diff = (log_mel - mean) * v_mask
     s = torch.maximum(diff.abs().amax(dim=-1, keepdim=True),
                       torch.tensor(1e-4, dtype=z))
-    scaled = (diff / s) * torch.rsqrt(count - 1.0)
-    var = torch.maximum(scaled.pow(2).mean(dim=-1, keepdim=True) * f_rows,
-                        floor)
+    # Squares of diff / s (at most 1), the 1 / (count - 1) after the mean:
+    # scaled by it first, most squares fell below 2^-14, and on Tensor G6 in
+    # 16-bit floats the std came out far too small.
+    var = torch.maximum(
+        (diff / s).pow(2).mean(dim=-1, keepdim=True) * (f_rows / (count - 1.0)),
+        floor)
     std = s * (var * torch.rsqrt(var))
     norm_mel = ((BESSEL_SCALE * diff)
                 / (BESSEL_SCALE * std + BESSEL_SCALED_EPS)) * v_mask
