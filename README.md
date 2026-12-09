@@ -223,7 +223,7 @@ All runnable applications live under **[`samples/`](samples/)**. New application
 
 #### 🖥️ Dedicated Hardware & Platform Setup Guides (`samples/platforms/`)
 
-Step-by-step instructions to build, deploy, and run LiteRT & LiteRT-LM demos on specific hardware targets:
+Step-by-step instructions to build, deploy, and run the Flutter sample's LiteRT & LiteRT-LM demos ([`samples/litert/flutter/`](samples/litert/flutter/)) on specific hardware targets:
 * 🤖 **[Android Phones (`samples/platforms/android/`)](samples/platforms/android/)** — GPU, CPU, and Snapdragon NPU setup.
 * 🍎 **[iPhone / iOS (`samples/platforms/ios/`)](samples/platforms/ios/)** — Xcode signing and Metal GPU acceleration.
 * 🟢 **[NVIDIA Jetson Orin (`samples/platforms/nvidia/`)](samples/platforms/nvidia/)** — Edge Linux GPU deployment.
@@ -269,7 +269,7 @@ Each directory under [`models/`](models/) is a complete, reproducible recipe con
 
 #### 1. AI Coding Agent Skills (`skills/`)
 
-Point your AI coding agent (Claude Code, Gemini CLI, Cursor, etc.) at **[`skills/`](skills/)** to automate model conversion, GPU surgical patching, quantization, verification, benchmarking, and Android app generation.
+Point your AI coding agent (Claude Code, Gemini CLI, Cursor, etc.) at **[`skills/`](skills/)** to automate model conversion, GPU surgical patching, quantization, verification, benchmarking, and app generation: an Android app in Kotlin, or one Flutter app for phones, desktops and boards.
 
 * **Model Lifecycle Skills (in execution order)**:
   1. [`skills/litert-conversion-workflow/`](skills/litert-conversion-workflow/) — Convert HF LLM/VLM checkpoints into verified `.litertlm` bundles (architecture classification, export, chat templates, quality gates).
@@ -337,6 +337,7 @@ litert-samples/
 
 When authoring new application or inference code with LiteRT:
 * ✅ **MUST USE**: The **LiteRT `CompiledModel` API** for `.tflite` models (Kotlin, C++, Swift, Python, JS) and **[LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)** for `.litertlm` LLM/VLM bundles.
+* 🦋 **ONE APP FOR SEVERAL PLATFORMS**: a single Flutter app in Dart, on [`flutter_litert`](https://pub.dev/packages/flutter_litert) (`CompiledModel` for `.tflite`) and [`flutter_edge_ai_litertlm`](https://pub.dev/packages/flutter_edge_ai_litertlm) or [`litertlm_dart`](https://pub.dev/packages/litertlm_dart) (LiteRT-LM for `.litertlm`), rather than the inference written twice in Kotlin and Swift behind MethodChannels. See [`AGENTS.md`](AGENTS.md) and the [`litert-flutter-app`](skills/flutter/litert-flutter-app/) skill.
 * ❌ **DO NOT USE**: The legacy TensorFlow Lite `Interpreter` API (`tflite::Interpreter`, `org.tensorflow.lite.Interpreter`, `tf.lite.Interpreter`) or manual delegate wiring. Samples under [`samples/litert_interpreter/`](samples/litert_interpreter/) are preserved only for legacy migration reference.
 * 🔄 **MIGRATING**: Follow the [LiteRT Migration Guide](https://ai.google.dev/edge/litert/migration) or run the [`litert-compiled-model-migration`](skills/litert-compiled-model-migration/) agent skill.
 
