@@ -74,7 +74,7 @@ For `lfm2_5_audio_1_5b` the NPU export and embedder stages give these files in t
 | File | Bytes | sha256 |
 |---|---:|---|
 | `model_quantized.tflite` | 1,183,552,816 | `52342ee7e0b5908a5970da75282c5d057acd155de8c9fe9687da135b2448d3c2` |
-| `audio_encoder.tflite` | 457,010,560 | `73d469e447dbcc281cd0cff6da5362b3e24801e6cfc039626c05519ba21d527a` |
+| `audio_encoder.tflite` | 457,142,768 | `3dc366e92e44be2583f1757fe7648c29974fe051f2b065aeaf9afa5bbdd3b013` |
 | `audio_adapter_fp16.tflite` | 10,508,672 | `fb43d040bcf73626a52dc8b3d3df1fccbed71d108a5331cc5263f5c805ef5bf8` |
 | `embedder_direct.tflite` | 135,794,728 | `0212f4cb4731b2496de67de524186b170052c14d037cb83b43480e90f5274aac` |
 
@@ -109,7 +109,7 @@ The decoder, its metadata and its template are the text recipe's ([what it chang
 | `match_checkpoint` on the architecture `Lfm2AudioForConditionalGeneration`; `load_config` turns config.json's `lfm` block into an `lfm2` text config, with `<\|im_end\|>` (7) and `<\|text_end\|>` (130) as EOS ids | The config has no `model_type`. With the `lfm2` text config the stock resolver also composes the text recipe's extension, whose stops are the EOS ids |
 | `get_export_defaults`: the text recipe's defaults with the task `multimodal_lm`; `patch_context`: the built-in `lfm2` class patches | The exporter asks only the extension it found for the checkpoint, and enters the class patches by the config's model type, here `lfm2_audio` |
 | The encoder takes PCM rows, [1, 2048, 160], and computes NeMo's front end in the graph: pre-emphasis 0.97, a 400-sample Hann window in a 512-point DFT as two matmuls, 128 Slaney mel bins, the log, and per-feature mean and unbiased std over the clip's rows (the rows up to the last non-zero sample) | LiteRT-LM hands the encoder the raw clip (`skip_mel_spectrogram_extraction`); padding rows stay out of the statistics and the attention |
-| Each frame scaled by its largest sample before the DFT, with the log adding it back; quiet frames through a second branch 128 times larger; no constant below 2^-14 | The power stays in the range of 16-bit floats, and no constant becomes 0 in them |
+| Each frame scaled by its largest sample before the DFT, with the log adding it back; the DFT over 2 and the mel filters times 4; quiet frames through a second branch 128 times larger; no constant below 2^-14 | The power stays in the range of 16-bit floats: under 10,000, with its small bins above 2^-14 (with the DFT over 16, the bins that fell below gave most of Tensor G6's log-mel error), and no constant becomes 0 in them |
 | The std from the squares of d / max\|d\| over each feature's rows, times rows / (count - 1) after their mean | Scaled by 1 / sqrt(count - 1) before squaring, most squares were below 2^-14, the smallest normal 16-bit float: compiled for Tensor G6 with 16-bit floats, that log-mel reached 128 where the float32 one stays under 4, and the encoder's output had nothing of the clip |
 | BatchNorm folded into the depthwise convolution; each LayerNorm as plain operators on d = x - mean(x) over max\|d\|; attention through `bmm_4d` with an additive mask | Only builtin operators, so the NPU compilers take the whole encoder; the squares of d stay in range in 16-bit floats |
 | `conv6` of the subsampling over 16 and the linear after it times 16; each feed-forward's second linear times 4 and its input over 4 | The NPU sums an int8 fully connected layer in 16-bit floats before its per-row scale; the float32 result is the same |
@@ -128,7 +128,7 @@ The decoder, its metadata and its template are the text recipe's ([what it chang
 - LFM2.5-Audio-1.5B on macOS arm64 in the environment above:
   - The NPU export and embedder stages give the four hashes above.
   - `reference`: all four prompts end with a stop id. The transcription reads "Near the fire, and the ornaments fred brought home from india on the mantle board." (the closest margin between the two best tokens 0.039, at step 3); the question gets "India" (closest margin 3.972). `parity`: for the transcription, the question and the arithmetic prompt the greedy tokens equal those of the float32 model in PyTorch, and the first step's logits correlate at 0.9995 to 0.9997.
-  - The CPU bundle through `litert-lm run` of the `litert-lm` 0.20.1 wheel on the CPU (`--attachment` for the clip, `--audio-backend cpu`): `compare` finds the transcription and the question equal to `reference.json`; the two text prompts differ at step 0, where the reference's two best tokens are 0.157 and 0.017 apart. The reference is the NPU export with float activations; the CPU bundle has int8 activations, and LiteRT-LM ran its decoder with 16-bit float activations (its CPU default).
+  - The CPU bundle through `litert-lm run` of the `litert-lm` 0.20.1 wheel on the CPU (`--attachment` for the clip, `--audio-backend cpu`): `compare` finds the question's reply equal to `reference.json`. The transcription differs at step 3, a comma where the reference's two best tokens are 0.039 apart; the two text prompts differ at step 0, where they are 0.157 and 0.017 apart. The reference is the NPU export with float activations; the CPU bundle has int8 activations, and LiteRT-LM ran its decoder with 16-bit float activations (its CPU default).
 
 - The compile and bundle stages for LFM2.5-Audio-1.5B on Linux x86_64 from that NPU export, with the vendors' SDKs:
   - Tensor G6: every operator on the NPU (the decoder's 2,128 and 1,123, the encoder's 2,535); each signature of the compiled graphs is one `DISPATCH_OP`.
@@ -137,9 +137,13 @@ The decoder, its metadata and its template are the text recipe's ([what it chang
 - Both bundles by the steps above, with `litert_lm_advanced_main` of stock LiteRT-LM (main at `aec2e807`, built for `android_arm64`):
   - On a Galaxy S26 Ultra (SM8850, LiteRT's Qualcomm dispatch library with the QNN HTP libraries), `compare` finds all four replies equal to `reference.json` (4 of 4).
   - On a Pixel 11 Pro (Tensor G6, LiteRT 2.4.0's `libLiteRtDispatch_GoogleTensor.so`), `compare` finds 3 of 4 replies equal to `reference.json`: the transcription, the question and the arithmetic prompt. The passage reply differs at step 0, where the reference's two best tokens are 0.017 apart.
-- The compiled encoders alone, through LiteRT 2.4.0's `run_model` with the test clip, against the float32 export on the CPU over the clip's 70 audio rows: Tensor G6 relative error 0.0093 (the worst row's cosine similarity 0.99972); with `google_tensor_truncation_type="bfloat16"` it was 0.0241 (0.99618), and that output alone, through the adapter and decoder on the CPU, wrote "Fred" and "India".
+- The compiled encoders alone, through LiteRT 2.4.0's `run_model` with the test clip, against the float32 export on the CPU over the clip's 70 audio rows: relative error 0.0033 on Tensor G6 and 0.0032 on SM8850 (the worst row's cosine similarity 0.99997 on both). An earlier encoder compiled for Tensor G6 with `google_tensor_truncation_type="bfloat16"` gave 0.0241 (0.99618), and that output alone, through the adapter and decoder on the CPU, wrote "Fred" and "India".
 
-Not run from this folder yet: `lfm2_5_audio_1_5b_jp`.
+- LFM2.5-Audio-1.5B-JP, the same stages and checks with `jp_qa` as a fifth prompt:
+  - `reference`: all five prompts end with a stop id. This checkpoint answers the transcription request on the English clip with a description of it, through 29 steps where the two best tokens are under 0.3 apart (the closest 0.003); the question gets "India", `jp_qa` "日本の首都は東京です。17 + 25 = 32。". `parity`: the greedy tokens of the transcription, the question and the arithmetic prompt equal those of the float32 model in PyTorch, first-step logits correlating at 0.9994 to 0.9995.
+  - The CPU bundle through `litert-lm run`: 3 of 5 equal to `reference.json` (the question, the passage and `jp_qa`); the transcription differs at step 11 and the arithmetic prompt at step 7, where the reference's two best tokens are 0.056 and 0.145 apart.
+  - The compile stages: as for LFM2.5-Audio-1.5B, every operator on the NPU (Tensor G6: 2,128, 1,123 and 2,535; SM8850: 253 `FULLY_CONNECTED` on their int8 weight), both bundles read back equal to their sources.
+  - On the Galaxy S26 Ultra 5 of 5; on the Pixel 11 Pro 4 of 5: the transcription follows the reference for 54 steps and differs at step 55, where its two best tokens are 0.009 apart.
 
 ## Files
 

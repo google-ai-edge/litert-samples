@@ -200,12 +200,15 @@ class NemoLogMel(nn.Module):
     angle = 2.0 * math.pi * torch.remainder(n * k, N_FFT) / N_FFT
     window = torch.hann_window(
         WIN_LENGTH, periodic=False, dtype=torch.float64).reshape(-1, 1)
-    # The DFT over 16 (and the mel filters times 256) keep the power the same.
+    # The DFT over 2 and the mel filters times 4 keep the power the same. |X|
+    # is at most half the window's sum (99.75), so the power stays under
+    # 10,000, while small bins stay above 2^-14: with the DFT over 16, those
+    # that fell below gave most of Tensor G6's log-mel error.
     self.register_buffer(
-        'dft_cos', (0.0625 * window * torch.cos(angle)).float(),
+        'dft_cos', (0.5 * window * torch.cos(angle)).float(),
         persistent=False)
     self.register_buffer(
-        'dft_sin', (-0.0625 * window * torch.sin(angle)).float(),
+        'dft_sin', (-0.5 * window * torch.sin(angle)).float(),
         persistent=False)
     mel = audio_utils.mel_filter_bank(
         num_frequency_bins=N_FFT // 2 + 1,
@@ -216,6 +219,11 @@ class NemoLogMel(nn.Module):
         norm='slaney',
         mel_scale='slaney',
     )
+    self.register_buffer(
+        'mel_filters_hi', torch.from_numpy((mel * 4.0).astype(np.float32)),
+        persistent=False)
+    # The quiet-frame branch's filters: its re and im are the DFT over 16,
+    # clamped, times 128.
     self.register_buffer(
         'mel_filters', torch.from_numpy((mel * 256.0).astype(np.float32)),
         persistent=False)
@@ -267,9 +275,9 @@ class NemoLogMel(nn.Module):
     xs = frames / m
     re = torch.matmul(xs, self.dft_cos)
     im = torch.matmul(xs, self.dft_sin)
-    mel_hi = torch.matmul(re * re + im * im, self.mel_filters)
-    re_lo = _clamp_sym_relu(re, 0.03125) * 128.0
-    im_lo = _clamp_sym_relu(im, 0.03125) * 128.0
+    mel_hi = torch.matmul(re * re + im * im, self.mel_filters_hi)
+    re_lo = _clamp_sym_relu(re, 0.25) * 16.0
+    im_lo = _clamp_sym_relu(im, 0.25) * 16.0
     mel_lo = torch.matmul(re_lo * re_lo + im_lo * im_lo, self.mel_filters)
     g_lo = torch.minimum(LOG_GUARD_LO / m, torch.tensor(128.0, dtype=z))
     g_hi = g_lo * (1.0 / 128.0)
