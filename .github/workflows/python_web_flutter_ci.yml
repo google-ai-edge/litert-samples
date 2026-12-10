@@ -24,6 +24,7 @@ jobs:
       js_web: ${{ steps.filter.outputs.js_web }}
       python: ${{ steps.filter.outputs.python }}
       flutter: ${{ steps.filter.outputs.flutter }}
+      flutter_image_classification: ${{ steps.filter.outputs.flutter_image_classification }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +52,9 @@ jobs:
             flutter:
               - 'samples/litert/flutter/**'
               - 'samples/litert/desktop_demo/**'
+              - '.github/workflows/python_web_flutter_ci.yml'
+            flutter_image_classification:
+              - 'samples/litert/image_classification/flutter/**'
               - '.github/workflows/python_web_flutter_ci.yml'
 
   js-web-checks:
@@ -177,3 +181,62 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
+
+  flutter-image-classification-checks:
+    name: "Flutter Image Classification CI"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.flutter_image_classification == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version-file: samples/litert/image_classification/flutter/.fvmrc
+          channel: stable
+          cache: true
+
+      - name: Cache classification model asset
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: samples/litert/image_classification/flutter/assets/models
+          key: flutter-cls-model-${{ hashFiles('samples/litert/image_classification/flutter/tool/models.lock') }}
+
+      - name: Cache dartcv4 native hook build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: samples/litert/image_classification/flutter/.dart_tool/hooks_runner
+          key: flutter-cls-hooks-${{ runner.os }}-${{ hashFiles('samples/litert/image_classification/flutter/pubspec.lock') }}
+
+      - name: Fetch model and analyze
+        working-directory: samples/litert/image_classification/flutter
+        run: |
+          sh tool/fetch_models.sh
+          flutter pub get
+          flutter analyze
+
+      # A cold dartcv4 build hook downloads the OpenCV source from GitHub with
+      # no retry of its own, so build the native hook up to 3 times before
+      # running tests (never retrying the tests themselves).
+      - name: Build dartcv4 native hook
+        working-directory: samples/litert/image_classification/flutter
+        shell: bash
+        run: |
+          printf "import 'package:dartcv4/dartcv.dart' as cv;\nvoid main() { print(cv.openCvVersion()); }\n" > .dart_tool/warmup_cv.dart
+          trap 'rm -f .dart_tool/warmup_cv.dart' EXIT
+          for try in 1 2 3; do
+            dart run .dart_tool/warmup_cv.dart && break
+            if [ "$try" -eq 3 ]; then echo "::error::dartcv4 native hook build failed 3 times"; exit 1; fi
+            echo "::warning::dartcv4 native hook build attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
+
+      - name: Test and build web
+        working-directory: samples/litert/image_classification/flutter
+        run: |
+          flutter test
+          flutter build web --release

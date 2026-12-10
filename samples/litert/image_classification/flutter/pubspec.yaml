@@ -1,0 +1,63 @@
+# Copyright 2026 The Google AI Edge Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: litert_image_classification
+description: "Cross-platform live-camera and still-image classification sample using flutter_litert's CompiledModel API."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.0
+  # dartcv4 2.3.x (via opencv_dart) needs Flutter >= 3.47.5 so iOS build hooks
+  # use the 15.0 deployment target and meta ^1.19.0 resolves with flutter_test.
+  flutter: '>=3.47.5'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  camera: ^0.12.1
+  # Desktop live-camera streaming (macOS AVFoundation, Linux GStreamer/V4L2, Windows Media Foundation).
+  camera_desktop: ^3.0.0
+  # Web image streaming (startImageStream added in 0.3.6).
+  camera_web: ^0.3.6
+  file_selector: ^1.1.0
+  flutter_litert: ^4.5.0
+  # Native image/frame decode, color conversion, rotation, and resize via OpenCV
+  # (conditionally excluded on web).
+  opencv_dart: ^2.3.3
+  # Direct compatibility floors: dartcv4 2.3.1 drops the hardcoded iOS 12.0
+  # CMake target (leave its iOS deployment_target hook setting unset), 2.3.2
+  # fixes a use-after-free in resize and GaussianBlur, and its link hook
+  # requires hooks 2.x for profile/release builds.
+  dartcv4: ^2.3.3
+  hooks: ^2.0.0
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+hooks:
+  user_defines:
+    dartcv4:
+      include_modules:
+        - imgcodecs
+        - imgproc
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/sample_cats.jpg
+    - assets/models/
