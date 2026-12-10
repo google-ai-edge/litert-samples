@@ -35,6 +35,16 @@ Whether you want to **try a model in your browser in 30 seconds**, drop a pre-co
 >
 > 👉 **[Read the full walkthrough & setup guide →](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)** &nbsp;|&nbsp; 📦 **[Download Model Card (`litert-community/Qwen4-35B-A3B`) →](https://huggingface.co/litert-community/Qwen4-35B-A3B)**
 
+> [!NOTE]
+> **🤖 Building an on-device AI app with a coding agent?** Start with [`AGENTS.md`](AGENTS.md): it picks the stack (one Flutter app for phones, desktops and boards; Kotlin for an Android-only app, Swift for an iOS- or macOS-only app; Python for scripts, robots and servers) and the skill to start from. Install the skills into your project with the [GitHub CLI](https://cli.github.com/manual/gh_skill_install) (2.106 or newer), for example the Flutter ones:
+>
+> ```bash
+> gh skill install google-ai-edge/litert-samples skills/flutter/litert-flutter-app
+> gh skill install google-ai-edge/litert-samples skills/flutter/litert-flutter-tflite
+> ```
+>
+> In a terminal, `gh` asks which agent to install for; otherwise add `--agent <id>` (the ids: `gh skill install --help`). All skills: [`skills/`](skills/).
+
 ---
 
 ## 🔥 What's New
@@ -216,7 +226,7 @@ All runnable applications live under **[`samples/`](samples/)**. New application
 
 #### 🖥️ Dedicated Hardware & Platform Setup Guides (`samples/platforms/`)
 
-Step-by-step instructions to build, deploy, and run LiteRT & LiteRT-LM demos on specific hardware targets:
+Step-by-step instructions to build, deploy, and run the LiteRT & LiteRT-LM demos of the [Flutter sample](samples/litert/flutter/) on specific hardware targets:
 * 🤖 **[Android Phones (`samples/platforms/android/`)](samples/platforms/android/)** — GPU, CPU, and Snapdragon NPU setup.
 * 🍎 **[iPhone / iOS (`samples/platforms/ios/`)](samples/platforms/ios/)** — Xcode signing and Metal GPU acceleration.
 * 🟢 **[NVIDIA Jetson Orin (`samples/platforms/nvidia/`)](samples/platforms/nvidia/)** — Edge Linux GPU deployment.
@@ -262,7 +272,7 @@ Each directory under [`models/`](models/) is a complete, reproducible recipe con
 
 #### 1. AI Coding Agent Skills (`skills/`)
 
-Point your AI coding agent (Claude Code, Gemini CLI, Cursor, etc.) at **[`skills/`](skills/)** to automate model conversion, GPU surgical patching, quantization, verification, benchmarking, and Android app generation.
+Point your AI coding agent (Claude Code, Gemini CLI, Cursor, etc.) at **[`skills/`](skills/)** to automate model conversion, GPU surgical patching, quantization, verification, benchmarking, and app generation (Android in Kotlin, or one Flutter app for phones, desktops, and boards).
 
 * **Model Lifecycle Skills (in execution order)**:
   1. [`skills/litert-conversion-workflow/`](skills/litert-conversion-workflow/) — Convert HF LLM/VLM checkpoints into verified `.litertlm` bundles (architecture classification, export, chat templates, quality gates).
@@ -275,6 +285,10 @@ Point your AI coding agent (Claude Code, Gemini CLI, Cursor, etc.) at **[`skills
 * **Android App Developer Skills (a mirror of [`android/skills`](https://github.com/android/skills/tree/main/device-ai/litert) `device-ai/litert`, device-tested via [`skills/android/tests/`](skills/android/tests/))**:
   * [`skills/android/litert-runtime/`](skills/android/litert-runtime/) — Build an Android app running a `.tflite` model on CPU/GPU via `CompiledModel`.
   * [`skills/android/litert-lm/`](skills/android/litert-lm/) — Build an Android app running a `.litertlm` model from `litert-community` with streaming multi-turn chat.
+* **Flutter App Developer Skills (one Dart app for Android, iOS, macOS, Windows, Linux and boards; reference app [`samples/litert/flutter/`](samples/litert/flutter/))**:
+  * [`skills/flutter/litert-flutter-app/`](skills/flutter/litert-flutter-app/) — Plan and start an on-device AI app (Gemma or another LLM, speech, a local knowledge base, a camera model) and set it up per platform.
+  * [`skills/flutter/litert-flutter-tflite/`](skills/flutter/litert-flutter-tflite/) — Run a `.tflite` model from Dart with `flutter_litert` on the GPU or CPU, next to a LiteRT-LM chat model.
+* **Install a skill into your project** with the GitHub CLI: see [`skills/README.md`](skills/README.md#install).
 
 #### 2. Real-Device Cloud Benchmarking (`benchmark/`)
 
@@ -326,7 +340,8 @@ litert-samples/
 
 When authoring new application or inference code with LiteRT:
 * ✅ **MUST USE**: The **LiteRT `CompiledModel` API** for `.tflite` models (Kotlin, C++, Swift, Python, JS) and **[LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)** for `.litertlm` LLM/VLM bundles.
-* ❌ **DO NOT USE**: The legacy TensorFlow Lite `Interpreter` API (`tflite::Interpreter`, `org.tensorflow.lite.Interpreter`, `tf.lite.Interpreter`) or manual delegate wiring. Samples under [`samples/litert_interpreter/`](samples/litert_interpreter/) are preserved only for legacy migration reference.
+* 🦋 **CROSS-PLATFORM APPS**: One **Flutter** app in Dart, with [`flutter_litert`](https://pub.dev/packages/flutter_litert) for `.tflite` and [`flutter_edge_ai_litertlm`](https://pub.dev/packages/flutter_edge_ai_litertlm) for `.litertlm`, instead of the same inference in Kotlin and Swift behind MethodChannels. Start with [`AGENTS.md`](AGENTS.md).
+* ❌ **DO NOT USE**: The legacy TensorFlow Lite `Interpreter` API (`tflite::Interpreter`, `org.tensorflow.lite.Interpreter`, `tf.lite.Interpreter`, `tflite_flutter` in Dart) or manual delegate wiring. Samples under [`samples/litert_interpreter/`](samples/litert_interpreter/) are preserved only for legacy migration reference.
 * 🔄 **MIGRATING**: Follow the [LiteRT Migration Guide](https://ai.google.dev/edge/litert/migration) or run the [`litert-compiled-model-migration`](skills/litert-compiled-model-migration/) agent skill.
 
 ---

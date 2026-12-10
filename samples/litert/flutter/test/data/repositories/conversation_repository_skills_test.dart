@@ -43,7 +43,7 @@ import '../../fakes/fake_tool_model.dart';
 import '../../support/package_skill_fixtures.dart';
 
 Skill bundled(String name) =>
-    parseSkillMd(File('assets/skills/$name/SKILL.md').readAsStringSync());
+    parseSkillMd(File('assets/seed_skills/$name/SKILL.md').readAsStringSync());
 
 /// One `ask` stream with its steps, collected.
 final class AgentTurn {

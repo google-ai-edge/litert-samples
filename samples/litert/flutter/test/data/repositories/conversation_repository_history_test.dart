@@ -443,7 +443,7 @@ void _agentPath() {
         executors: [TextSkillExecutor()],
       );
       final skill = parseSkillMd(
-        File('assets/skills/current-time/SKILL.md').readAsStringSync(),
+        File('assets/seed_skills/current-time/SKILL.md').readAsStringSync(),
       );
       expect(
         await repo.open(kVoiceChatProfile, skills: [skill]),

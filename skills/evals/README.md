@@ -51,6 +51,10 @@ With the skills, every prompt passed on Gemini 3.8 Flash (High) and ten of thirt
 
 Each prompt's Builds, Contains, Does not contain and Read lines are the checks an automated case of that prompt would carry, and every ✗ names the check that failed. Two changes to the skills follow from the runs: the `SamplerConfig` sentence of `litert-lm` now shows the argument types (a separate change), and the description of `litert-runtime` does not yet reach a question about an app that already runs a model, which is why the Pro agent answered R5 on its own.
 
+## Flutter prompts
+
+Eleven more prompts, for the Flutter skills ([`litert-flutter-app`](../flutter/litert-flutter-app/SKILL.md), [`litert-flutter-tflite`](../flutter/litert-flutter-tflite/SKILL.md)), start in an empty folder instead of the Android template and check one more thing: that the agent writes the inference once in Dart rather than in Kotlin and Swift behind a MethodChannel. They are in [flutter.md](flutter.md).
+
 ## Tested on
 
 - Antigravity CLI 1.3.1 on macOS, 2026-10-07, Gemini 3.8 Flash (High) and Gemini 3.1 Pro (High): the first four Flash runs with the skills through the CLI's sign-in, the rest through a Gemini API key.

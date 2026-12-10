@@ -205,7 +205,7 @@ record (PCM16 16 kHz mono) -> push-to-talk capture -> energy gate -> VoiceSessio
    becomes citation chips under the reply (`lib/ui/features/voice_chat/views/citation_chips.dart`).
 6. **Skills.** `SKILL.md` files live in a writable `skills` folder (in the app's Documents folder on macOS and iOS,
    the user's Documents folder on Linux, usually `~/Documents/skills`, and the app's external files folder on
-   Android), seeded from `assets/skills/` (`current-time`, `device-info`).
+   Android), seeded from `assets/seed_skills/` (`current-time`, `device-info`).
    `SkillStoreService` parses them and checks the intents they name, by their exact names, against what the intent
    executor runs (`NativeIntentExecutor.isWhitelisted`); errors show in the Skills sheet. Reload and app resume
    rescan; a changed set opens a new agent chat between turns (`SkillsApplier`). A skill combines intents or is
