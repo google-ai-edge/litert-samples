@@ -1,0 +1,3 @@
+# Model downloaded by tool/fetch_models.sh (not committed to git).
+# Columns: filename  url  size_bytes  sha256
+face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task 3758596 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
