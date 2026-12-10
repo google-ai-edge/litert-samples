@@ -98,7 +98,7 @@ pip install -r models/lfm/lfm2_5_audio/export/requirements.txt
 
 protoc --python_out=. models/lfm/lfm2_5_audio/runner/lfm2_audio.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.lfm.lfm2_5_audio.export.export_main \
+python3 -m models.lfm.lfm2_5_audio.export.export_main \
   --model=LiquidAI/LFM2.5-Audio-1.5B \
   --output_dir=/tmp/lfm2_5_audio_out \
   --task=auto \

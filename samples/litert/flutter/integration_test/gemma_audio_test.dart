@@ -253,7 +253,7 @@ void main() {
     );
     const rewound =
         '[FfiInferenceModel] rewound the conversation after a stopped turn';
-    // litertlm_dart 0.20.0 says "…after a stopped turn or a full context".
+    // litertlm_dart 0.20.1 says "…after a stopped turn or a full context".
     expect(logged.where((l) => l.startsWith(rewound)), hasLength(1));
     expect(followed.metrics?.contextReset, isFalse);
     debugPrint(

@@ -51,6 +51,69 @@ http_archive(
     url = "https://github.com/Maratyszcza/FP16/archive/4dfe081cf6bcd15db339cf2680b9281b8451eeb3.zip",
 )
 
+# KissFFT. Declare before TensorFlow's workspace macros so @litert_lm's audio
+# preprocessor can depend on the floating-point `kissfftr` target alongside
+# TensorFlow's `kiss_fftr_16`.
+http_archive(
+    name = "kissfft",
+    build_file_content = """
+package(default_visibility = ["//visibility:public"])
+
+licenses(["notice"])  # Apache 2.0
+
+exports_files(["COPYING"])
+
+cc_library(
+    name = "kiss_fftr_16",
+    srcs = [
+        "kfc.c",
+        "kiss_fft.c",
+        "kiss_fftnd.c",
+        "kiss_fftndr.c",
+        "kiss_fftr.c",
+    ],
+    hdrs = [
+        "_kiss_fft_guts.h",
+        "kfc.h",
+        "kiss_fft.h",
+        "kiss_fft_log.h",
+        "kiss_fftnd.h",
+        "kiss_fftndr.h",
+        "kiss_fftr.h",
+    ],
+    copts = [
+        "-DFIXED_POINT=16",
+    ],
+)
+
+cc_library(
+    name = "kissfftr",
+    srcs = [
+        "kfc.c",
+        "kiss_fft.c",
+        "kiss_fftnd.c",
+        "kiss_fftndr.c",
+        "kiss_fftr.c",
+    ],
+    hdrs = [
+        "_kiss_fft_guts.h",
+        "kfc.h",
+        "kiss_fft.h",
+        "kiss_fft_log.h",
+        "kiss_fftnd.h",
+        "kiss_fftndr.h",
+        "kiss_fftr.h",
+    ],
+)
+""",
+    sha256 = "76c1aac87ddb7258f34b08a13f0eebf9e53afa299857568346aa5c82bcafaf1a",
+    strip_prefix = "kissfft-131.1.0",
+    urls = [
+        "https://storage.googleapis.com/mirror.tensorflow.org/github.com/mborgerding/kissfft/archive/refs/tags/131.1.0.tar.gz",
+        "https://github.com/mborgerding/kissfft/archive/refs/tags/131.1.0.tar.gz",
+    ],
+)
+
 git_repository(
     name = "XNNPACK",
     remote = "https://github.com/google/XNNPACK.git",
@@ -365,15 +428,12 @@ http_archive(
 
 # LiteRT-LM (provides @litert_lm//omni and runtime helpers for Omni models)
 # Pinned GitHub archive includes Git LFS prebuilt shared libraries directly.
-LITERT_LM_COMMIT = "a2e93653c7f4831c8b3eb5fe740f1ae8781eba93"
+LITERT_LM_COMMIT = "c49e76caa40c35f094e2d21a422f0910e25826a8"
 
-LITERT_LM_SHA256 = "e004f17fa72965d3a1d66ec61cf543c0dc7aa51a4c12cd99e2750538db074871"
+LITERT_LM_SHA256 = "5ba9498fda4834eeef25bbfa251b3ae09a0e4156289d634184a436862db032d8"
 
 http_archive(
     name = "litert_lm",
-    patch_args = ["-p1"],
-    # Temporary GCC -O2 UB fix for GetCacheModel; drop on the next @litert_lm pin bump.
-    patches = ["//third_party/litert_lm:fix_get_cache_model_dangling_init_list.patch"],
     repo_mapping = {
         "@litert": "@litert_archive",
     },

@@ -26,12 +26,14 @@ Welcome to **`litert-samples`** — the central developer hub for
 * **[LiteRT](https://github.com/google-ai-edge/LiteRT)** (Google's high-performance, cross-platform, production-proven on-device inference, powering Google and 3P applications globally, succeeding TensorFlow Lite) and
 * **[LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)** (Google's specialized orchestration layer for running LLMs with LiteRT, unlocking maximum performance and efficiency).
 
-Whether you want to **try a model in your browser in 30 seconds**, **drop a pre-converted model from [Hugging Face `litert-community`](https://huggingface.co/litert-community) into a mobile/desktop/web app**, or **convert, quantize, verify, and benchmark a new checkpoint on CPU, GPU, and NPU**, this repository takes you from first run to production deployment.
+Whether you want to **try a model in your browser in 30 seconds**, drop a pre-converted model from [Hugging Face `litert-community`](https://huggingface.co/litert-community) into a mobile/desktop/web app, or convert, quantize, verify, and benchmark a new checkpoint on CPU, GPU, and NPU, this repository takes you from first run to production deployment.
 
 > [!TIP]
-> **🏆 Featured Community Showcase — [Google Gemma Hardware Hackathon (AGI House)](community/gemma-hardware-hackathon/)**
+> **🚀 Featured Release — [Day-0 Qwen4-35B-A3B in LiteRT-LM](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)**
 >
-> Explore **29 verified on-device projects** built with **LiteRT** and **LiteRT-LM** across Android/iOS phones, Raspberry Pi, NVIDIA Jetson, and robots — featuring the **Best Use of LiteRT** award winners (**Sherpa Survival**, **DJemma**, and **Wonder Agent**). 👉 **[Browse the hackathon showcase, repos & demos →](community/gemma-hardware-hackathon/)**
+> Run Qwen 4 MoE model (**text + vision**, tool calling, and **256K→1M dynamic context**) locally from a single self-contained `.litertlm` package. Accelerated natively on **Apple Silicon Metal (ML Drift)**, **NVIDIA TensorRT-RTX**, and **WebGPU**, with an **OpenAI-compatible server** (`litert-lm serve`) ready for Open WebUI and agent workflows.
+>
+> 👉 **[Read the full walkthrough & setup guide →](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)** &nbsp;|&nbsp; 📦 **[Download Model Card (`litert-community/Qwen4-35B-A3B`) →](https://huggingface.co/litert-community/Qwen4-35B-A3B)**
 
 > [!NOTE]
 > **🤖 Building an on-device AI app with a coding agent?** Start with [`AGENTS.md`](AGENTS.md): it picks the stack (one Flutter app for phones, desktops and boards; Kotlin for an Android-only app, Swift for an iOS- or macOS-only app; Python for scripts, robots and servers) and the skill to start from. Install the skills into your project with the [GitHub CLI](https://cli.github.com/manual/gh_skill_install) (2.106 or newer), for example the Flutter ones:
@@ -47,6 +49,7 @@ Whether you want to **try a model in your browser in 30 seconds**, **drop a pre-
 
 ## 🔥 What's New
 
+* 🏆 **Featured Community Showcase — [Google Gemma Hardware Hackathon (AGI House)](community/gemma-hardware-hackathon/)**: Explore **29 verified on-device projects** built with **LiteRT** and **LiteRT-LM** across Android/iOS phones, Raspberry Pi, NVIDIA Jetson, and robots — featuring the **Best Use of LiteRT** award winners (**Sherpa Survival**, **DJemma**, and **Wonder Agent**).
 * 🦋 **Cross-Platform Flutter & Intel NPU Showcases**: Added a full multimodal Flutter app ([`samples/litert/flutter/`](samples/litert/flutter/)) running voice chat, live camera detection, RAG, and agent skills across Android, iOS, macOS, Linux, Raspberry Pi 5, Jetson Orin, and Qualcomm VENTUNO Q — plus a 3-act **Intel Core Ultra NPU** showcase ([`samples/litert/flutter_intel_npu/`](samples/litert/flutter_intel_npu/)) running Gemma 4 across CPU, GPU, and NPU.
 * 📱 **LiteRT Model Zoo (34 Tasks in One App)**: Expanded [`samples/litert_model_zoo/`](samples/litert_model_zoo/) to **21 Vision, 8 Audio, and 5 Text Decision models** via the LiteRT `CompiledModel` API, streaming verified weights on-demand from [`litert-community`](https://huggingface.co/litert-community).
 * 🎙️ **Offline Voice Assistant & Embodied Robotics**: Added an offline Android voice assistant with tool calling ([`samples/litert_lm/voice_assistant/`](samples/litert_lm/voice_assistant/)) and a Raspberry Pi Reachy voice robot that sees, hears, reasons, and speaks ([`samples/litert_lm/reachy-voice-robot/`](samples/litert_lm/reachy-voice-robot/)).

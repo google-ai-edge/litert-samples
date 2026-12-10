@@ -31,6 +31,8 @@ import dataclasses
 import math
 from typing import Any
 
+from litert_torch.generative.export_hf.core import layers as export_layers
+from litert_torch.generative.layers import normalization as lrt_norm
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -190,7 +192,7 @@ class ConvSubsampling(nn.Module):
 def _build_rel_positional_encoding(
     max_len: int, d_model: int, dtype: torch.dtype = torch.float32
 ) -> torch.Tensor:
-  """Builds sinusoidal relative positional encoding table of shape `[1, 2*L-1, D]`."""
+  """Builds sinusoidal relative pos-encoding table of shape `[1, 2*L-1, D]`."""
   positions = torch.arange(
       max_len - 1, -max_len, -1, dtype=torch.float32
   ).unsqueeze(1)
@@ -235,7 +237,7 @@ class RelPositionalEncoding(nn.Module):
 
 
 class RelPositionMultiHeadAttention(nn.Module):
-  """Relative-position multi-head self-attention (`conformer.layers.*.self_attn`)."""
+  """Relative-position MHSA (`conformer.layers.*.self_attn`)."""
 
   def __init__(self, n_head: int, n_feat: int):
     super().__init__()
@@ -315,7 +317,7 @@ class ConformerFeedForward(nn.Module):
 
 
 class ConformerConvolution(nn.Module):
-  """Conformer depthwise-separable convolution module (`conformer.layers.*.conv`)."""
+  """Conformer depthwise-separable conv (`conformer.layers.*.conv`)."""
 
   def __init__(self, d_model: int, kernel_size: int):
     super().__init__()
@@ -508,7 +510,7 @@ class AudioAdapterMLP(nn.Module):
 
 
 class Lfm2AudioEncoderModule(nn.Module):
-  """Combined FastConformer + MLP audio encoder (`conformer.*`, `audio_adapter.*`)."""
+  """FastConformer + MLP audio encoder (`conformer.*`, `audio_adapter.*`)."""
 
   def __init__(
       self,
@@ -555,7 +557,7 @@ class SharedEmbedding(nn.Module):
     self.dim = dim
     self.vocab_size = vocab_size
     self.embedding = nn.Embedding(vocab_size, dim)
-    self.embedding_norm = DepthformerRMSNorm(dim, eps=norm_eps)
+    self.embedding_norm = lrt_norm.RMSNorm(dim, eps=norm_eps)
     self.to_logits = nn.Linear(dim, vocab_size, bias=False)
     self.tie_embedding = tie_embedding
     if self.tie_embedding:
@@ -566,19 +568,6 @@ class SharedEmbedding(nn.Module):
 
   def get_logits(self, embeddings: torch.Tensor) -> torch.Tensor:
     return self.to_logits(self.embedding_norm(embeddings))
-
-
-class Lfm2AudioTextEmbedderModule(nn.Module):
-  """Text token embedder loaded from `lfm.embed_tokens.weight` (`[65536, 2048]`)."""
-
-  def __init__(self, vocab_size: int = 65536, hidden_size: int = 2048):
-    super().__init__()
-    self.vocab_size = vocab_size
-    self.hidden_size = hidden_size
-    self.embed_tokens = nn.Embedding(vocab_size, hidden_size)
-
-  def forward(self, token_ids: torch.Tensor) -> torch.Tensor:
-    return self.embed_tokens(token_ids)
 
 
 # ==============================================================================
@@ -659,19 +648,20 @@ class Lfm2AudioTtsProjectorModule(nn.Module):
 # ==============================================================================
 
 
-class DepthformerRMSNorm(nn.Module):
-  """RMSNorm used in Depthformer (`attn_norm`, `ffn_norm`, `out_norm`, QK norms)."""
-
-  def __init__(self, dim: int, eps: float = 1e-5):
-    super().__init__()
-    self.eps = eps
-    self.weight = nn.Parameter(torch.ones(dim))
-
-  def forward(self, x: torch.Tensor) -> torch.Tensor:
-    normed = x.float() * torch.rsqrt(
-        x.float().pow(2).mean(-1, keepdim=True) + self.eps
-    )
-    return normed.type_as(x) * self.weight
+def _adjust_ff_dim(
+    ff_dim: int,
+    multiple_of: int = 256,
+    *,
+    auto_adjust: bool = True,
+    multiplier: float | None = 1.0,
+) -> int:
+  """Computes SwiGLU adjusted intermediate dimension."""
+  if not auto_adjust:
+    return ff_dim
+  adjusted = int(2 * ff_dim / 3)
+  if multiplier is not None:
+    adjusted = int(multiplier * adjusted)
+  return multiple_of * ((adjusted + multiple_of - 1) // multiple_of)
 
 
 def _apply_interleaved_rope(
@@ -719,12 +709,12 @@ class DepthformerBoundedAttention(nn.Module):
     super().__init__()
     self.qk_layernorm = qk_layernorm
     if qk_layernorm:
-      self.q_layernorm = DepthformerRMSNorm(head_dim, eps=norm_eps)
-      self.k_layernorm = DepthformerRMSNorm(head_dim, eps=norm_eps)
+      self.q_layernorm = lrt_norm.RMSNorm(head_dim, eps=norm_eps)
+      self.k_layernorm = lrt_norm.RMSNorm(head_dim, eps=norm_eps)
 
 
 class DepthformerMHA(nn.Module):
-  """Grouped-query attention for Depthformer (`depthformer.layers.*.operator`)."""
+  """Grouped-query attention (`depthformer.layers.*.operator`)."""
 
   def __init__(
       self,
@@ -789,40 +779,17 @@ class DepthformerMHA(nn.Module):
     v_full = new_v_cache.view(b, max_seq, self.gqa_dim, self.head_dim).permute(
         0, 2, 1, 3
     )
-    if self.num_kv_groups > 1:
-      k_full = k_full.repeat_interleave(self.num_kv_groups, dim=1)
-      v_full = v_full.repeat_interleave(self.num_kv_groups, dim=1)
-
     q_t = q.permute(0, 2, 1, 3)  # [B, num_heads, 1, head_dim]
-    scores = torch.matmul(q_t, k_full.transpose(-2, -1)) / math.sqrt(
-        self.head_dim
-    )
     causal_mask = (positions <= step_idx).view(1, 1, 1, max_seq)
-    scores = torch.where(causal_mask, scores, torch.full_like(scores, -1e9))
-    attn = torch.softmax(scores, dim=-1)
-    out = (
-        torch.matmul(attn, v_full).transpose(1, 2).reshape(b, seqlen, self.dim)
+    attn_out = export_layers.sdpa_rank4(
+        q_t,
+        k_full,
+        v_full,
+        attention_mask=causal_mask,
+        num_kv_groups=self.num_kv_groups,
     )
+    out = attn_out.transpose(1, 2).reshape(b, seqlen, self.dim)
     return self.out_proj(out), new_k_cache, new_v_cache
-
-
-class DepthformerGLU(nn.Module):
-  """SwiGLU feed-forward block (`depthformer.layers.*.feed_forward`)."""
-
-  def __init__(
-      self, dim: int = 1024, ff_dim: int = 4096, multiple_of: int = 256
-  ):
-    super().__init__()
-    adjusted_ff_dim = int(2 * ff_dim / 3)
-    adjusted_ff_dim = multiple_of * (
-        (adjusted_ff_dim + multiple_of - 1) // multiple_of
-    )
-    self.w1 = nn.Linear(dim, adjusted_ff_dim, bias=False)
-    self.w2 = nn.Linear(adjusted_ff_dim, dim, bias=False)
-    self.w3 = nn.Linear(dim, adjusted_ff_dim, bias=False)
-
-  def forward(self, x: torch.Tensor) -> torch.Tensor:
-    return self.w2(F.silu(self.w1(x)) * self.w3(x))
 
 
 class DepthformerBlock(nn.Module):
@@ -846,11 +813,14 @@ class DepthformerBlock(nn.Module):
         qk_layernorm=qk_layernorm,
         norm_eps=norm_eps,
     )
-    self.feed_forward = DepthformerGLU(
-        dim=dim, ff_dim=ff_dim, multiple_of=multiple_of
+    self.feed_forward = export_layers.SwiGLUFeedForward(
+        dim,
+        _adjust_ff_dim(ff_dim, multiple_of=multiple_of),
+        bias=False,
+        naming='w123',
     )
-    self.operator_norm = DepthformerRMSNorm(dim, eps=norm_eps)
-    self.ffn_norm = DepthformerRMSNorm(dim, eps=norm_eps)
+    self.operator_norm = lrt_norm.RMSNorm(dim, eps=norm_eps)
+    self.ffn_norm = lrt_norm.RMSNorm(dim, eps=norm_eps)
 
   def forward_step(
       self,
@@ -963,7 +933,7 @@ class RawLMBackbone(nn.Module):
 
 
 class Lfm2DepthformerModule(nn.Module):
-  """8-codebook RQ-Transformer Depthformer (`depthformer.*`, `depth_embeddings.*`)."""
+  """8-codebook RQ-Transformer (`depthformer.*`, `depth_embeddings.*`)."""
 
   def __init__(
       self,
@@ -1052,7 +1022,7 @@ class Lfm2DepthformerModule(nn.Module):
 
 
 class FusedEmbedding(nn.Module):
-  """Multi-codebook fused embedding (`emb.emb.weight` in `audio_detokenizer`)."""
+  """Multi-codebook fused embedding (`emb.emb.weight` in audio_detokenizer)."""
 
   def __init__(
       self, codebooks: int = 8, vocab_size: int = 2048, dim: int = 512
@@ -1074,50 +1044,6 @@ class FusedEmbedding(nn.Module):
     # tokens: [B, codebooks, T] -> [B, codebooks, T, dim]
     offsets = self._offsets.to(device=tokens.device)
     return self.emb(tokens.to(torch.long) + offsets)
-
-
-class _DetokRMSNorm(nn.Module):
-  """RMSNorm for Detokenizer LFM2 layers."""
-
-  def __init__(self, hidden_size: int, eps: float = 1e-5):
-    super().__init__()
-    self.weight = nn.Parameter(torch.ones(hidden_size))
-    self.variance_epsilon = eps
-
-  def forward(self, x: torch.Tensor) -> torch.Tensor:
-    input_dtype = x.dtype
-    x_fp32 = x.to(torch.float32)
-    variance = x_fp32.pow(2).mean(-1, keepdim=True)
-    x_norm = x_fp32 * torch.rsqrt(variance + self.variance_epsilon)
-    return self.weight * x_norm.to(input_dtype)
-
-
-class _DetokMLP(nn.Module):
-  """SwiGLU MLP for Detokenizer LFM2 layers (`lfm.layers.*.feed_forward`)."""
-
-  def __init__(
-      self,
-      hidden_size: int = 512,
-      intermediate_size: int = 3328,
-      block_auto_adjust_ff_dim: bool = True,
-      block_ffn_dim_multiplier: float = 1.0,
-      block_multiple_of: int = 256,
-  ):
-    super().__init__()
-    ff_dim = intermediate_size
-    if block_auto_adjust_ff_dim:
-      ff_dim = int(2 * ff_dim / 3)
-      if block_ffn_dim_multiplier is not None:
-        ff_dim = int(block_ffn_dim_multiplier * ff_dim)
-      ff_dim = block_multiple_of * (
-          (ff_dim + block_multiple_of - 1) // block_multiple_of
-      )
-    self.w1 = nn.Linear(hidden_size, ff_dim, bias=False)
-    self.w3 = nn.Linear(hidden_size, ff_dim, bias=False)
-    self.w2 = nn.Linear(ff_dim, hidden_size, bias=False)
-
-  def forward(self, x: torch.Tensor) -> torch.Tensor:
-    return self.w2(F.silu(self.w1(x)) * self.w3(x))
 
 
 class _DetokShortConv(nn.Module):
@@ -1153,14 +1079,8 @@ class _DetokShortConv(nn.Module):
     return self.out_proj(y)
 
 
-def _rotate_half(x: torch.Tensor) -> torch.Tensor:
-  x1 = x[..., : x.shape[-1] // 2]
-  x2 = x[..., x.shape[-1] // 2 :]
-  return torch.cat((-x2, x1), dim=-1)
-
-
 class _DetokAttention(nn.Module):
-  """Sliding-window / full attention for Detokenizer LFM2 (`lfm.layers.*.self_attn`)."""
+  """Sliding-window / full attention (`lfm.layers.*.self_attn`)."""
 
   def __init__(
       self,
@@ -1191,8 +1111,8 @@ class _DetokAttention(nn.Module):
     self.out_proj = nn.Linear(
         num_attention_heads * self.head_dim, hidden_size, bias=False
     )
-    self.q_layernorm = _DetokRMSNorm(self.head_dim, eps=norm_eps)
-    self.k_layernorm = _DetokRMSNorm(self.head_dim, eps=norm_eps)
+    self.q_layernorm = lrt_norm.RMSNorm(self.head_dim, eps=norm_eps)
+    self.k_layernorm = lrt_norm.RMSNorm(self.head_dim, eps=norm_eps)
 
   def forward(
       self,
@@ -1218,21 +1138,20 @@ class _DetokAttention(nn.Module):
         .transpose(1, 2)
     )
 
-    q = (q * cos) + (_rotate_half(q) * sin)
-    k = (k * cos) + (_rotate_half(k) * sin)
-
-    if self.num_key_value_groups > 1:
-      k = k.repeat_interleave(self.num_key_value_groups, dim=1)
-      v = v.repeat_interleave(self.num_key_value_groups, dim=1)
-
-    scores = torch.matmul(q, k.transpose(-2, -1)) * self.scaling + attn_mask
-    attn = torch.softmax(scores.float(), dim=-1).to(q.dtype)
-    out = (
-        torch.matmul(attn, v)
-        .transpose(1, 2)
-        .reshape(b, seqlen, self.hidden_size)
+    q, k = export_layers.apply_rotary_pos_emb(
+        q, k, cos, sin, unsqueeze_dim=None
     )
-    return self.out_proj(out)
+    out = export_layers.sdpa_rank4(
+        q,
+        k,
+        v,
+        attention_mask=attn_mask,
+        num_kv_groups=self.num_key_value_groups,
+        scale=self.scaling,
+    )
+    return self.out_proj(
+        out.transpose(1, 2).reshape(b, seqlen, self.hidden_size)
+    )
 
 
 class _DetokDecoderLayer(nn.Module):
@@ -1271,15 +1190,17 @@ class _DetokDecoderLayer(nn.Module):
           l_cache=conv_l_cache,
           conv_bias=conv_bias,
       )
-    self.feed_forward = _DetokMLP(
-        hidden_size=hidden_size,
-        intermediate_size=intermediate_size,
-        block_auto_adjust_ff_dim=block_auto_adjust_ff_dim,
-        block_ffn_dim_multiplier=block_ffn_dim_multiplier,
-        block_multiple_of=block_multiple_of,
+    ff_dim = _adjust_ff_dim(
+        intermediate_size,
+        multiple_of=block_multiple_of,
+        auto_adjust=block_auto_adjust_ff_dim,
+        multiplier=block_ffn_dim_multiplier,
     )
-    self.operator_norm = _DetokRMSNorm(hidden_size, eps=norm_eps)
-    self.ffn_norm = _DetokRMSNorm(hidden_size, eps=norm_eps)
+    self.feed_forward = export_layers.SwiGLUFeedForward(
+        hidden_size, ff_dim, bias=False, naming='w123'
+    )
+    self.operator_norm = lrt_norm.RMSNorm(hidden_size, eps=norm_eps)
+    self.ffn_norm = lrt_norm.RMSNorm(hidden_size, eps=norm_eps)
 
   def forward(
       self,
@@ -1360,7 +1281,7 @@ class DetokLfm2Model(nn.Module):
         )
         for i in range(num_hidden_layers)
     ])
-    self.embedding_norm = _DetokRMSNorm(hidden_size, eps=norm_eps)
+    self.embedding_norm = lrt_norm.RMSNorm(hidden_size, eps=norm_eps)
 
     inv_freq = 1.0 / (
         rope_theta

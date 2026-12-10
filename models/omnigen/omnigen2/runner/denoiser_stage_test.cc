@@ -23,7 +23,6 @@
 #include <utility>
 #include <vector>
 
-#include "models/omnigen/omnigen2/runner/io_types.h"
 #include "models/omnigen/omnigen2/runner/omnigen2_model_config.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -31,7 +30,6 @@
 #include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "litert/cc/litert_compiled_model.h"
@@ -42,15 +40,14 @@
 #include "litert/cc/litert_ranked_tensor_type.h"
 #include "litert/cc/litert_tensor_buffer.h"
 #include "litert/cc/litert_tensor_buffer_types.h"
-#include "omni/any2any/any2any_test_utils.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/mock_litert_runner.h"
-#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
+#include "omni/testing/test_bundle_utils.h"
 #include "omni/text2image/io_types.h"
 #include "omni/text2image/text2image_math.h"
-#include "runtime/executor/executor_settings_base.h"
+#include "omni/text2image/text_encoder_stage.h"
 #include "support/util/test_utils.h"  // IWYU pragma: keep for ASSERT_OK
 #include "tflite/schema/schema_generated.h"
 
@@ -62,9 +59,9 @@ using ::testing::_;
 using ::testing::FloatNear;
 
 class StubTextEncoderStage
-    : public SingleThreadedStageWithDeque<OmniGen2TextEncoderOutput> {
+    : public SingleThreadedStageWithDeque<TextEncoderOutput> {
  public:
-  void Push(OmniGen2TextEncoderOutput output) { PushOutput(std::move(output)); }
+  void Push(TextEncoderOutput output) { PushOutput(std::move(output)); }
 
  protected:
   bool NeedScheduleInternal() const override { return false; }
@@ -320,16 +317,17 @@ TEST_F(OmniGen2DenoiserStageTest,
 
   ASSERT_OK_AND_ASSIGN(
       auto stage,
-      OmniGen2DenoiserStage::Create(&text_encoder, config, std::move(runners)));
+      OmniGen2DenoiserStage::Create(&text_encoder, config, std::move(runners),
+                                    OmniGen2DenoiserStage::InputIndices{}));
 
-  OmniGen2TextEncoderOutput cond;
+  TextEncoderOutput cond;
   cond.metadata = ImageGenInputMetadata{
       .width = 32, .height = 32, .num_inference_steps = 2, .seed = 42};
   cond.prompt_embeds.assign(config.seq_len * config.text_hidden_size, 0.5f);
-  cond.active_seq_len = kCondActiveLen;
+  cond.active_len = kCondActiveLen;
   cond.negative_prompt_embeds.assign(config.seq_len * config.text_hidden_size,
                                      0.25f);
-  cond.negative_active_seq_len = kUncondActiveLen;
+  cond.negative_active_len = kUncondActiveLen;
   text_encoder.Push(std::move(cond));
 
   ASSERT_TRUE(stage->NeedSchedule());
@@ -338,9 +336,9 @@ TEST_F(OmniGen2DenoiserStageTest,
 
   std::vector<float> nchw_init =
       SampleGaussianLatents(kImgTokens * config.packed_ch, 42);
-  ASSERT_OK_AND_ASSIGN(std::vector<float> packed_init,
-                       PackOmniGen2Latents(nchw_init, config.in_channels, 4, 4,
-                                           config.patch_size));
+  ASSERT_OK_AND_ASSIGN(
+      std::vector<float> packed_init,
+      PackPatchLatents(nchw_init, config.in_channels, 4, 4, config.patch_size));
   ASSERT_EQ(out.packed_latents.size(), packed_init.size());
   for (size_t i = 0; i < packed_init.size(); ++i) {
     EXPECT_THAT(out.packed_latents[i], FloatNear(packed_init[i] + 2.5f, 1e-5f));
@@ -355,81 +353,68 @@ TEST_F(OmniGen2DenoiserStageTest,
   constexpr int kJointTokens = 8 + kImgTokens;
   constexpr int kTembDim = 16;
 
-  ModelOptions options;
-  options.backend = lm::Backend::CPU;
-  options.num_threads = 1;
-  options.cache_dir = ":nocache";
-
   // Keep flatbuffer payloads alive for the full lifetime of the compiled models
-  // below, since `CreateCompiledModelFromBuffer` borrows `absl::string_view`.
+  // below, since `CompileTestCpuModel` borrows `absl::string_view`.
   std::deque<std::string> model_buffers;
-  auto compile = [&](std::string tflite_bytes,
-                     absl::string_view name) -> absl::StatusOr<CompiledModel> {
+  auto compile =
+      [&](std::string tflite_bytes) -> absl::StatusOr<CompiledModel> {
     model_buffers.push_back(std::move(tflite_bytes));
-    return CreateCompiledModelFromBuffer(*env_, options, model_buffers.back(),
-                                         name);
+    return CompileTestCpuModel(*env_, model_buffers.back());
   };
 
-  ASSERT_OK_AND_ASSIGN(
-      CompiledModel cap_emb_m,
-      compile(any2any::BuildMinimalTfliteModelBuffer(
-                  {{"args_0",
-                    {1, config.seq_len, config.text_hidden_size},
-                    tflite::TensorType_FLOAT32}},
-                  {{"out",
-                    {1, config.seq_len, config.dit_hidden_size},
-                    tflite::TensorType_FLOAT32}}),
-              "cap_emb"));
+  ASSERT_OK_AND_ASSIGN(CompiledModel cap_emb_m,
+                       compile(BuildMinimalTfliteModelBuffer(
+                           {{"args_0",
+                             {1, config.seq_len, config.text_hidden_size},
+                             tflite::TensorType_FLOAT32}},
+                           {{"out",
+                             {1, config.seq_len, config.dit_hidden_size},
+                             tflite::TensorType_FLOAT32}})));
   ASSERT_OK_AND_ASSIGN(
       CompiledModel ctx_ref_m,
-      compile(any2any::BuildMinimalTfliteModelBuffer(
-                  {{"args_0",
-                    {1, config.seq_len, config.dit_hidden_size},
-                    tflite::TensorType_FLOAT32},
-                   {"args_1",
-                    {1, config.seq_len, 1, config.dit_head_dim},
-                    tflite::TensorType_FLOAT32},
-                   {"args_2",
-                    {1, config.seq_len, 1, config.dit_head_dim},
-                    tflite::TensorType_FLOAT32},
-                   {"args_3",
-                    {1, 1, 1, config.seq_len},
-                    tflite::TensorType_FLOAT32}},
-                  {{"out",
-                    {1, config.seq_len, config.dit_hidden_size},
-                    tflite::TensorType_FLOAT32}}),
-              "ctx_ref"));
+      compile(BuildMinimalTfliteModelBuffer(
+          {{"args_0",
+            {1, config.seq_len, config.dit_hidden_size},
+            tflite::TensorType_FLOAT32},
+           {"args_1",
+            {1, config.seq_len, 1, config.dit_head_dim},
+            tflite::TensorType_FLOAT32},
+           {"args_2",
+            {1, config.seq_len, 1, config.dit_head_dim},
+            tflite::TensorType_FLOAT32},
+           {"args_3", {1, 1, 1, config.seq_len}, tflite::TensorType_FLOAT32}},
+          {{"out",
+            {1, config.seq_len, config.dit_hidden_size},
+            tflite::TensorType_FLOAT32}})));
   ASSERT_OK_AND_ASSIGN(
       CompiledModel x_emb_m,
-      compile(any2any::BuildMinimalTfliteModelBuffer(
-                  {{"args_0",
-                    {1, kImgTokens, config.packed_ch},
-                    tflite::TensorType_FLOAT32},
-                   {"args_1", {1}, tflite::TensorType_FLOAT32}},
-                  {{"x_emb",
-                    {1, kImgTokens, config.dit_hidden_size},
-                    tflite::TensorType_FLOAT32},
-                   {"temb", {1, kTembDim}, tflite::TensorType_FLOAT32}}),
-              "x_emb"));
+      compile(BuildMinimalTfliteModelBuffer(
+          {{"args_0",
+            {1, kImgTokens, config.packed_ch},
+            tflite::TensorType_FLOAT32},
+           {"args_1", {1}, tflite::TensorType_FLOAT32}},
+          {{"x_emb",
+            {1, kImgTokens, config.dit_hidden_size},
+            tflite::TensorType_FLOAT32},
+           {"temb", {1, kTembDim}, tflite::TensorType_FLOAT32}})));
   ASSERT_OK_AND_ASSIGN(
       CompiledModel noise_ref_m,
-      compile(any2any::BuildMinimalTfliteModelBuffer(
-                  {{"args_0",
-                    {1, kImgTokens, config.dit_hidden_size},
-                    tflite::TensorType_FLOAT32},
-                   {"args_1",
-                    {1, kImgTokens, 1, config.dit_head_dim},
-                    tflite::TensorType_FLOAT32},
-                   {"args_2",
-                    {1, kImgTokens, 1, config.dit_head_dim},
-                    tflite::TensorType_FLOAT32},
-                   {"args_3", {1, kTembDim}, tflite::TensorType_FLOAT32}},
-                  {{"out",
-                    {1, kImgTokens, config.dit_hidden_size},
-                    tflite::TensorType_FLOAT32}}),
-              "noise_ref"));
+      compile(BuildMinimalTfliteModelBuffer(
+          {{"args_0",
+            {1, kImgTokens, config.dit_hidden_size},
+            tflite::TensorType_FLOAT32},
+           {"args_1",
+            {1, kImgTokens, 1, config.dit_head_dim},
+            tflite::TensorType_FLOAT32},
+           {"args_2",
+            {1, kImgTokens, 1, config.dit_head_dim},
+            tflite::TensorType_FLOAT32},
+           {"args_3", {1, kTembDim}, tflite::TensorType_FLOAT32}},
+          {{"out",
+            {1, kImgTokens, config.dit_hidden_size},
+            tflite::TensorType_FLOAT32}})));
 
-  const std::string main_buf = any2any::BuildMinimalTfliteModelBuffer(
+  const std::string main_buf = BuildMinimalTfliteModelBuffer(
       {{"args_0",
         {1, kJointTokens, config.dit_hidden_size},
         tflite::TensorType_FLOAT32},
@@ -447,24 +432,22 @@ TEST_F(OmniGen2DenoiserStageTest,
   std::vector<CompiledModel> main_models;
   main_models.reserve(kNumMainBlockShards);
   for (size_t i = 0; i < kNumMainBlockShards; ++i) {
-    ASSERT_OK_AND_ASSIGN(CompiledModel m,
-                         compile(main_buf, absl::StrCat("main_", i)));
+    ASSERT_OK_AND_ASSIGN(CompiledModel m, compile(main_buf));
     main_models.push_back(std::move(m));
   }
 
   std::vector<float> vel_const(kImgTokens * config.packed_ch, 0.75f);
   ASSERT_OK_AND_ASSIGN(
       CompiledModel final_m,
-      compile(any2any::BuildMinimalTfliteModelBuffer(
-                  {{"args_0",
-                    {1, kJointTokens, config.dit_hidden_size},
-                    tflite::TensorType_FLOAT32},
-                   {"args_1", {1, kTembDim}, tflite::TensorType_FLOAT32}},
-                  {{"out",
-                    {1, kImgTokens, config.packed_ch},
-                    tflite::TensorType_FLOAT32,
-                    vel_const}}),
-              "final"));
+      compile(BuildMinimalTfliteModelBuffer(
+          {{"args_0",
+            {1, kJointTokens, config.dit_hidden_size},
+            tflite::TensorType_FLOAT32},
+           {"args_1", {1, kTembDim}, tflite::TensorType_FLOAT32}},
+          {{"out",
+            {1, kImgTokens, config.packed_ch},
+            tflite::TensorType_FLOAT32,
+            vel_const}})));
 
   OmniGen2DenoiserStage::Runners runners;
   runners.cap_embedder = std::make_unique<LiteRtRunnerImpl>(&cap_emb_m);
@@ -480,10 +463,11 @@ TEST_F(OmniGen2DenoiserStageTest,
   StubTextEncoderStage text_encoder;
   ASSERT_OK_AND_ASSIGN(
       auto stage,
-      OmniGen2DenoiserStage::Create(&text_encoder, config, std::move(runners)));
+      OmniGen2DenoiserStage::Create(&text_encoder, config, std::move(runners),
+                                    OmniGen2DenoiserStage::InputIndices{}));
 
-  // Leave active_seq_len = 0 to exercise InferActiveCaptionLength fallback.
-  OmniGen2TextEncoderOutput cond;
+  // Leave active_len = 0 to exercise CountActiveCaptionTokens fallback.
+  TextEncoderOutput cond;
   cond.metadata.seed = 7;
   cond.prompt_embeds.assign(config.seq_len * config.text_hidden_size, 0.0f);
   cond.prompt_embeds[2 * config.text_hidden_size] = 1.0f;
@@ -494,9 +478,9 @@ TEST_F(OmniGen2DenoiserStageTest,
 
   std::vector<float> nchw_init =
       SampleGaussianLatents(kImgTokens * config.packed_ch, 7);
-  ASSERT_OK_AND_ASSIGN(std::vector<float> packed_init,
-                       PackOmniGen2Latents(nchw_init, config.in_channels, 4, 4,
-                                           config.patch_size));
+  ASSERT_OK_AND_ASSIGN(
+      std::vector<float> packed_init,
+      PackPatchLatents(nchw_init, config.in_channels, 4, 4, config.patch_size));
   ASSERT_EQ(out.packed_latents.size(), packed_init.size());
   EXPECT_THAT(out.packed_latents[0], FloatNear(packed_init[0] + 0.75f, 1e-5f));
 }
@@ -506,15 +490,17 @@ TEST_F(OmniGen2DenoiserStageTest, RejectsNullRunnersAndInvalidInputs) {
   StubTextEncoderStage text_encoder;
 
   OmniGen2DenoiserStage::Runners null_runners;
-  EXPECT_THAT(OmniGen2DenoiserStage::Create(&text_encoder, config,
-                                            std::move(null_runners)),
+  EXPECT_THAT(OmniGen2DenoiserStage::Create(
+                  &text_encoder, config, std::move(null_runners),
+                  OmniGen2DenoiserStage::InputIndices{}),
               StatusIs(absl::StatusCode::kInvalidArgument));
 
   OmniGen2ModelConfig bad_cfg = config;
   bad_cfg.img_size = 30;
   OmniGen2DenoiserStage::Runners bad_cfg_runners;
-  EXPECT_THAT(OmniGen2DenoiserStage::Create(&text_encoder, bad_cfg,
-                                            std::move(bad_cfg_runners)),
+  EXPECT_THAT(OmniGen2DenoiserStage::Create(
+                  &text_encoder, bad_cfg, std::move(bad_cfg_runners),
+                  OmniGen2DenoiserStage::InputIndices{}),
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 

@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.12.*"
 
 [[package]]
@@ -13,7 +13,7 @@ wheels = [
 
 [[package]]
 name = "ai-edge-litert"
-version = "2.3.0"
+version = "2.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "backports-strenum" },
@@ -25,10 +25,11 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6f/12/86fe17e7069ae792c6e21c523151b34fc03b29a886340e760feaf40237dc/ai_edge_litert-2.3.0-cp312-cp312-macosx_12_0_arm64.whl", hash = "sha256:2cd92f02fc9616755670027c5b020bfee5c72ae50cf5d33e92465a863b705a8b", size = 12825324, upload-time = "2026-10-06T23:09:56.476Z" },
-    { url = "https://files.pythonhosted.org/packages/77/89/2bdb0260c4182358c0948316109a3850c37aa15b87665f4b12fb51ea706c/ai_edge_litert-2.3.0-cp312-cp312-manylinux_2_27_aarch64.whl", hash = "sha256:9891611b23a87cc2ace60e4b5ee9a2ee6f0fb7f395f009470961ae6e6310e1b8", size = 14380093, upload-time = "2026-10-06T22:53:23.168Z" },
-    { url = "https://files.pythonhosted.org/packages/94/db/defacfb96eb7ddf6145dc6bc0b0c64bc221364e413662ef8216bae8258e8/ai_edge_litert-2.3.0-cp312-cp312-manylinux_2_27_x86_64.whl", hash = "sha256:dc9f56c23e0dcf182b6c35f23fbb102ed048296588882b806d5eff7654c04c88", size = 21781762, upload-time = "2026-10-06T23:36:25.261Z" },
-    { url = "https://files.pythonhosted.org/packages/3e/f6/529d465a222282252226d272325d85bcbcf33e618eb3fc241d18f1a645a5/ai_edge_litert-2.3.0-cp312-cp312-win_amd64.whl", hash = "sha256:b33b039667da6c57815f88d4709c1b31890375fa2cd35f165a3bf9dfd36f23a3", size = 20670680, upload-time = "2026-10-06T23:00:25.792Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/e4/b83d6f2d557be7d09210be22898208436c15313b1aecaa2e56c3b893c168/ai_edge_litert-2.4.1-cp312-cp312-macosx_12_0_arm64.whl", hash = "sha256:ab3a03ad5feff9e8a033c804db196376a4ae3b3f019043915f4ac3ed7a4ea90c", size = 10072291, upload-time = "2026-11-26T06:54:30.693Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/cd/d2ce2c64fefb4bdd0fad2c4fe86562bc447ffd58103aaf5ff9dd6fe17b2b/ai_edge_litert-2.4.1-cp312-cp312-manylinux_2_27_aarch64.whl", hash = "sha256:27e7758ff1f233a38f45919bd1f628f6ff34ca43b4ff9e513f31a0e7f114f2e6", size = 16583673, upload-time = "2026-11-26T06:46:19.892Z" },
+    { url = "https://files.pythonhosted.org/packages/13/ff/bdd273a77e059c5d7181a980b9af4bb888922d3552b24c8d41d1ab190379/ai_edge_litert-2.4.1-cp312-cp312-manylinux_2_27_x86_64.whl", hash = "sha256:45c2ca46719a26dd4ead7910362053567c29ad86ec4152efcb97eb066477a1bc", size = 21128424, upload-time = "2026-11-26T06:39:52.649Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/53/935f366b42e83d6d97bb197665a1ddedd46ca15555b034157721581da1cd/ai_edge_litert-2.4.1-cp312-cp312-win_amd64.whl", hash = "sha256:cab6c09659209de4726177f54b09c633a6c739e3f10ae881917eca703b9aac7f", size = 18604109, upload-time = "2026-11-26T06:38:56.987Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/41/70231da305194260fc2418c07546ab177ef14a8aee5f5eb59679886549b9/ai_edge_litert-2.4.1-cp312-cp312-win_arm64.whl", hash = "sha256:14c422f3977a5da7d93dedf82c141d85f0ed828a4ec6e73834fec86e37b6d615", size = 9522323, upload-time = "2026-11-26T06:38:59.133Z" },
 ]
 
 [[package]]
@@ -248,7 +249,7 @@ wheels = [
 
 [[package]]
 name = "litert-lm"
-version = "0.15.0"
+version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -259,34 +260,35 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9c/21/8dba46f4b781293cf7f90adf32f69670e9d0f5a7481bd6692b00a494dec8/litert_lm-0.15.0-py3-none-any.whl", hash = "sha256:8366d2e57f90ea17a5c0bad592584c040efe91e86e684a42e76fe4bd2285c579", size = 78924, upload-time = "2026-08-03T16:13:04.464Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/70/da3f4d555db5e3eb8b32cfb6b74377b7a90710e950058c9560c6fcf9924b/litert_lm-0.20.0-py3-none-any.whl", hash = "sha256:93d71decdfc1259062643e6ebe88b8c073294a6233613971b9fab6002be7e24c", size = 104026, upload-time = "2026-11-23T21:42:02.074Z" },
 ]
 
 [[package]]
 name = "litert-lm-api"
-version = "0.15.0"
+version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/78/8d/b3c16a8bb124861c91f1d4e59b830041f0f48dba448078d62e37c368902e/litert_lm_api-0.15.0-py3-none-android_23_arm64_v8a.whl", hash = "sha256:9fb8f508f94038d04e55cbd72db101313f5fb5808a2e03ab363f20f7a4ce2fc9", size = 13636355, upload-time = "2026-08-03T16:13:06.792Z" },
-    { url = "https://files.pythonhosted.org/packages/23/de/b6cfa1b62b3babcbaec20d88ed91364fd7e3c8a0af46fe2f44228a359344/litert_lm_api-0.15.0-py3-none-android_23_x86_64.whl", hash = "sha256:dcd7684e0b3b9f5626269df8400dc385a86a0aa983cafe9cbdc0f1877261776d", size = 14698698, upload-time = "2026-08-03T16:13:09.946Z" },
-    { url = "https://files.pythonhosted.org/packages/39/42/633fd88415d3a9c7d0765d7c1a2f76439177074803cbe22d329b6c577135/litert_lm_api-0.15.0-py3-none-macosx_12_0_arm64.whl", hash = "sha256:f238c7c85b16ca2311fae3b04f17981d6b160174f2f72f0177da7cf61ba01aa4", size = 21750564, upload-time = "2026-08-03T16:13:13.483Z" },
-    { url = "https://files.pythonhosted.org/packages/60/6d/d7dbeee183fb96be60dc965e0675c4f54e68ae1662da442189332729be58/litert_lm_api-0.15.0-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:806f4cbac71452b102d50c14f3d2649be19a605731e3ef5a323f519db1f493e0", size = 44091229, upload-time = "2026-08-03T16:13:19.031Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/e3/eb08521ef440ca7967dc8cb057fc5701bc98adcd5cfb78098da8360ade41/litert_lm_api-0.15.0-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:eccb6aeec9068a54b3395a585865ca4c456f79bb445d0ab1493f3685e8c5089a", size = 46475382, upload-time = "2026-08-03T16:13:25.143Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/41/d70672921bd97c50679845b825dd02bfec875faece2e1529102502b7e6ba/litert_lm_api-0.15.0-py3-none-win_amd64.whl", hash = "sha256:9ec541d3f90851d253c0c21205a171a2cf25cca085a41482e1130a87e701b2d3", size = 25835852, upload-time = "2026-08-03T16:13:29.952Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/a1/4b65b2080b7040a610b49ee51962f1d6af1afdc0dd2bdadd3240846db807/litert_lm_api-0.20.0-py3-none-android_23_arm64_v8a.whl", hash = "sha256:73b71fbfa085842b83845aebcffc9d5e153e6775272686c076d6b348548fef8a", size = 7740063, upload-time = "2026-11-23T21:42:03.194Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/60/03236ccf6e3f870128f1756a5c0396dcddb4726b5c58a1626cb7cb1a7837/litert_lm_api-0.20.0-py3-none-android_23_x86_64.whl", hash = "sha256:5ce335df02ac25e4dcc6c8d100b528f0168d9e7c5fda2919cd7d2b5f6758420c", size = 8717513, upload-time = "2026-11-23T21:42:04.92Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/d8/a9b581c3a2b7d370747c1a968c3025866fa84b0311ef232966d7c0c92f8b/litert_lm_api-0.20.0-py3-none-macosx_12_0_arm64.whl", hash = "sha256:3f2464a9ef847c6ed0eff8dbd288247810fa4ed145a6b1231e86dd6185b47ff8", size = 15283681, upload-time = "2026-11-23T21:42:06.897Z" },
+    { url = "https://files.pythonhosted.org/packages/59/04/09753899c2d7282128cd33a4718e9b2e9e7d49ca19ea6d853b40ffefc24d/litert_lm_api-0.20.0-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:6a0aba75acd258e01e35d311a6a9a323554d70f551647772ef814efa351f44a7", size = 27688589, upload-time = "2026-11-23T21:42:09.568Z" },
+    { url = "https://files.pythonhosted.org/packages/58/68/db893c22e4e869a52e5c67b44163ab7f987f7a553f19ac1de74e281a0b74/litert_lm_api-0.20.0-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:df1f57db8382590106844510b38a6a6c30882cec55223266ccd0410cde0730a1", size = 28668953, upload-time = "2026-11-23T21:42:12.23Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/df/0926522335046faefe94e33731eab1e1541f583f15e3ce242cb8045cba76/litert_lm_api-0.20.0-py3-none-win_amd64.whl", hash = "sha256:86cb8180e38740a63fb7a1ea88f51012f924fbf51da3fa52338f01542fa3e966", size = 27891069, upload-time = "2026-11-23T21:42:15.478Z" },
 ]
 
 [[package]]
 name = "litert-lm-builder"
-version = "0.15.0"
+version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "absl-py" },
     { name = "flatbuffers" },
+    { name = "numpy" },
     { name = "protobuf" },
     { name = "tomli" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/26/2052a765419d88e23a55bc1861c47b794d6bb6d852b7aa569cc6606e0922/litert_lm_builder-0.15.0-py3-none-any.whl", hash = "sha256:7b23c711dcbcfc3f26767937cf5250b565a74ee3cfcc6965bf4f797f4d356a7b", size = 36361, upload-time = "2026-07-31T22:15:06.41Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/91/56fb76495239d172674f3c1b485b1d7b82941d57810af6b49a8d962b2575/litert_lm_builder-0.20.0-py3-none-any.whl", hash = "sha256:cc39a8178fe8804493863741561f9bf1435de862f28902059675a5e0e205595e", size = 123739, upload-time = "2026-11-23T21:42:17.61Z" },
 ]
 
 [[package]]
@@ -493,11 +495,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ai-edge-litert", specifier = "==2.3.0" },
+    { name = "ai-edge-litert", specifier = "==2.4.1" },
     { name = "certifi", specifier = ">=2026.10.23" },
     { name = "espeakng-loader", specifier = ">=0.2" },
     { name = "huggingface-hub", specifier = ">=0.28" },
-    { name = "litert-lm", specifier = "==0.15.0" },
+    { name = "litert-lm", specifier = "==0.20.0" },
     { name = "ml-dtypes", specifier = ">=0.5" },
     { name = "num2words", specifier = ">=0.5" },
     { name = "numpy", specifier = ">=2.0" },

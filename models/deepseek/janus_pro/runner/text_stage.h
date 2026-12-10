@@ -25,22 +25,17 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
-#include "litert/cc/litert_tensor_buffer.h"
 #include "omni/base/fan_out_stage.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/sequenced.h"
 #include "omni/base/stage.h"
 #include "omni/omni_session.h"
+#include "omni/utils/token_embedder_utils.h"
 #include "support/tokenizer/tokenizer.h"
 
 namespace litert::omni::any2any {
 namespace janus_pro {
-
-// Resolves `token_str` through `tokenizer.TokenToId`, falling back to
-// `fallback_id` when the tokenizer does not register it as a single token.
-int ResolveSpecialTokenId(support::Tokenizer& tokenizer,
-                          absl::string_view token_str, int fallback_id);
 
 // Splits `text` around Janus-Pro chat and modality control tokens, mapping
 // special tokens via `tokenizer.TokenToId` (with fallback IDs) and delegating
@@ -48,30 +43,15 @@ int ResolveSpecialTokenId(support::Tokenizer& tokenizer,
 absl::StatusOr<std::vector<int>> TokenizeControlText(
     support::Tokenizer& tokenizer, absl::string_view text);
 
-// Validates that `text_embedder_runner` input and output buffers match
-// `[..., max_batch]` Int32 and `[..., max_batch, llm_hidden_size]` Float32,
-// returning `max_batch` on success.
-absl::StatusOr<int> ValidateTextEmbedderBuffers(
-    absl::Span<const TensorBuffer> input_buffers,
-    absl::Span<const TensorBuffer> output_buffers, int llm_hidden_size,
-    absl::string_view caller_name);
-
-// Validates token IDs against `[0, vocab_size)` and looks up LLM embeddings for
-// `token_ids` using `runner` in batches of `max_batch`.
-absl::StatusOr<std::vector<float>> EmbedTokenSequence(
-    absl::Span<const int> token_ids, int vocab_size, int hidden_dim,
-    int max_batch, LiteRtRunner& runner, absl::Span<TensorBuffer> input_buffers,
-    absl::Span<TensorBuffer> output_buffers, absl::string_view caller_name);
-
 }  // namespace janus_pro
 
 // Text and turn-control embedding stage for Janus-Pro:
 // - Consumes `Sequenced<TextInput>`, `Sequenced<EndOfInputTurn>`, and
-//   `Sequenced<EndOfInput>` from `JanusProInputFanOutStage` in ascending
+//   `Sequenced<EndOfInput>` from `Any2AnyInputFanOutStage` in ascending
 //   `seqnum` order among its input queues.
 // - Escapes control-token delimiters in untrusted user text before delegating
 //   to `Tokenizer::TextToTokenIds()` and embeds token IDs into LLM hidden
-//   dimension space via `text_embedder_runner`.
+//   dimension space via `LiteRtTokenEmbedder`.
 class JanusProTextStage
     : public SingleThreadedStageWithDeque<Sequenced<JanusProEmbeddingSegment>> {
  public:
@@ -94,7 +74,7 @@ class JanusProTextStage
   absl::StatusOr<JanusProEmbeddingSegment> EmbedControlText(
       absl::string_view text);
 
-  // Embeds `token_ids` directly via `text_embedder_runner_`.
+  // Embeds `token_ids` directly via `embedder_`.
   absl::StatusOr<std::vector<float>> EmbedTokens(
       absl::Span<const int> token_ids);
 
@@ -110,10 +90,7 @@ class JanusProTextStage
       FanOutOutputQueue<OmniSession::Input, EndOfInput>* absl_nonnull
           end_of_input_queue,
       std::shared_ptr<support::Tokenizer> absl_nonnull tokenizer,
-      std::shared_ptr<LiteRtRunner> absl_nonnull text_embedder_runner,
-      std::vector<TensorBuffer> text_emb_input_buffers,
-      std::vector<TensorBuffer> text_emb_output_buffers, int max_batch,
-      const JanusProModelConfig& config);
+      std::shared_ptr<LiteRtTokenEmbedder> absl_nonnull embedder);
 
   // Tokenizes untrusted user prompt text and projects it to LLM embeddings.
   absl::StatusOr<JanusProEmbeddingSegment> ProcessText(absl::string_view text);
@@ -121,14 +98,8 @@ class JanusProTextStage
   FanOutOutputQueue<OmniSession::Input, TextInput>& text_queue_;
   FanOutOutputQueue<OmniSession::Input, EndOfInputTurn>& end_of_turn_queue_;
   FanOutOutputQueue<OmniSession::Input, EndOfInput>& end_of_input_queue_;
-  JanusProModelConfig config_;
-  int hidden_dim_;
-  int max_batch_;
-
   std::shared_ptr<support::Tokenizer> tokenizer_;
-  std::shared_ptr<LiteRtRunner> text_embedder_runner_;
-  std::vector<TensorBuffer> text_emb_input_buffers_;
-  std::vector<TensorBuffer> text_emb_output_buffers_;
+  std::shared_ptr<LiteRtTokenEmbedder> embedder_;
 };
 
 }  // namespace litert::omni::any2any

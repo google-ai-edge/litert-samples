@@ -1,0 +1,35 @@
+# Copyright 2026 The LiteRT Torch Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+#
+# Standalone Python dependencies for exporting nvidia/NVIDIA-Nemotron-Parse-2.0
+# via `python3 -m models.nemotron.nemotron_parse_2.export.export_main`.
+#
+# Pure PyTorch modules replace `timm`, `open_clip_torch`, `einops`, and
+# `trust_remote_code=True`. Use `litert-torch-nightly` for the `export_hf`
+# `ModelExtension` hooks and `Any2Any` `.litertlm` builder support.
+#
+# Before running `export_main` or `test_nemotron_parse_2`, generate Python
+# protobuf bindings from the repository root:
+#   protoc --python_out=. models/nemotron/nemotron_parse_2/runner/nemotron_parse_2.proto
+
+litert-torch-nightly
+torch
+transformers
+safetensors
+fire
+numpy
+huggingface-hub
+protobuf
+absl-py

@@ -45,7 +45,7 @@ absl::StatusOr<ModelResources> CreateJanusProResources(
     std::shared_ptr<Environment> absl_nonnull env,
     std::shared_ptr<lm::ModelResources> absl_nullable lm_resources = nullptr);
 
-// Creates the Janus-Pro stage pipeline (`JanusProInputFanOutStage`,
+// Creates the Janus-Pro stage pipeline (`Any2AnyInputFanOutStage`,
 // `JanusProTextStage`, optional `JanusProImageStage`, `JanusProFrontendStage`,
 // `JanusProLlmStage`, and `JanusProImageGenStage`) and appends all stages in
 // upstream-to-downstream order to `stages`, returning the terminal output

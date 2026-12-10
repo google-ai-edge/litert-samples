@@ -88,7 +88,7 @@ pip install -r models/tongyi/z_image_turbo/export/requirements.txt
 
 protoc --python_out=. models/tongyi/z_image_turbo/runner/z_image_turbo.proto
 
-HF_HOME=/tmp/hf_cache python3 -m models.tongyi.z_image_turbo.export.export_main \
+python3 -m models.tongyi.z_image_turbo.export.export_main \
   --model=Tongyi-MAI/Z-Image-Turbo \
   --output_dir=/tmp/z_image_turbo_out \
   --task=auto \

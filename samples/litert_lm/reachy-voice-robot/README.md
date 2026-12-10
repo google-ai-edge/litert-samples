@@ -34,9 +34,9 @@ latency.*
 ## Hardware & software
 
 - **Reference hardware** (what the numbers below were measured on): Raspberry Pi 5, 8 GB · quad-core Arm Cortex-A76 · Debian 12 · Python 3.12
-- **Runtimes:** LiteRT (`ai-edge-litert`) 2.3.0 (+ ML Drift GPU backend) · LiteRT-LM 0.15.0
+- **Runtimes:** LiteRT (`ai-edge-litert`) 2.4.1 (+ ML Drift GPU backend) · LiteRT-LM 0.20.0 (the stage timings below were measured with LiteRT 2.3.0 and LiteRT-LM 0.15.0)
 - **Footprint:** ~2.6 GB of model files, ~2.4 GB resident (of 8 GB)
-- **GPU path (optional):** a recent `v3dv` Vulkan driver with `V3D_WEBGPU_OVERRIDE` set (see Quickstart) — Raspberry Pi OS **Trixie+**, or Mesa from `main` on Bookworm.
+- **GPU path (optional):** a recent `v3dv` Vulkan driver with `V3D_WEBGPU_OVERRIDE` set (see Quickstart) — Mesa 26.2 or newer, the release that added `V3D_WEBGPU_OVERRIDE` (check with `dpkg -l mesa-vulkan-drivers`); with an older Mesa, as on Bookworm, the detector runs on the CPU.
 - **Robot (optional):** a [Reachy Mini](https://www.pollen-robotics.com/) — or its MuJoCo
   simulator on a Mac (no hardware needed)
 
@@ -116,8 +116,8 @@ Hugging Face on first use (the `assets/` weights are git-ignored; see `assets/in
 for the synthesizer). The **detector** (Ultralytics YOLO26) is exported once into `assets/yolo/`
 — see `assets/yolo/README.md`. The **language model must be imported into LiteRT-LM once** (see
 step 2) — `litert-lm serve` only serves already-imported models. The GPU
-detector additionally needs a recent v3dv Vulkan driver with `V3D_WEBGPU_OVERRIDE` set — Raspberry
-Pi OS Trixie+, or Mesa from `main` on Bookworm. Without it, skip the detector service (see step 2).
+detector additionally needs a recent v3dv Vulkan driver with `V3D_WEBGPU_OVERRIDE` set —
+Mesa 26.2 or newer. Without it, skip the detector service (see step 2).
 
 ### 2. Run standalone on the robot's Pi
 
@@ -136,8 +136,8 @@ python -m demo.serve --host 127.0.0.1 --port 9500
 
 # The GPU detector runs the detector on the GPU and needs a recent v3dv driver.
 # Point VK_ICD_FILENAMES at its ICD json — on Raspberry Pi OS the stock driver is
-# /usr/share/vulkan/icd.d/broadcom_icd.aarch64.json (Trixie+; on Bookworm build
-# Mesa from main). Without a working v3dv driver, gpu_detect cannot init.
+# /usr/share/vulkan/icd.d/broadcom_icd.aarch64.json (Mesa 26.2 or newer; Bookworm's
+# Mesa is too old). Without a working v3dv driver, gpu_detect cannot init.
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/broadcom_icd.aarch64.json V3D_WEBGPU_OVERRIDE=1 \
   python -m demo.gpu_detect --host 127.0.0.1 --port 9600
 

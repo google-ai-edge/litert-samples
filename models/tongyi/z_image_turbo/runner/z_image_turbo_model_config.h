@@ -21,9 +21,7 @@
 #include <vector>
 
 #include "models/tongyi/z_image_turbo/runner/z_image_turbo.pb.h"
-#include "absl/status/status.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/span.h"
 
 namespace litert::omni::text2image {
 namespace z_image_turbo {
@@ -185,20 +183,6 @@ int ComputeZImagePaddedCapLen(int valid_tokens, int seq_len);
 std::vector<float> ComputeZImageSigmas(
     int steps, int image_tokens, float shift = z_image_turbo::kDefaultShift,
     bool use_dynamic_shifting = false);
-
-// Packs NCHW latents `[1, in_channels, latent_h, latent_w]` into patchified
-// tokens `[1, (latent_h / patch_size) * (latent_w / patch_size),
-// patch_size * patch_size * in_channels]`.
-absl::Status PackZImageLatents(absl::Span<const float> src,
-                               absl::Span<float> dst, int latent_h,
-                               int latent_w, int patch_size, int in_channels);
-
-// Unpacks patchified tokens `[1, (latent_h / patch_size) * (latent_w /
-// patch_size), patch_size * patch_size * in_channels]` into NCHW latents
-// `[1, in_channels, latent_h, latent_w]`.
-absl::Status UnpackZImageLatents(absl::Span<const float> src,
-                                 absl::Span<float> dst, int latent_h,
-                                 int latent_w, int patch_size, int in_channels);
 
 }  // namespace litert::omni::text2image
 

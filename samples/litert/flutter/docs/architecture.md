@@ -414,8 +414,8 @@ error the UI shows, with an explicit way out (Run on NPU / GPU / CPU, Run detect
   `NpuDispatchUnavailableException.message` (the NPU cannot be reached here). A file compiled for an NPU
   (`isCompiledForNpu`) runs on no other backend, and a file read as compiled for none never on the NPU; a file whose
   header the plugin cannot read keeps every backend, so the card offers it the NPU where this device offers one (flutter_edge_ai_litertlm
-  1.22.2's README,
-  [Where a model runs](https://pub.dev/packages/flutter_edge_ai_litertlm/versions/1.22.2#where-a-model-runs)): the
+  1.23.1's README,
+  [Where a model runs](https://pub.dev/packages/flutter_edge_ai_litertlm/versions/1.23.1#where-a-model-runs)): the
   strict load refuses the GPU and the CPU for the first and the NPU for the second (`wrongBackend`). A file compiled
   for an NPU vendor this build does not run on this ABI (`npuBuildRefusal` in
   `lib/data/services/llm/npu_availability.dart`: Qualcomm runs on Android and Linux arm64, Intel on Windows x64, the
@@ -433,7 +433,7 @@ error the UI shows, with an explicit way out (Run on NPU / GPU / CPU, Run detect
   `bundleProblem`: no Retry. For `wrongBackend` over a build compiled for an NPU, the card offers Run on NPU while the NPU is offered. For
   a generic file, a `wrongBackend` refusal or a retryable engine failure offers Run on GPU / Run on CPU, whichever it is not on; the other refusals (an incomplete
   file, an NPU this package has no dispatch for) and a failure that is not retryable offer none.
-  `lib/data/services/llm/npu_availability.dart` mirrors litertlm_dart 0.20.0's private per-vendor NPU
+  `lib/data/services/llm/npu_availability.dart` mirrors litertlm_dart 0.20.1's private per-vendor NPU
   gate (`chooseNpuVendor` / `npuStackOf` in `lib/src/ffi/npu_vendor_host.dart`, `npuUnreachable` in
   `lib/src/ffi/backend_preference.dart`) for the stacks this app builds with, because the plugin has no public API
   for it: Qualcomm on Android arm64 when `libcdsprpc.so` opens and on Linux arm64 when the Qualcomm probe passes

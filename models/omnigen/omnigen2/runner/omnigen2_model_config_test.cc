@@ -381,54 +381,5 @@ TEST(OmniGen2MathTest, BuildOmniGen2PositionIdsRotaryEmbedAndMasks) {
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
-TEST(OmniGen2MathTest, PackAndUnpackAndScaleLatentsRoundTrip) {
-  constexpr int kChannels = 16;
-  constexpr int kLatentH = 4;
-  constexpr int kLatentW = 4;
-  constexpr int kPatchSize = 2;
-  std::vector<float> nchw(kChannels * kLatentH * kLatentW);
-  for (size_t i = 0; i < nchw.size(); ++i) {
-    nchw[i] = static_cast<float>(i + 1) * 0.1f;
-  }
-
-  ASSERT_OK_AND_ASSIGN(
-      std::vector<float> packed,
-      PackOmniGen2Latents(nchw, kChannels, kLatentH, kLatentW, kPatchSize));
-  ASSERT_OK_AND_ASSIGN(
-      std::vector<float> unpacked_identity,
-      UnpackAndScaleOmniGen2Latents(packed, kChannels, kLatentH, kLatentW,
-                                    kPatchSize, /*vae_scaling_factor=*/1.0f,
-                                    /*vae_shift_factor=*/0.0f));
-  ASSERT_OK_AND_ASSIGN(
-      std::vector<float> unpacked_scaled,
-      UnpackAndScaleOmniGen2Latents(packed, kChannels, kLatentH, kLatentW,
-                                    kPatchSize, /*vae_scaling_factor=*/0.3611f,
-                                    /*vae_shift_factor=*/0.1159f));
-
-  ASSERT_EQ(unpacked_identity.size(), nchw.size());
-  for (size_t i = 0; i < nchw.size(); ++i) {
-    EXPECT_FLOAT_EQ(unpacked_identity[i], nchw[i]);
-    EXPECT_THAT(unpacked_scaled[i],
-                FloatNear(nchw[i] / 0.3611f + 0.1159f, 1e-5f));
-  }
-
-  EXPECT_THAT(PackOmniGen2Latents({}, kChannels, kLatentH, kLatentW, 2),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(UnpackAndScaleOmniGen2Latents(packed, kChannels, kLatentH,
-                                            kLatentW, 2, 0.0f, 0.0f),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(UnpackAndScaleOmniGen2Latents(
-                  packed, kChannels, kLatentH, kLatentW, 2,
-                  std::numeric_limits<float>::quiet_NaN(), 0.0f),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(UnpackAndScaleOmniGen2Latents(
-                  packed, kChannels, kLatentH, kLatentW, 2, 0.3611f,
-                  std::numeric_limits<float>::infinity()),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_THAT(UnpackAndScaleOmniGen2Latents({1.0f, 2.0f}, kChannels, kLatentH,
-                                            kLatentW, 2, 0.3611f, 0.1159f),
-              StatusIs(absl::StatusCode::kInvalidArgument));
-}
-
 }  // namespace
 }  // namespace litert::omni::text2image::omnigen2

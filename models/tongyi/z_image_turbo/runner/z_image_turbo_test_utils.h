@@ -15,8 +15,6 @@
 #ifndef MODELS_TONGYI_Z_IMAGE_TURBO_RUNNER_Z_IMAGE_TURBO_TEST_UTILS_H_
 #define MODELS_TONGYI_Z_IMAGE_TURBO_RUNNER_Z_IMAGE_TURBO_TEST_UTILS_H_
 
-#include <cstdint>
-#include <filesystem>  // NOLINT: Required for path manipulation.
 #include <string>
 
 #include "models/tongyi/z_image_turbo/runner/z_image_turbo_model_config.h"
@@ -29,14 +27,6 @@
 #include "runtime/proto/text2image_metadata.pb.h"
 
 namespace litert::omni::text2image {
-
-// Parsed fields from a PNG file's `IHDR` chunk.
-struct ParsedPngHeader {
-  uint32_t width = 0;
-  uint32_t height = 0;
-  uint8_t bit_depth = 0;
-  uint8_t color_type = 0;
-};
 
 // Options controlling the synthetic `.litertlm` bundle written by
 // `WriteZImageTurboBundle`.
@@ -64,13 +54,6 @@ ZImageTurboModelConfig MakeTinyZImageTurboConfig();
 // Allocates a host-memory float32 `TensorBuffer` initialized to zeros.
 absl::StatusOr<TensorBuffer> MakeFloatTensorBuffer(Environment& env,
                                                    absl::Span<const int> dims);
-
-// Reads the full contents of `path` into a byte string.
-absl::StatusOr<std::string> ReadFileBytes(const std::filesystem::path& path);
-
-// Validates the 8-byte PNG signature and parses the `IHDR` chunk from `path`.
-absl::StatusOr<ParsedPngHeader> ParsePngHeader(
-    const std::filesystem::path& path);
 
 // Builds `Text2ImageMetadata` packing `litert.lm.proto.ZImageTurbo` fields
 // derived from `config` into `custom_model`.

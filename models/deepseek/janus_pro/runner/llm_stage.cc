@@ -26,6 +26,7 @@
 #include "models/deepseek/janus_pro/runner/janus_pro_model_config.h"
 #include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/memory/memory.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -44,6 +45,7 @@
 #include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
 #include "omni/utils/tensor_utils.h"
+#include "omni/utils/token_embedder_utils.h"
 #include "runtime/executor/llm_executor_io_types.h"
 #include "support/tokenizer/tokenizer.h"
 #include "support/util/convert_tensor_buffer.h"
@@ -58,9 +60,7 @@ absl::StatusOr<std::vector<float>> ReadTensorBufferAsFloatVector(
                           buffer.TensorType());
   const ElementType elem_type = tensor_type.ElementType();
   if (elem_type == ElementType::Float32) {
-    LITERT_ASSIGN_OR_RETURN(std::vector<float> out,
-                            support::CopyFromTensorBuffer<float>(buffer));
-    return out;
+    return ReadFloatVector(buffer, "LLM decode output");
   }
   if (elem_type == ElementType::Float16) {
     LITERT_ASSIGN_OR_RETURN(
@@ -89,7 +89,8 @@ absl::Status PrefillEmbeddings(LiteRtLmRunner& llm_runner,
   LITERT_ASSIGN_OR_RETURN(
       TensorBuffer prefill_buf,
       support::CreateTensorBuffer<float>({1, prompt_len, hidden_dim}));
-  LITERT_RETURN_IF_ERROR(prefill_buf.Write<float>(embeddings));
+  ABSL_RETURN_IF_ERROR(
+      WriteFloatVector(prefill_buf, embeddings, "JanusProLlmStage prefill"));
   ABSL_ASSIGN_OR_RETURN(lm::ExecutorInputs prefill_inputs,
                         CreateExecutorInputsWithAudio(prefill_buf));
   return llm_runner.Prefill(prefill_inputs);
@@ -127,8 +128,8 @@ absl::StatusOr<DecodeStepOutput> RunTextDecodeStep(LiteRtLmRunner& llm_runner,
                                                    int32_t input_token,
                                                    int vocab_size,
                                                    int hidden_dim) {
-  LITERT_RETURN_IF_ERROR(
-      token_buf.Write<int32_t>(absl::MakeConstSpan(&input_token, 1)));
+  ABSL_RETURN_IF_ERROR(
+      WriteIntTensorBuffer(token_buf, absl::MakeConstSpan(&input_token, 1)));
   ABSL_ASSIGN_OR_RETURN(lm::ExecutorInputs decode_inputs,
                         CreateExecutorInputsWithText(token_buf));
   ABSL_ASSIGN_OR_RETURN(TensorBuffer decode_buf,
@@ -154,12 +155,88 @@ absl::StatusOr<std::vector<float>> RunGenHead(
     LiteRtRunner& gen_head_runner, absl::Span<TensorBuffer> input_buffers,
     absl::Span<TensorBuffer> output_buffers,
     absl::Span<const float> hidden_state, int codebook_size) {
-  LITERT_RETURN_IF_ERROR(input_buffers[0].Write<float>(hidden_state));
+  ABSL_RETURN_IF_ERROR(WriteFloatVector(input_buffers[0], hidden_state,
+                                        "JanusProLlmStage gen_head input"));
   ABSL_RETURN_IF_ERROR(gen_head_runner.Run(/*signature_name=*/"", input_buffers,
                                            output_buffers));
-  std::vector<float> logits(codebook_size);
-  LITERT_RETURN_IF_ERROR(output_buffers[0].Read<float>(absl::MakeSpan(logits)));
-  return logits;
+  return ReadFloatVector(output_buffers[0], static_cast<size_t>(codebook_size),
+                         "JanusProLlmStage gen_head output");
+}
+
+struct SubmodelBuffers {
+  std::vector<TensorBuffer> inputs;
+  std::vector<TensorBuffer> outputs;
+};
+
+absl::StatusOr<SubmodelBuffers> InitSubmodelBuffers(
+    LiteRtRunner* absl_nullable runner, ElementType input_type,
+    size_t input_elements, ElementType output_type, size_t output_elements,
+    absl::string_view label) {
+  SubmodelBuffers bufs;
+  if (runner == nullptr) {
+    return bufs;
+  }
+  ABSL_ASSIGN_OR_RETURN(bufs.inputs, runner->CreateInputBuffers(""));
+  ABSL_ASSIGN_OR_RETURN(bufs.outputs, runner->CreateOutputBuffers(""));
+  if (bufs.inputs.empty() || bufs.outputs.empty()) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        label, " must provide non-empty input and output buffers."));
+  }
+  ABSL_RETURN_IF_ERROR(ValidateTensorBuffer(bufs.inputs[0], input_type,
+                                            input_elements,
+                                            absl::StrCat(label, " input")));
+  ABSL_RETURN_IF_ERROR(ValidateTensorBuffer(bufs.outputs[0], output_type,
+                                            output_elements,
+                                            absl::StrCat(label, " output")));
+  return bufs;
+}
+
+absl::flat_hash_set<int> BuildStopTokenIds(support::Tokenizer& tokenizer) {
+  absl::flat_hash_set<int> stop_ids;
+  stop_ids.insert(ResolveSpecialTokenId(tokenizer, janus_pro::kEosToken,
+                                        janus_pro::kEosTokenId));
+  for (absl::string_view stop_str : {"<|endoftext|>", "</s>"}) {
+    absl::StatusOr<int> tok_id = tokenizer.TokenToId(stop_str);
+    if (tok_id.ok()) {
+      stop_ids.insert(*tok_id);
+    }
+  }
+  return stop_ids;
+}
+
+absl::Status EmbedPrevVqCode(LiteRtRunner& vq_embedder_runner,
+                             absl::Span<TensorBuffer> input_buffers,
+                             absl::Span<TensorBuffer> output_buffers,
+                             int32_t prev_vq_code, int hidden_dim,
+                             TensorBuffer& step_emb_buf) {
+  ABSL_RETURN_IF_ERROR(WriteIntTensorBuffer(
+      input_buffers[0], absl::MakeConstSpan(&prev_vq_code, 1)));
+  ABSL_RETURN_IF_ERROR(vq_embedder_runner.Run(/*signature_name=*/"",
+                                              input_buffers, output_buffers));
+  ABSL_ASSIGN_OR_RETURN(
+      const std::vector<float> vq_emb,
+      ReadFloatVector(output_buffers[0], static_cast<size_t>(hidden_dim),
+                      "JanusProLlmStage vq_image_embedder output"));
+  return WriteFloatVector(step_emb_buf, vq_emb,
+                          "JanusProLlmStage step_emb_buf");
+}
+
+absl::StatusOr<int32_t> SampleNextVqCode(
+    LiteRtRunner& gen_head_runner, absl::Span<TensorBuffer> gen_head_in,
+    absl::Span<TensorBuffer> gen_head_out, absl::Span<const float> cond_hidden,
+    absl::Span<const float> uncond_hidden, int codebook_size, float cfg_weight,
+    Any2AnySampler& sampler, std::vector<float>& cfg_logits) {
+  ABSL_ASSIGN_OR_RETURN(const std::vector<float> logits_cond,
+                        RunGenHead(gen_head_runner, gen_head_in, gen_head_out,
+                                   cond_hidden, codebook_size));
+  ABSL_ASSIGN_OR_RETURN(const std::vector<float> logits_uncond,
+                        RunGenHead(gen_head_runner, gen_head_in, gen_head_out,
+                                   uncond_hidden, codebook_size));
+  for (int i = 0; i < codebook_size; ++i) {
+    cfg_logits[i] =
+        logits_uncond[i] + cfg_weight * (logits_cond[i] - logits_uncond[i]);
+  }
+  return static_cast<int32_t>(sampler.Sample(cfg_logits));
 }
 
 }  // namespace
@@ -218,74 +295,33 @@ absl::StatusOr<std::unique_ptr<JanusProLlmStage>> JanusProLlmStage::Create(
         "JanusProLlmStage config.llm_hidden_size and config.llm_vocab_size "
         "must be positive.");
   }
-
-  std::vector<TensorBuffer> vq_emb_in;
-  std::vector<TensorBuffer> vq_emb_out;
-  if (vq_image_embedder_runner != nullptr) {
-    ABSL_ASSIGN_OR_RETURN(
-        vq_emb_in,
-        vq_image_embedder_runner->CreateInputBuffers(/*signature_name=*/""));
-    ABSL_ASSIGN_OR_RETURN(
-        vq_emb_out,
-        vq_image_embedder_runner->CreateOutputBuffers(/*signature_name=*/""));
-    if (vq_emb_in.empty() || vq_emb_out.empty()) {
-      return absl::InvalidArgumentError(
-          "JanusProLlmStage vq_image_embedder_runner must provide non-empty "
-          "input and output buffers.");
-    }
-    ABSL_RETURN_IF_ERROR(ValidateTensorBuffer(
-        vq_emb_in[0], ElementType::Int32, /*expected_elements=*/1,
-        "JanusProLlmStage vq_image_embedder input"));
-    ABSL_RETURN_IF_ERROR(
-        ValidateTensorBuffer(vq_emb_out[0], ElementType::Float32,
-                             static_cast<size_t>(config.llm_hidden_size),
-                             "JanusProLlmStage vq_image_embedder output"));
+  if (gen_head_runner != nullptr && config.vq_codebook_size <= 0) {
+    return absl::InvalidArgumentError(
+        "JanusProLlmStage config.vq_codebook_size must be positive when "
+        "gen_head_runner is provided.");
   }
 
-  std::vector<TensorBuffer> gen_head_in;
-  std::vector<TensorBuffer> gen_head_out;
-  if (gen_head_runner != nullptr) {
-    if (config.vq_codebook_size <= 0) {
-      return absl::InvalidArgumentError(
-          "JanusProLlmStage config.vq_codebook_size must be positive when "
-          "gen_head_runner is provided.");
-    }
-    ABSL_ASSIGN_OR_RETURN(gen_head_in, gen_head_runner->CreateInputBuffers(
-                                           /*signature_name=*/""));
-    ABSL_ASSIGN_OR_RETURN(gen_head_out, gen_head_runner->CreateOutputBuffers(
-                                            /*signature_name=*/""));
-    if (gen_head_in.empty() || gen_head_out.empty()) {
-      return absl::InvalidArgumentError(
-          "JanusProLlmStage gen_head_runner must provide non-empty input and "
-          "output buffers.");
-    }
-    ABSL_RETURN_IF_ERROR(
-        ValidateTensorBuffer(gen_head_in[0], ElementType::Float32,
-                             static_cast<size_t>(config.llm_hidden_size),
-                             "JanusProLlmStage gen_head input"));
-    ABSL_RETURN_IF_ERROR(
-        ValidateTensorBuffer(gen_head_out[0], ElementType::Float32,
-                             static_cast<size_t>(config.vq_codebook_size),
-                             "JanusProLlmStage gen_head output"));
-  }
+  ABSL_ASSIGN_OR_RETURN(
+      SubmodelBuffers vq_emb,
+      InitSubmodelBuffers(vq_image_embedder_runner.get(), ElementType::Int32, 1,
+                          ElementType::Float32,
+                          static_cast<size_t>(config.llm_hidden_size),
+                          "JanusProLlmStage vq_image_embedder"));
+  ABSL_ASSIGN_OR_RETURN(
+      SubmodelBuffers gen_head,
+      InitSubmodelBuffers(gen_head_runner.get(), ElementType::Float32,
+                          static_cast<size_t>(config.llm_hidden_size),
+                          ElementType::Float32,
+                          static_cast<size_t>(config.vq_codebook_size),
+                          "JanusProLlmStage gen_head"));
 
   auto stage = absl::WrapUnique(new JanusProLlmStage(
       frontend, std::move(tokenizer), std::move(llm_runner),
       std::move(uncond_llm_runner), std::move(vq_image_embedder_runner),
-      std::move(vq_emb_in), std::move(vq_emb_out), std::move(gen_head_runner),
-      std::move(gen_head_in), std::move(gen_head_out), config));
-
-  absl::StatusOr<int> eos_tok =
-      stage->tokenizer_->TokenToId(janus_pro::kEosToken);
-  stage->stop_token_ids_.insert(eos_tok.ok() ? *eos_tok
-                                             : janus_pro::kEosTokenId);
-  for (absl::string_view stop_str : {"<|endoftext|>", "</s>"}) {
-    absl::StatusOr<int> tok_id = stage->tokenizer_->TokenToId(stop_str);
-    if (tok_id.ok()) {
-      stage->stop_token_ids_.insert(*tok_id);
-    }
-  }
-
+      std::move(vq_emb.inputs), std::move(vq_emb.outputs),
+      std::move(gen_head_runner), std::move(gen_head.inputs),
+      std::move(gen_head.outputs), config));
+  stage->stop_token_ids_ = BuildStopTokenIds(*stage->tokenizer_);
   return stage;
 }
 
@@ -324,8 +360,8 @@ absl::Status JanusProLlmStage::RunUnderstandingTurn(
   }
 
   if (!stopped_on_eos && current_token >= 0) {
-    LITERT_RETURN_IF_ERROR(
-        token_buf.Write<int32_t>(absl::MakeConstSpan(&current_token, 1)));
+    ABSL_RETURN_IF_ERROR(WriteIntTensorBuffer(
+        token_buf, absl::MakeConstSpan(&current_token, 1)));
     ABSL_ASSIGN_OR_RETURN(lm::ExecutorInputs decode_inputs,
                           CreateExecutorInputsWithText(token_buf));
     ABSL_RETURN_IF_ERROR(llm_runner_->Decode(decode_inputs).status());
@@ -372,15 +408,14 @@ absl::Status JanusProLlmStage::RunImageGenerationTurn(
       TensorBuffer step_emb_buf,
       support::CreateTensorBuffer<float>({1, 1, hidden_dim_}));
 
-  JanusProVqCodeGrid grid;
+  JanusProVqCodeGrid grid{
+      .image_width = config_.image_size,
+      .image_height = config_.image_size,
+  };
   grid.vq_codes.reserve(config_.num_image_tokens);
-  grid.image_width = config_.image_size;
-  grid.image_height = config_.image_size;
 
   int32_t prev_vq_code = 0;
-  std::vector<float> vq_emb(hidden_dim_);
   std::vector<float> cfg_logits(config_.vq_codebook_size);
-
   for (int step = 0; step < config_.num_image_tokens; ++step) {
     DecodeStepOutput cond_step;
     DecodeStepOutput uncond_step;
@@ -392,16 +427,10 @@ absl::Status JanusProLlmStage::RunImageGenerationTurn(
           uncond_step, RunTextDecodeStep(*uncond_llm_runner_, token_buf, -1,
                                          config_.llm_vocab_size, hidden_dim_));
     } else {
-      LITERT_RETURN_IF_ERROR(vq_emb_input_buffers_[0].Write<int32_t>(
-          absl::MakeConstSpan(&prev_vq_code, 1)));
-      ABSL_RETURN_IF_ERROR(vq_image_embedder_runner_->Run(
-          /*signature_name=*/"", vq_emb_input_buffers_,
-          vq_emb_output_buffers_));
-      LITERT_RETURN_IF_ERROR(
-          vq_emb_output_buffers_[0].Read<float>(absl::MakeSpan(vq_emb)));
-      LITERT_RETURN_IF_ERROR(
-          step_emb_buf.Write<float>(absl::MakeConstSpan(vq_emb)));
-
+      ABSL_RETURN_IF_ERROR(EmbedPrevVqCode(
+          *vq_image_embedder_runner_, absl::MakeSpan(vq_emb_input_buffers_),
+          absl::MakeSpan(vq_emb_output_buffers_), prev_vq_code, hidden_dim_,
+          step_emb_buf));
       ABSL_ASSIGN_OR_RETURN(
           cond_step,
           RunEmbeddingDecodeStep(*llm_runner_, step_emb_buf,
@@ -411,31 +440,18 @@ absl::Status JanusProLlmStage::RunImageGenerationTurn(
           RunEmbeddingDecodeStep(*uncond_llm_runner_, step_emb_buf,
                                  config_.llm_vocab_size, hidden_dim_));
     }
-
     if (cond_step.hidden_state.empty() || uncond_step.hidden_state.empty()) {
       return absl::FailedPreconditionError(
           "JanusProLlmStage requires last-layer hidden states from llm_runner "
           "and uncond_llm_runner when generate_image is enabled.");
     }
-
     ABSL_ASSIGN_OR_RETURN(
-        std::vector<float> logits_cond,
-        RunGenHead(*gen_head_runner_, absl::MakeSpan(gen_head_input_buffers_),
-                   absl::MakeSpan(gen_head_output_buffers_),
-                   cond_step.hidden_state, config_.vq_codebook_size));
-    ABSL_ASSIGN_OR_RETURN(
-        std::vector<float> logits_uncond,
-        RunGenHead(*gen_head_runner_, absl::MakeSpan(gen_head_input_buffers_),
-                   absl::MakeSpan(gen_head_output_buffers_),
-                   uncond_step.hidden_state, config_.vq_codebook_size));
-
-    for (int i = 0; i < config_.vq_codebook_size; ++i) {
-      cfg_logits[i] = logits_uncond[i] +
-                      config_.cfg_weight * (logits_cond[i] - logits_uncond[i]);
-    }
-
-    const int32_t sampled_code =
-        static_cast<int32_t>(image_sampler_.Sample(cfg_logits));
+        const int32_t sampled_code,
+        SampleNextVqCode(
+            *gen_head_runner_, absl::MakeSpan(gen_head_input_buffers_),
+            absl::MakeSpan(gen_head_output_buffers_), cond_step.hidden_state,
+            uncond_step.hidden_state, config_.vq_codebook_size,
+            config_.cfg_weight, image_sampler_, cfg_logits));
     grid.vq_codes.push_back(sampled_code);
     prev_vq_code = sampled_code;
   }

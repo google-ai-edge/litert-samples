@@ -27,7 +27,7 @@ import '../hardware/system_access.dart';
 import '../hardware/windows_hardware_info_service.dart'
     show encodePowerShellCommand, parseWindowsProbeOutput;
 
-/// The app's copy of litertlm_dart 0.20.0's private NPU gate for
+/// The app's copy of litertlm_dart 0.20.1's private NPU gate for
 /// the stacks this app builds with. The plugin decides per vendor
 /// (`chooseNpuVendor` in `lib/src/ffi/npu_vendor_host.dart`): the vendors of
 /// the host's ABI (`NpuStack.forAbi`), and for each whether the build carries
@@ -355,7 +355,7 @@ final class PlatformNpuProbes implements NpuProbes {
     }
   }
 
-  /// litertlm_dart 0.20.0's `_linuxQualcommNpuError` (private:
+  /// litertlm_dart 0.20.1's `_linuxQualcommNpuError` (private:
   /// mirrored, as above), asked only on linux_arm64. The device files are
   /// opened read-only and closed at once: that maps no memory and opens no
   /// DSP session.
@@ -386,7 +386,7 @@ final class PlatformNpuProbes implements NpuProbes {
     return null;
   }
 
-  /// litertlm_dart 0.20.0's `checkIntelNpuStack` over the
+  /// litertlm_dart 0.20.1's `checkIntelNpuStack` over the
   /// executable's directory, with its wording.
   @override
   String? windowsIntelDispatch() {

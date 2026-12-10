@@ -86,6 +86,7 @@ Mirror this layout under `models/{model_family}/{model_name}/`:
     ├── {model_name}.py                # submodel export, verify_checkpoint_keys, metadata packing
     ├── extension.py                   # @register_model_extension() ModelExtension subclass
     ├── export_main.py                 # thin CLI importing extension as _ and invoking fire.Fire
+    ├── test_fixtures.py               # shared synthetic checkpoint & media fixture builders
     ├── test_{model_name}.py           # config, keys, submodel export parity, litertlm_peek tests
     └── export_and_run_test.py         # cross-language E2E test (requires Bazel runfiles; see §5)
 ```
@@ -109,18 +110,67 @@ Apply these structural conventions to avoid review rework:
 -   **Reuse shared `@litert_lm//omni/` helpers instead of duplicating
     boilerplate:**
     -   `@litert_lm//omni/utils:tensor_utils`
-        (`litert::omni::ValidateTensorBuffer` / `ValidateFloatBuffer`) instead
-        of per-model `stage_utils.{h,cc}`.
-    -   `@litert_lm//omni/base:custom_model_utils`
-        (`EnsureDefaultCustomModel<ProtoT>` and `UnpackCustomModel<ProtoT>`)
+        ([tensor_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/utils/tensor_utils.h)):
+        overflow-checked shape/index helpers (`CheckedMultiplyAtMost`,
+        `CheckedProductAtMost`, `CheckedNonNegSum`, `ValidateDistinctIndices`),
+        `ValidateBufferTypeAndShape`, `ValidateMatchingFloatStatePair`,
+        `ZeroTensorBuffer`, `WriteIntTensorBuffer`, `ReadFloatVector`,
+        `WriteFloatVector`, and `WirePingPongBuffers` instead of per-model
+        `stage_utils.{h,cc}`.
+    -   `@litert_lm//omni/utils:image_utils`,
+        `@litert_lm//omni/utils:diffusion_utils`,
+        `@litert_lm//omni/utils:audio_utils`, and
+        `@litert_lm//omni/utils:text_utils`:
+        `DecodeImageInputToRgb` / `PilResizeBilinearRgb` /
+        `ResizeAndPadSquareRgb` / `NormalizeRgbToNchw` / `NormalizeRgbToHwc`
+        ([image_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/utils/image_utils.h));
+        `ApplyClassifierFreeGuidance` / `ApplyCfgZeroStar` / `ApplyEulerStep` /
+        `UniPCMultistepScheduler`
+        ([diffusion_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/utils/diffusion_utils.h));
+        `BuildNemoLogMelPreprocessorConfig` / `ApplyContinuousPreemphasis`
+        ([audio_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/utils/audio_utils.h));
+        and `StreamingWordBoundaryEmitter`
+        ([text_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/utils/text_utils.h)).
+    -   `@litert_lm//omni/base:model_utils`,
+        `@litert_lm//omni/base:token_embedder_utils`, and
+        `@litert_lm//omni/base:custom_model_utils`:
+        signature/tensor binding and compiled-model section helpers
+        (`MakeModelOptions`, `ResolveOrOpenLmResources`,
+        `CompileAndRegisterTfLiteSection`,
+        `CompileAndRegisterGenericBinarySection`, `CompileIndexedTfLiteSections`,
+        `SetSelectedSignatures`, `CreateCpuSubmodelCompiledModel` in
+        [model_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/base/model_utils.h)),
+        `LiteRtTokenEmbedder` / `ResolveSpecialTokenId` / `TokenizeControlText` /
+        `TokenizeUntrustedText` / `ValidateTokenIdsInVocab`
+        ([token_embedder_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/base/token_embedder_utils.h)),
+        and `ResolveAndUnpackCustomMetadata<M, C>` /
+        `EnsureDefaultCustomModel<ProtoT>` / `UnpackCustomModel<ProtoT>`
+        ([custom_model_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/base/custom_model_utils.h))
         for `google.protobuf.Any custom_model`.
-    -   `@litert_lm//omni/any2any:any2any_session`
-        (`LeasedAny2AnySessionFactory`) for single-active-session leasing on
-        Any-to-Any models.
-    -   `@litert_lm//omni/any2any:any2any_test_utils`
-        (`BuildMinimalTfliteModelBuffer`, including
-        `TestTensorSpec::float_values`, and `WriteAny2AnyTestBundle`) instead
-        of hand-rolled FlatBuffer or `.litertlm` test writers.
+    -   `@litert_lm//omni:leased_session`,
+        `@litert_lm//omni/any2any:any2any_session`, and
+        `@litert_lm//omni/text2speech:tts_session`: `SessionLeaseGuard`,
+        `LeasedMultiStagedSession`, `CreateLeasedMultiStagedSession`, and
+        `LeasedOmniSessionFactory`
+        ([leased_session.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/leased_session.h)),
+        `LeasedAny2AnySessionFactory`, and `LeasedTtsSessionFactory`
+        ([tts_session.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/text2speech/tts_session.h))
+        for single-active-session leasing.
+    -   `@litert_lm//omni/speech2text:audio_input_source_drainer`
+        ([audio_input_source_drainer.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/speech2text/audio_input_source_drainer.h)):
+        `AudioInputSourceDrainer::Create` for draining, validating, and
+        resampling `InputSource` audio.
+    -   `@litert_lm//omni/testing:test_bundle_utils`,
+        `@litert_lm//omni/testing:subprocess_test_utils`, and
+        `@litert_lm//omni/any2any:any2any_test_utils` (`testonly = True`):
+        `BuildSingleOpTfliteModelBuffer`, `BuildMultiSignatureTfliteModelBuffer`,
+        `BuildLitertLmContainerWithSections`, `CompileTestCpuModel`, PNG/WAV
+        test helpers
+        ([test_bundle_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/testing/test_bundle_utils.h)),
+        and portable `ResolveRunfilesBinaryPath` / `RunSubprocess`
+        ([subprocess_test_utils.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/testing/subprocess_test_utils.h))
+        instead of hand-rolled FlatBuffer, `.litertlm`, media, or
+        `posix_spawn` test boilerplate.
     -   Shared Text-to-Image helpers (`litert::omni::text2image`):
         -   `@litert_lm//omni/text2image:text2image_session`
             ([text2image_session.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/text2image/text2image_session.h)):
@@ -135,10 +185,16 @@ Apply these structural conventions to avoid review rework:
             denoiser stages and VAE decoder stages.
         -   `@litert_lm//omni/text2image:text2image_math`
             ([text2image_math.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/text2image/text2image_math.h)):
-            `SampleGaussianLatents`, `ConvertNchwToRgb888`, and
-            `BuildMultiAxisRotaryPosEmbed` (include `text2image_math.h` directly
-            rather than the temporary `flux2_math.h` re-export or the
+            `SampleGaussianLatents`, `ConvertNchwToRgb888`,
+            `BuildMultiAxisRotaryPosEmbed`, `PackPatchLatents`,
+            `UnpackPatchLatents`, `CountActiveCaptionTokens`, and
+            `BuildDenoisedLatents` (include `text2image_math.h` directly rather
+            than the temporary `flux2_math.h` re-export or the
             `BuildFlux2RotaryPosEmbed` forwarding alias).
+        -   `@litert_lm//omni/text2image:text_encoder_stage`
+            ([text_encoder_stage.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/text2image/text_encoder_stage.h)):
+            `TextEncoderStage` with `TextEncoderOutput.active_len` and optional
+            negative-prompt CFG pass.
         -   `@litert_lm//omni/text2image:vae_decoder_stage`
             ([vae_decoder_stage.h](https://github.com/google-ai-edge/LiteRT-LM/blob/main/omni/text2image/vae_decoder_stage.h)):
             `VaeDecoderStage` (`Config`, `UnpackLatentsFn`, and `Create`, plus
@@ -379,8 +435,39 @@ class {extension_cls}(extension_lib.ModelExtension):
     checkpoints omit a top-level Hugging Face `model_type` (checking
     `architectures`, config keys, and `model_path` fallback).
 
-### Thin CLI Entrypoint, `requirements.txt` & Proto Packing
+### Shared `export_hf` Libraries, `requirements.txt`, & Thin CLI
 
+-   **Reuse shared `litert_torch.generative.export_hf` libraries instead of
+    duplicating boilerplate:**
+    -   `litert_torch.generative.export_hf.core.checkpoint_utils`:
+        `resolve_checkpoint_dir`, `read_json_if_exists`, `list_safetensors_shards`
+        (path-traversal/symlink-escape hardened via `os.path.realpath` and
+        `os.path.commonpath`), `list_checkpoint_keys`, `verify_checkpoint_keys`,
+        `load_safetensors_state_dict`, `float32_weights_loader`,
+        `copy_tensor_checked`, `load_module_weights_on_cpu`, and
+        `open_filtered_hf_weights_loader`.
+    -   `litert_torch.generative.export_hf.core.export_utils`:
+        `MethodSignature`, `parse_bool_flag`, `parse_int_flag`,
+        `resolve_targets`, and `export_and_quantize_subgraph`.
+    -   `litert_torch.generative.export_hf.export_pipeline`:
+        `run_custom_export_pipeline`.
+    -   `litert_torch.generative.export_hf.core.quantization`:
+        `normalize_quant_recipe`, `is_quant_disabled`, `maybe_quantize_model`,
+        `quantize_model`, and `quantize_and_cleanup`.
+    -   `litert_torch.generative.export_hf.core.layers`: `rotate_half`,
+        `apply_rotary_pos_emb`, `rotate_interleaved`,
+        `apply_interleaved_rotary_pos_emb`, `repeat_kv_rank4`, `sdpa_rank4`,
+        `SwiGLUFeedForward`, `TokenEmbedderWrapper`, `pack_patch_latents_2x2`,
+        `unpack_patch_latents_2x2`, and `build_axial_rope_3d`.
+    -   `litert_torch.generative.export_hf.model_ext.extension_utils`:
+        `match_checkpoint_by_metadata`, `pack_custom_model_metadata`, and
+        `build_litertlm_bundle`.
+    -   `litert_torch.generative.export_hf.model_ext.omni_testing`:
+        `run_tflite_signature`, `assert_tflite_parity`,
+        `assert_gpu_compatible_tflite`, `inspect_litertlm_bundle`,
+        `write_tiny_wordlevel_tokenizer`, `write_test_wav`,
+        `assert_valid_non_zero_wav`, `write_test_png`, `parse_rgb_png`, and
+        `run_omni_runner`.
 -   **`export/requirements.txt`**: Run Python exporters inside a standalone
     virtual environment via `pip install -r
     models/{model_family}/{model_name}/export/requirements.txt`. Include
@@ -403,8 +490,9 @@ protoc --python_out=. models/{model_family}/{model_name}/runner/{model_name}.pro
     `if __name__ == '__main__': main()`). Run from the repo root via
     `python3 -m models.{model_family}.{model_name}.export.export_main ...`.
 -   **Pack the custom proto**: Import `{model_name}_pb2` from
-    `models.{model_family}.{model_name}.runner` and pack it into the modality
-    metadata message:
+    `models.{model_family}.{model_name}.runner` and pack it via
+    `extension_utils.pack_custom_model_metadata(...)` (or into the modality
+    metadata message):
 
 ```python
 from models.{model_family}.{model_name}.runner import {model_name}_pb2
@@ -413,11 +501,12 @@ metadata = any2any_metadata_pb2.Any2AnyMetadata(...)
 metadata.any2any_model_type.custom_model.Pack(model_proto)
 ```
 
--   **Verify checkpoint keys across layouts**: Add `verify_checkpoint_keys()` to
-    reject unconsumed safetensors tensors when `use_random_weights=False`.
-    Support both single-file checkpoints (submodel tensors prefixed in
-    `model_dir`) and split-directory checkpoints (submodel weights in a
-    subdirectory), and test both layouts.
+-   **Verify checkpoint keys across layouts**: Add `verify_checkpoint_keys()`
+    using `checkpoint_utils.verify_checkpoint_keys` to reject unconsumed
+    safetensors tensors when `use_random_weights=False`. Support both
+    single-file checkpoints (submodel tensors prefixed in `model_dir`) and
+    split-directory checkpoints (submodel weights in a subdirectory), and test
+    both layouts.
 
 ## 5. Required Hermetic Test Suite
 
@@ -445,21 +534,29 @@ every change:
     `runner:{model_name}_runner` binary (explicit `--model_name` and
     filename-inferred auto-detection). Guard `environ` with `#ifdef __APPLE__`
     (`*_NSGetEnviron()`) so the test passes on both Linux and macOS.
-4.  **`export/test_{model_name}.py` (exporter unit & parity tests)**: Extension
-    auto-discovery, checkpoint key verification (single-file and
-    split-directory), `--dry_run`, per-submodel LiteRT `CompiledModel` numerical
-    parity against PyTorch, and `.litertlm` metadata inspection via
-    `litertlm_peek`.
+4.  **`export/test_fixtures.py` + `export/test_{model_name}.py` (shared fixtures,
+    unit & parity tests)**: Place deterministic tiny checkpoint and media
+    builders in `export/test_fixtures.py` (using `omni_testing` helpers, with
+    an Apache 2.0 header and no duplicated `_write_tiny_e2e_checkpoint()` across
+    `test_{model_name}.py` and `export_and_run_test.py`). In
+    `export/test_{model_name}.py`, test extension auto-discovery, checkpoint key
+    verification (single-file and split-directory), `--dry_run`, per-submodel
+    LiteRT `CompiledModel` numerical parity against PyTorch (via
+    `omni_testing.assert_tflite_parity`), and `.litertlm` metadata inspection
+    via `omni_testing.inspect_litertlm_bundle`.
 5.  **`export/export_and_run_test.py` (cross-language subprocess E2E test;
-    requires Bazel runfiles)**: Reference E2E test that generates a tiny
-    deterministic safetensors checkpoint, runs `export_main` to emit
-    `model.litertlm`, executes the compiled `runner:{model_name}_runner` binary
-    on that file, and asserts valid non-empty outputs (text transcript, valid
-    WAV with non-zero PCM, or valid PNG). It expects Bazel runfiles
-    (`TEST_SRCDIR` providing both `export_main` and `runner:{model_name}_runner`
-    binaries) and is **not** runnable directly under the standalone
-    `pip`/`venv` workflow yet. For manual OSS end-to-end verification, run
-    `export_main` inside the `venv` and invoke `bazel run --config=omni
+    requires Bazel runfiles)**: Reference E2E test that imports
+    `export/test_fixtures.py` to generate a tiny deterministic safetensors
+    checkpoint, runs `export_main` to emit `model.litertlm`, executes the
+    compiled `runner:{model_name}_runner` binary via
+    `omni_testing.run_omni_runner` on that file, and asserts valid non-empty
+    outputs (text transcript, valid WAV with non-zero PCM via
+    `omni_testing.assert_valid_non_zero_wav`, or valid PNG via
+    `omni_testing.parse_rgb_png`). It expects Bazel runfiles (`TEST_SRCDIR`
+    providing both `export_main` and `runner:{model_name}_runner` binaries) and
+    is **not** runnable directly under the standalone `pip`/`venv` workflow yet.
+    For manual OSS end-to-end verification, run `export_main` inside the `venv`
+    and invoke `bazel run --config=omni
     //models/{model_family}/{model_name}/runner:{model_name}_runner` on the
     exported `.litertlm` bundle.
 
@@ -481,6 +578,19 @@ every change:
 -   **Python**:
     -   Prefer `@classmethod` or module-level functions over `@staticmethod`.
     -   Annotate all parameters and return types on public interfaces.
+    -   Ban `protected-access` disables and private cross-package imports (such
+        as `litert_torch._convert.interface`, `config._attn_implementation`, or
+        private `_load_safetensors_state_dict` / `_repeat_kv_4d` helpers); use
+        public `export_utils.export_and_quantize_subgraph`, `checkpoint_utils`,
+        `quantization`, and `layers`.
+    -   Ban unvalidated `os.path.join(checkpoint_dir, shard_name)` from
+        untrusted `model.safetensors.index.json` `weight_map` entries; use
+        `checkpoint_utils.list_safetensors_shards` /
+        `open_filtered_hf_weights_loader`, which enforce `os.path.realpath` +
+        `os.path.commonpath` containment.
+    -   Ban bare `bool(...)` on Fire CLI `extra_kwargs` flags (string `"false"`
+        evaluates truthy); use `export_utils.parse_bool_flag` and
+        `parse_int_flag`.
 
 ### Local Verification Loop
 

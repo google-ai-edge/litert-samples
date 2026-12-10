@@ -38,7 +38,8 @@ def test_snapshot_reports_package_versions():
     # on any checkout with a slightly different environment (e.g. no litert-lm
     # wheel on macOS). We only check the tracked packages appear as strings.
     snap = environment_snapshot()
-    for name in ("ai-edge-litert", "litert-lm", "litert-lm-api"):
+    for name in ("ai-edge-litert", "litert-lm", "litert-lm-api",
+                 "litert-lm-builder"):
         assert name in snap["packages"]
         assert isinstance(snap["packages"][name], str) and snap["packages"][name]
 

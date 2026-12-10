@@ -17,18 +17,66 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: "Detect Changed Bazel Areas"
+    runs-on: ubuntu-24.04
+    outputs:
+      cpp_samples: ${{ steps.filter.outputs.cpp_samples }}
+      omni: ${{ steps.filter.outputs.omni }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Filter changed paths
+        id: filter
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        with:
+          filters: |
+            cpp_samples:
+              - 'samples/litert/semantic_similarity/**'
+              - 'samples/litert/image_segmentation/c++_segmentation/**'
+              - 'models/llada/**'
+              - 'models/qwen/**'
+              - 'WORKSPACE'
+              - '.bazel*'
+              - 'configure*'
+              - 'BUILD*'
+              - 'PATCH.sentencepiece'
+              - '.github/workflows/test_builds.yml'
+            omni:
+              - 'models/cosmos/**'
+              - 'models/deepseek/**'
+              - 'models/lfm/**'
+              - 'models/nemotron/**'
+              - 'models/omnigen/**'
+              - 'models/openbmb/**'
+              - 'models/tongyi/**'
+              - 'models/voxtral/**'
+              - 'third_party/**'
+              - 'WORKSPACE'
+              - '.bazel*'
+              - 'BUILD*'
+              - '.github/workflows/test_builds.yml'
+
   build-and-test:
     name: "Build-and-Test-Linux"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.cpp_samples == 'true'
     # LLVM 19 packages are available from apt.llvm.org for Ubuntu 24.04.
     runs-on: ubuntu-24.04
     permissions:
       actions: write
-      contents: write
+      contents: read
     env:
       GH_TOKEN: ${{ github.token }}
       REFRESH_CACHE: ${{ github.event_name == 'schedule' ||
@@ -52,8 +100,6 @@ jobs:
 
       - name: Set up Bazel
         uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
-        with:
-          bazel-version: '7.6.1'
 
       - name: Install System Dependencies (LLVM/Clang-19)
         run: |
@@ -68,7 +114,7 @@ jobs:
         run: |
           # NDK 27's Clang supports the SME2 kernels enabled by current XNNPACK.
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;36.1.0" "ndk;27.3.13750724"
-          
+
           # Set explicit paths and version variables in GITHUB_ENV
           echo "ANDROID_SDK_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> $GITHUB_ENV
@@ -133,7 +179,7 @@ jobs:
       - name: Check cache hit status
         env:
           CACHE_HIT: ${{ steps.bazel-cache.outputs.cache-hit }}
-          CACHE_PRIMARY_KEY: ${{ steps.bazel-cache.outputs.cache-primary-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-keys.outputs.CACHE_PRIMARY_KEY }}
           CACHE_MATCHED_KEY: ${{ steps.bazel-cache.outputs.cache-matched-key }}
         run: |
           echo "Cache Hit: $CACHE_HIT"
@@ -142,7 +188,15 @@ jobs:
 
       - name: Build Host Linux Targets
         run: |
-          bazel build --disk_cache=~/.cache/bazel-linux -c opt //samples/litert/semantic_similarity/build_from_source:semantic_similarity
+          # Build non-safetensor-loader model graph/writer targets alongside semantic_similarity
+          # (the *_weights binaries pull @litert_archive//tensor/examples/utils:safetensor_loader -> @@perfetto,
+          # which requires upstream PATCH.perfetto not present in litert-samples).
+          bazel build --disk_cache=~/.cache/bazel-linux -c opt \
+            //samples/litert/semantic_similarity/build_from_source:semantic_similarity \
+            //models/llada/llada_8b/tensor_api:diffusion_graph \
+            //models/qwen/qwen2_5_vl_72b/tensor_api:all \
+            //models/qwen/qwen3_tts/tensor_api/codec_decode:codec_graph \
+            //models/qwen/qwen3_tts/tensor_api/talker_step:talker_graph
 
       - name: Build Android Cross-Compiled Targets
         run: |
@@ -170,6 +224,8 @@ jobs:
 
   build-and-test-omni:
     name: "Build-and-Test-Omni-Linux"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.omni == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -217,7 +273,12 @@ jobs:
             //models/lfm/lfm2_5_audio/runner:all \
             //models/omnigen/omnigen2/runner:all \
             //models/tongyi/z_image_turbo/runner:all \
-            //models/deepseek/janus_pro/runner:all
+            //models/deepseek/janus_pro/runner:all \
+            //models/nemotron/nemotron_parse_2/runner:all \
+            //models/nemotron/nemotron_3_5_asr_streaming/runner:all \
+            //models/cosmos/cosmos3_edge/runner:all \
+            //models/openbmb/voxcpm/runner:all \
+            //models/voxtral/voxtral_mini_4b_realtime/runner:all
 
       - name: Save Bazel disk cache
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
