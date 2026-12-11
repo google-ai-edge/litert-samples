@@ -3,10 +3,10 @@
 Scripts that build [LiquidAI/LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B) (revision `2c4698d3`) into one `.litertlm` bundle for the NPU of Google Tensor G6 (`SocModel.TENSOR_G6`), run by [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)'s NPU executor, with text and one image in and text out. They put together two recipes and add only the vision encoder's changes for the TPU:
 
 - the text decoder, its export settings and its compile come from the LFM3-1.7B Tensor G6 recipe, [`../../lfm3_1_7b/google_tensor_g6/`](../../lfm3_1_7b/google_tensor_g6/): int8 weights, prefill calls of 128 tokens, a 2,048-token cache with ring caches of 256 in the 5 sliding-window layers, compiled with 16-bit float activations;
-- the vision encoder, the adapter, the model type and the template's image part come from the CPU/GPU recipe, [`../converted/`](../converted/): one 512 x 512 image of 256 tokens, model type `fast_vlm`;
+- the vision encoder, the adapter and the template's image part come from the CPU/GPU recipe, [`../converted/`](../converted/): one 512 x 512 image of 256 tokens; the model type is `generic_model` (splitting on `<image_soft_token>`) so LiteRT-LM's `GenericDataProcessor` supports XML `tool_call_config` function calling alongside vision;
 - this folder changes that vision encoder so that the TPU compiles it ([below](#what-the-extension-changes-and-why)); it gets int8 weights and is compiled with bfloat16 activations. The adapter runs on the CPU with its weights in 16-bit floats.
 
-The bundle runs on stock LiteRT-LM. For `fast_vlm`, LiteRT-LM's vision executor runs the encoder on the image tensor and hands the adapter the encoder's whole output (`EncodeImageTensor` in `runtime/executor/vision_litert_compiled_model_executor.cc`), so the adapter sees all 1,024 patches and gives 256 tokens.
+The bundle runs on stock LiteRT-LM. LiteRT-LM's vision executor runs the encoder on the image tensor and hands the adapter the encoder's whole output (`EncodeImageTensor` in `runtime/executor/vision_litert_compiled_model_executor.cc`), so the adapter sees all 1,024 patches and gives 256 tokens.
 
 The recipe is scripts only: no compiled model and no file of the Tensor SDK. You compile with your own Tensor SDK access and check your bundle against the CPU ([below](#check-a-bundle-on-a-compatible-tensor-g6-device)).
 
