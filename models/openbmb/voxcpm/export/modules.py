@@ -223,10 +223,9 @@ class AudioVaeConfig:
 
 
 class MiniCpmLongRoPE(nn.Module):
-  """Static precomputed LongRoPE `(cos, sin)` lookup table for MiniCPM-4."""
+  """LongRoPE `(cos, sin)` generator for MiniCPM-4 (WebGPU-safe, FP32)."""
 
-  cos_cached: torch.Tensor
-  sin_cached: torch.Tensor
+  scaled_inv_freq: torch.Tensor
 
   def __init__(self, config: MiniCpm4Config, max_table_len: int):
     super().__init__()
@@ -239,7 +238,7 @@ class MiniCpmLongRoPE(nn.Module):
 
     orig_max_pos = config.rope_scaling.original_max_position_embeddings
     scale = config.max_position_embeddings / max(orig_max_pos, 1)
-    scaling_factor = (
+    self.scaling_factor = (
         math.sqrt(1.0 + math.log(scale) / math.log(orig_max_pos))
         if (scale > 1.0 and orig_max_pos > 1)
         else 1.0
@@ -259,40 +258,28 @@ class MiniCpmLongRoPE(nn.Module):
         config.rope_theta
         ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim)
     )
-    freqs = (
-        torch.outer(
-            torch.arange(max_table_len, dtype=torch.float32), 1.0 / ext_factors
-        )
-        * inv_freq
-    )
-    emb = torch.cat((freqs, freqs), dim=-1)
-    # Keep a leading singleton axis and index via `dim=1` (`tfl.gather`) so
-    # quantizers never fuse `(cos, sin)` into `EMBEDDING_LOOKUP`.
+    # Compute `(cos, sin)` directly via elementwise FP32 ops (`MUL`/`COS`/`SIN`)
+    # instead of table indexing: avoids `GATHER_ND` (unsupported on WebGPU) and
+    # keeps RoPE in FP32 so quantizers never fuse it into `EMBEDDING_LOOKUP`.
     self.head_dim = head_dim
     self.register_buffer(
-        'cos_cached',
-        (emb.cos() * scaling_factor).unsqueeze(0),
-        persistent=False,
-    )
-    self.register_buffer(
-        'sin_cached',
-        (emb.sin() * scaling_factor).unsqueeze(0),
+        'scaled_inv_freq',
+        (1.0 / ext_factors) * inv_freq,
         persistent=False,
     )
 
   def forward(
       self, position_ids: torch.Tensor
   ) -> tuple[torch.Tensor, torch.Tensor]:
-    idx = position_ids.to(torch.long).reshape(-1)
-    out_shape = (*position_ids.shape, self.head_dim)
-    return (
-        torch.index_select(self.cos_cached, dim=1, index=idx).reshape(
-            out_shape
-        ),
-        torch.index_select(self.sin_cached, dim=1, index=idx).reshape(
-            out_shape
-        ),
-    )
+    pos_f = position_ids.to(torch.float32).unsqueeze(-1)
+    freqs = pos_f * self.scaled_inv_freq
+    emb = torch.cat((freqs, freqs), dim=-1)
+    cos = emb.cos()
+    sin = emb.sin()
+    if self.scaling_factor != 1.0:
+      cos = cos * self.scaling_factor
+      sin = sin * self.scaling_factor
+    return cos, sin
 
 
 class MiniCpmAttention(nn.Module):
@@ -386,8 +373,9 @@ class MiniCpmAttention(nn.Module):
       v_cache: Per-layer value cache `[1, H_kv, C, D]`.
       attn_valid_mask: Boolean causal mask `[1, 1, T, C]`.
       write_selector: For single-token decode (`keep_mask is None`), a boolean
-        mask `[1, 1, C, 1]`. For chunked prefill (`keep_mask is not None`), a
-        float one-hot scatter matrix `[1, 1, C, T]`.
+        selector `[1, 1, C, 1]` cast to float mask arithmetic (avoiding
+        `SELECT_V2`). For chunked prefill (`keep_mask is not None`), a float
+        one-hot scatter matrix `[1, 1, C, T]`.
       keep_mask: Optional float mask `[1, 1, C, 1]` preserving unwritten slots
         during chunked prefill.
 
@@ -397,8 +385,10 @@ class MiniCpmAttention(nn.Module):
     bsz, seq_len, _ = hidden_states.shape
     q, k_new, v_new = self._project_qkv(hidden_states, cos, sin)
     if keep_mask is None:
-      k_updated = torch.where(write_selector, k_new, k_cache)
-      v_updated = torch.where(write_selector, v_new, v_cache)
+      write_mask = write_selector.to(k_cache.dtype)
+      keep = 1.0 - write_mask
+      k_updated = k_cache * keep + torch.matmul(write_mask, k_new)
+      v_updated = v_cache * keep + torch.matmul(write_mask, v_new)
     else:
       k_updated = k_cache * keep_mask + torch.matmul(write_selector, k_new)
       v_updated = v_cache * keep_mask + torch.matmul(write_selector, v_new)
@@ -581,10 +571,20 @@ class MiniCpmBackbone(nn.Module):
         max_cache_len, device=inputs_embeds.device, dtype=torch.int32
     )
     pos_scalar = pos_i32.view(1, 1, 1, 1)
-    write_mask = cache_pos.view(1, 1, max_cache_len, 1) == pos_scalar
+    write_mask = (cache_pos.view(1, 1, max_cache_len, 1) == pos_scalar).to(
+        inputs_embeds.dtype
+    )
+    keep_mask = 1.0 - write_mask
     attn_valid = cache_pos.view(1, 1, 1, max_cache_len) <= pos_scalar
     return self._run_cached_layers(
-        inputs_embeds, cos, sin, k_cache, v_cache, attn_valid, write_mask, None
+        inputs_embeds,
+        cos,
+        sin,
+        k_cache,
+        v_cache,
+        attn_valid,
+        write_mask,
+        keep_mask,
     )
 
   def forward_cached_prefill(
@@ -853,7 +853,7 @@ class Snake1d(nn.Module):
     self.alpha = nn.Parameter(torch.ones(1, channels, 1))
 
   def forward(self, x: torch.Tensor) -> torch.Tensor:
-    return x + (1.0 / (self.alpha + 1e-9)) * torch.sin(self.alpha * x).pow(2)
+    return x + (1.0 / (self.alpha + 1e-5)) * torch.sin(self.alpha * x).pow(2)
 
 
 class CausalConv1d(nn.Conv1d):
