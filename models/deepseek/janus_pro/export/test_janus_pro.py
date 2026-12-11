@@ -38,6 +38,13 @@ from models.deepseek.janus_pro.export import modeling
 from models.deepseek.janus_pro.export import test_fixtures
 from models.deepseek.janus_pro.runner import janus_pro_pb2
 from ai_edge_litert.compiled_model import CompiledModel
+from ai_edge_litert import schema_py_generated as schema_fb
+
+_FORBIDDEN_GPU_OPS: tuple[int, ...] = (
+    schema_fb.BuiltinOperator.BROADCAST_TO,
+    schema_fb.BuiltinOperator.GATHER_ND,
+    schema_fb.BuiltinOperator.L2_NORMALIZATION,
+)
 
 
 class JanusProTest(absltest.TestCase):
@@ -306,6 +313,10 @@ class JanusProTest(absltest.TestCase):
       )
       model_obj = janus_pro.JanusPro(tmp_dir, export_config=cfg)
       artifacts = model_obj.export(cfg)
+      for path in artifacts.values():
+        omni_testing.assert_gpu_compatible_tflite(
+            path, max_rank=4, forbidden_ops=_FORBIDDEN_GPU_OPS
+        )
 
       # 1. Vision encoder parity
       vis_pt = modeling.JanusProVisionEncoderModule(
@@ -380,10 +391,21 @@ class JanusProTest(absltest.TestCase):
       modeling.load_vq_image_decoder_weights(
           vq_dec_pt, tensors, {}, strict=True
       )
+      vq_codes = torch.tensor([[1, 2, 3, 4]], dtype=torch.int32)
+      with torch.no_grad():
+        ref_dec = vq_dec_pt.decoder(
+            vq_dec_pt.post_quant_conv(
+                vq_dec_pt.quantize.get_codebook_entry(vq_codes)
+            )
+        )
+        got_dec = vq_dec_pt(vq_codes)
+      np.testing.assert_allclose(
+          got_dec.numpy(), ref_dec.numpy(), atol=1e-5, rtol=1e-5
+      )
       omni_testing.assert_tflite_parity(
           artifacts["vq_image_decoder"],
           vq_dec_pt,
-          {"vq_codes": torch.tensor([[1, 2, 3, 4]], dtype=torch.int32)},
+          {"vq_codes": vq_codes},
           atol=1e-4,
           rtol=1e-3,
       )
@@ -416,7 +438,11 @@ class JanusProTest(absltest.TestCase):
       bundle_path = os.path.join(bundle_dir, "model.litertlm")
       self.assertTrue(os.path.exists(bundle_path))
 
-      dump_text = omni_testing.inspect_litertlm_bundle(bundle_path)
+      dump_dir = os.path.join(tmp_dir, "st_dump")
+      os.makedirs(dump_dir, exist_ok=True)
+      dump_text = omni_testing.inspect_litertlm_bundle(
+          bundle_path, dump_files_dir=dump_dir
+      )
       for expected_section in (
           "Any2AnyMetadataProto",
           "HF_Tokenizer_Zlib",
@@ -428,6 +454,16 @@ class JanusProTest(absltest.TestCase):
           "tf_lite_vq_image_decoder",
       ):
         self.assertIn(expected_section, dump_text)
+      dumped_tflites = sorted(
+          f for f in os.listdir(dump_dir) if f.endswith(".tflite")
+      )
+      self.assertLen(dumped_tflites, 6)
+      for fname in dumped_tflites:
+        omni_testing.assert_gpu_compatible_tflite(
+            os.path.join(dump_dir, fname),
+            max_rank=4,
+            forbidden_ops=_FORBIDDEN_GPU_OPS,
+        )
 
       # Verify custom_model packs litert.lm.proto.JanusPro:
       meta_cfg = exportable_module_config.ExportableModuleConfig(

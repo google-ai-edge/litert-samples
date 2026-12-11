@@ -149,6 +149,83 @@ def _copy_module_weights(
     )
 
 
+class _GpuJanusVisionAttention(nn.Module):
+  """FP16-safe `JanusVisionAttention` with symmetric Q/K pre-scaling."""
+
+  def __init__(self, attn: modeling_janus.JanusVisionAttention):
+    super().__init__()
+    self.config = attn.config
+    self.embed_dim = attn.embed_dim
+    self.num_heads = attn.num_heads
+    self.head_dim = attn.head_dim
+    self.scale = attn.scale
+    self.half_scale = math.sqrt(self.scale)
+    self.attention_dropout = attn.attention_dropout
+    self.is_causal = attn.is_causal
+    self.num_key_value_groups = attn.num_key_value_groups
+    self.q_proj = attn.q_proj
+    self.k_proj = attn.k_proj
+    self.v_proj = attn.v_proj
+    self.projection_layer = attn.projection_layer
+    self.projection_dropout = attn.projection_dropout
+    self.q_norm = attn.q_norm
+    self.k_norm = attn.k_norm
+
+  def forward(
+      self,
+      hidden_states: torch.Tensor,
+      attention_mask: torch.Tensor | None = None,
+      **kwargs: object,
+  ):
+    del kwargs
+    batch_size, seq_len, _ = hidden_states.size()
+    query_states = self.q_norm(
+        self.q_proj(hidden_states).reshape(-1, self.num_heads, self.head_dim)
+    )
+    key_states = self.k_norm(
+        self.k_proj(hidden_states).reshape(-1, self.num_heads, self.head_dim)
+    )
+    value_states = self.v_proj(hidden_states)
+
+    query_states = (
+        query_states.reshape(
+            batch_size, seq_len, self.num_heads, self.head_dim
+        ).transpose(1, 2)
+        * self.half_scale
+    )
+    key_states = (
+        key_states.reshape(
+            batch_size, seq_len, self.num_heads, self.head_dim
+        ).transpose(1, 2)
+        * self.half_scale
+    )
+    value_states = value_states.view(
+        batch_size, seq_len, self.num_heads, self.head_dim
+    ).transpose(1, 2)
+
+    attn_weights = torch.matmul(query_states, key_states.transpose(2, 3))
+    if attention_mask is not None:
+      attn_weights = attn_weights + attention_mask
+    attn_weights = F.softmax(attn_weights, dim=-1, dtype=torch.float32).to(
+        query_states.dtype
+    )
+    attn_output = torch.matmul(attn_weights, value_states)
+    attn_output = attn_output.transpose(1, 2).reshape(
+        batch_size, seq_len, self.embed_dim
+    )
+    output = self.projection_dropout(self.projection_layer(attn_output))
+    return output, attn_weights
+
+
+def _replace_vision_attn_for_gpu(module: nn.Module) -> None:
+  """Replaces `JanusVisionAttention` modules with `_GpuJanusVisionAttention`."""
+  for name, child in list(module.named_children()):
+    if isinstance(child, modeling_janus.JanusVisionAttention):
+      setattr(module, name, _GpuJanusVisionAttention(child))
+    else:
+      _replace_vision_attn_for_gpu(child)
+
+
 class JanusProVisionEncoderModule(nn.Module):
   """Fused `JanusVisionModel` (SigLIP) + `JanusVisionAlignerMLP` wrapper."""
 
@@ -180,7 +257,7 @@ class JanusProVisionEncoderModule(nn.Module):
         image_size=image_size,
         patch_size=patch_size,
         hidden_act="gelu",
-        layer_norm_eps=1e-6,
+        layer_norm_eps=1e-5,
         mlp_ratio=mlp_ratio,
         attention_bias=True,
         projection_dim=llm_hidden_size,
@@ -190,6 +267,7 @@ class JanusProVisionEncoderModule(nn.Module):
     )
     self.vision_model = modeling_janus.JanusVisionModel(vision_cfg)
     self.vision_model.set_attn_implementation("eager")
+    _replace_vision_attn_for_gpu(self.vision_model)
     self.aligner = modeling_janus.JanusVisionAlignerMLP(vision_cfg)
 
   def forward(self, pixel_values: torch.Tensor) -> torch.Tensor:
@@ -551,6 +629,83 @@ def load_gen_head_weights(
   return consumed
 
 
+class _GpuGroupNorm(nn.GroupNorm):
+  """4D GroupNorm that avoids TFLite `BROADCAST_TO` for WebGPU compatibility."""
+
+  def forward(self, input: torch.Tensor) -> torch.Tensor:  # pylint: disable=redefined-builtin
+    n, c, h, w = input.shape
+    g = self.num_groups
+    x_g = input.reshape(n, g, c // g, h * w)
+    mean = x_g.mean(dim=(2, 3), keepdim=True)
+    var = ((x_g - mean) ** 2).mean(dim=(2, 3), keepdim=True)
+    x_norm = (x_g - mean) * torch.rsqrt(torch.clamp(var + self.eps, min=1e-5))
+    out = x_norm.reshape(n, c, h, w)
+    if self.affine:
+      out = out * self.weight.view(1, c, 1, 1) + self.bias.view(1, c, 1, 1)
+    return out
+
+
+class _GpuJanusVQVAEAttnBlock(nn.Module):
+  """FP16-safe `JanusVQVAEAttnBlock` with symmetric Q/K pre-scaling."""
+
+  def __init__(self, attn: modeling_janus.JanusVQVAEAttnBlock):
+    super().__init__()
+    self.in_channels = attn.in_channels
+    self.norm = attn.norm
+    self.q = attn.q
+    self.k = attn.k
+    self.v = attn.v
+    self.proj_out = attn.proj_out
+
+  def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    residual = hidden_states
+    hidden_states = self.norm(hidden_states)
+    query_states = self.q(hidden_states)
+    key_states = self.k(hidden_states)
+    value_states = self.v(hidden_states)
+
+    batch_size, channels, height, width = query_states.shape
+    half_scale = float(channels) ** -0.25
+    query_states = (
+        query_states.reshape(batch_size, channels, height * width).permute(
+            0, 2, 1
+        )
+        * half_scale
+    )
+    key_states = (
+        key_states.reshape(batch_size, channels, height * width) * half_scale
+    )
+    attn_weights = F.softmax(torch.bmm(query_states, key_states), dim=2)
+
+    value_states = value_states.reshape(batch_size, channels, height * width)
+    attn_output = torch.bmm(
+        value_states, attn_weights.permute(0, 2, 1)
+    ).reshape(batch_size, channels, height, width)
+    return residual + self.proj_out(attn_output)
+
+
+def _replace_group_norms_for_gpu(module: nn.Module) -> None:
+  """Replaces `GroupNorm` and `JanusVQVAEAttnBlock` for WebGPU FP16 safety."""
+  for name, child in list(module.named_children()):
+    if isinstance(child, nn.GroupNorm) and not isinstance(child, _GpuGroupNorm):
+      gn = _GpuGroupNorm(
+          num_groups=child.num_groups,
+          num_channels=child.num_channels,
+          eps=child.eps,
+          affine=child.affine,
+      )
+      if child.affine:
+        with torch.no_grad():
+          gn.weight.copy_(child.weight)
+          gn.bias.copy_(child.bias)
+      setattr(module, name, gn)
+    elif isinstance(child, modeling_janus.JanusVQVAEAttnBlock):
+      _replace_group_norms_for_gpu(child)
+      setattr(module, name, _GpuJanusVQVAEAttnBlock(child))
+    else:
+      _replace_group_norms_for_gpu(child)
+
+
 class JanusProVqImageDecoderModule(nn.Module):
   """VQ-16 image decoder wrapping `JanusVQVAEVectorQuantizer` + `JanusVQVAEDecoder`."""
 
@@ -592,9 +747,24 @@ class JanusProVqImageDecoderModule(nn.Module):
         vq_codebook_embed_dim, z_channels, kernel_size=1, stride=1, padding=0
     )
     self.decoder = modeling_janus.JanusVQVAEDecoder(vq_cfg)
+    _replace_group_norms_for_gpu(self.decoder)
+    self.normalize_codebook_weights()
+
+  def normalize_codebook_weights(self) -> None:
+    """Pre-normalizes codebook rows in FP32 to eliminate runtime L2 norm."""
+    with torch.no_grad():
+      w = self.quantize.embedding.weight
+      w.copy_(F.normalize(w.float(), p=2, dim=-1, eps=1e-12).to(w.dtype))
 
   def forward(self, vq_codes: torch.Tensor) -> torch.Tensor:
-    codebook_entry = self.quantize.get_codebook_entry(vq_codes)
+    batch_size = vq_codes.shape[0]
+    codebook_entry = self.quantize.embedding(vq_codes)
+    codebook_entry = codebook_entry.reshape(
+        batch_size,
+        self.grid_size,
+        self.grid_size,
+        self.vq_codebook_embed_dim,
+    ).permute(0, 3, 1, 2)
     return self.decoder(self.post_quant_conv(codebook_entry))
 
 
@@ -617,6 +787,7 @@ def load_vq_image_decoder_weights(
       populated=populated,
       consumed_keys=consumed,
   )
+  mod.normalize_codebook_weights()
   _copy_module_weights(
       mod.post_quant_conv,
       f"{gv}.post_quant_conv",

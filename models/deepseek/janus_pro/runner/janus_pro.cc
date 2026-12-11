@@ -24,6 +24,7 @@
 #include "models/deepseek/janus_pro/runner/janus_pro_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -32,6 +33,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_options.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_session.h"
 #include "omni/base/custom_model_utils.h"
 #include "omni/base/io_types.h"
@@ -42,9 +44,23 @@
 #include "omni/omni_registry.h"
 #include "omni/omni_session.h"
 #include "runtime/components/model_resources.h"
+#include "runtime/executor/executor_settings_base.h"
 #include "runtime/proto/any2any_metadata.pb.h"
 #include "runtime/proto/any2any_model_type.pb.h"
 #include "runtime/proto/any2any_session_config.pb.h"
+
+ABSL_FLAG(std::string, janus_pro_gpu_precision, "",
+          "Optional GPU precision override for all Janus-Pro subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, janus_pro_vision_gpu_precision, "",
+          "Optional GPU precision override for Janus-Pro vision_encoder "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, janus_pro_llm_gpu_precision, "",
+          "Optional GPU precision override for Janus-Pro llm_backbone "
+          "(fp16, fp32).");
+ABSL_FLAG(std::string, janus_pro_vq_decoder_gpu_precision, "",
+          "Optional GPU precision override for Janus-Pro vq_image_decoder "
+          "(fp16, fp16_32, fp32).");
 
 namespace litert::omni::any2any {
 namespace {
@@ -156,7 +172,27 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetJanusProSessionFactory(
                                       lm::proto::JanusPro>(&base_metadata)));
 
   JanusProModelConfig config;
-  config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_janus_pro_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.vision_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_janus_pro_vision_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.llm_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_janus_pro_llm_gpu_precision)));
+  if (config.llm_gpu_precision == GpuOptions::Precision::kFp16WithFp32Accum) {
+    return absl::InvalidArgumentError(
+        "--janus_pro_llm_gpu_precision=fp16_32 is not supported by "
+        "llm_backbone; use fp16 or fp32.");
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.vq_decoder_gpu_precision,
+      ParseGpuPrecision(
+          absl::GetFlag(FLAGS_janus_pro_vq_decoder_gpu_precision)));
   PopulateJanusProConfigFromProto(resolved.metadata, resolved.custom, config);
   if (session_config != nullptr) {
     lm::proto::Any2AnySessionConfig init_session_cfg;
@@ -166,18 +202,20 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetJanusProSessionFactory(
 
   auto shared_env = std::make_shared<Environment>(std::move(env));
   const int num_threads = settings.num_threads > 0 ? settings.num_threads : 4;
+  const lm::Backend lm_backend = ToLmBackend(settings.backend);
   ABSL_ASSIGN_OR_RETURN(
       ModelResources model_resources,
       CreateJanusProResources(config, settings.model_path, settings.cache_dir,
-                              ToLmBackend(settings.backend), num_threads,
-                              std::move(shared_env), std::move(lm_resources)));
+                              lm_backend, num_threads, std::move(shared_env),
+                              std::move(lm_resources)));
   auto resources = std::make_shared<ModelResources>(std::move(model_resources));
 
   LeasedAny2AnySessionOptions lease_options{
       .model_display_name = "Janus-Pro",
   };
   LeasedAny2AnySessionFactory::ComponentBuilder component_builder =
-      [base_config = std::move(config)](
+      [base_config = std::move(config), model_path = settings.model_path,
+       cache_dir = settings.cache_dir, lm_backend, num_threads](
           const lm::proto::Any2AnySessionConfig& effective_config,
           std::unique_ptr<OmniSession::InputSource> absl_nonnull input_source,
           std::shared_ptr<ModelResources> absl_nonnull model_resources,
@@ -185,6 +223,11 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetJanusProSessionFactory(
       -> absl::StatusOr<Stage<Output>* absl_nonnull> {
     JanusProModelConfig session_model_config = base_config;
     ApplySessionConfigToModelConfig(effective_config, session_model_config);
+    if (session_model_config.generate_image) {
+      ABSL_RETURN_IF_ERROR(EnsureJanusProGenerationResources(
+          session_model_config, model_path, cache_dir, lm_backend, num_threads,
+          *model_resources));
+    }
     return CreateJanusProComponents(session_model_config,
                                     std::move(input_source),
                                     std::move(model_resources), stages);
