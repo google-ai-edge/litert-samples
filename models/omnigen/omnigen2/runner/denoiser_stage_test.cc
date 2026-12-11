@@ -202,7 +202,7 @@ TEST_F(OmniGen2DenoiserStageTest,
                         .Read<float>(absl::MakeSpan(cap_mask))
                         .HasValue());
         for (int s = 0; s < config.seq_len; ++s) {
-          EXPECT_FLOAT_EQ(cap_mask[s], s < expected_active ? 0.0f : -1e9f);
+          EXPECT_FLOAT_EQ(cap_mask[s], s < expected_active ? 0.0f : -1e4f);
         }
         std::vector<float> cap_ref(config.seq_len * config.dit_hidden_size,
                                    0.5f);

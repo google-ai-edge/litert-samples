@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,7 @@
 #include "models/omnigen/omnigen2/runner/omnigen2_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -45,6 +47,19 @@
 #include "runtime/proto/image_gen_model_type.pb.h"
 #include "runtime/proto/text2image_metadata.pb.h"
 #include "runtime/proto/text2image_session_config.pb.h"
+
+ABSL_FLAG(std::string, omnigen2_gpu_precision, "",
+          "Optional GPU precision override for all OmniGen2 subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, omnigen2_textenc_gpu_precision, "",
+          "Optional GPU precision override for OmniGen2 text_encoder "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, omnigen2_dit_gpu_precision, "",
+          "Optional GPU precision override for OmniGen2 DiT subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, omnigen2_vae_gpu_precision, "",
+          "Optional GPU precision override for OmniGen2 vae_decoder "
+          "(fp16, fp16_32, fp32).");
 
 namespace litert::omni::text2image::omnigen2 {
 namespace {
@@ -71,6 +86,21 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetOmniGen2SessionFactory(
       (ResolveAndUnpackCustomMetadata<lm::proto::Text2ImageMetadata,
                                       lm::proto::OmniGen2>(metadata)));
   OmniGen2ModelConfig config;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_omnigen2_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.textenc_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_omnigen2_textenc_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.dit_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_omnigen2_dit_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.vae_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_omnigen2_vae_gpu_precision)));
   PopulateOmniGen2ConfigFromProto(resolved_metadata.custom, config);
   ABSL_RETURN_IF_ERROR(ValidateOmniGen2ModelConfig(config));
 

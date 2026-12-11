@@ -23,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_resources.h"
@@ -34,6 +35,20 @@
 #include "runtime/executor/executor_settings_base.h"
 
 namespace litert::omni::text2image::omnigen2 {
+
+// Effective per-subgraph GPU precisions for OmniGen2. By default `textenc` runs
+// in pure FP16 while `dit` and `vae` use FP32.
+struct OmniGen2ResolvedGpuPrecisions {
+  GpuOptions::Precision textenc = GpuOptions::Precision::kFp16;
+  GpuOptions::Precision dit = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision vae = GpuOptions::Precision::kFp32;
+};
+
+// Resolves effective per-subgraph GPU precisions with precedence:
+// per-subgraph override > model-wide `gpu_precision` > `force_fp32_on_gpu` >
+// per-subgraph default (`textenc` FP16, `dit`/`vae` FP32).
+OmniGen2ResolvedGpuPrecisions ResolveOmniGen2GpuPrecisionsForTesting(
+    const OmniGen2ModelConfig& config);
 
 // Creates shared `ModelResources` for `OmniGen2/OmniGen2`, compiling all 13
 // LiteRT sub-models (`text_encoder`, `cap_embedder`, `context_refiner`,

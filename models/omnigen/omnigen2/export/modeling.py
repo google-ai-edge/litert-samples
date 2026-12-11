@@ -79,14 +79,55 @@ def build_omnigen2_3d_rope_cos_sin(
   return layers.build_axial_rope_3d(ids, axes_dim_rope, theta=theta)
 
 
+def _qwen2_fp16_safe_eager_attention_forward(
+    module: nn.Module,
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attention_mask: torch.Tensor | None,
+    scaling: float,
+    dropout: float = 0.0,
+    **kwargs: Any,
+) -> tuple[torch.Tensor, torch.Tensor]:
+  """FP16-safe eager Qwen2 attention with symmetric `sqrt(scaling)` Q/K."""
+  del kwargs
+  num_kv_groups = getattr(module, 'num_key_value_groups', 1)
+  if scaling > 0.0:
+    half_scale = math.sqrt(scaling)
+    query_scaled = query * half_scale
+    key_states = layers.repeat_kv_rank4(key * half_scale, num_kv_groups)
+    attn_weights = torch.matmul(query_scaled, key_states.transpose(2, 3))
+  else:
+    key_states = layers.repeat_kv_rank4(key, num_kv_groups)
+    attn_weights = torch.matmul(query, key_states.transpose(2, 3)) * scaling
+  value_states = layers.repeat_kv_rank4(value, num_kv_groups)
+  if attention_mask is not None:
+    attn_weights = attn_weights + attention_mask
+  attn_weights = F.softmax(attn_weights, dim=-1, dtype=torch.float32).to(
+      query.dtype
+  )
+  attn_weights = F.dropout(attn_weights, p=dropout, training=module.training)
+  attn_output = torch.matmul(attn_weights, value_states)
+  attn_output = attn_output.transpose(1, 2).contiguous()
+  return attn_output, attn_weights
+
+
 def configure_qwen2_for_gpu_export(module: nn.Module) -> None:
-  """Configures `transformers.Qwen2Model` for eager attention and 4D repeat_kv."""
+  """Configures `Qwen2Model` for FP16-safe eager attention and 4D repeat_kv."""
   modeling_qwen2 = sys.modules.get('transformers.models.qwen2.modeling_qwen2')
   if modeling_qwen2 is None:
     qwen2_mod = getattr(getattr(transformers, 'models', None), 'qwen2', None)
     modeling_qwen2 = getattr(qwen2_mod, 'modeling_qwen2', None)
   if modeling_qwen2 is not None and hasattr(modeling_qwen2, 'repeat_kv'):
     setattr(modeling_qwen2, 'repeat_kv', layers.repeat_kv_rank4)
+  if modeling_qwen2 is not None and hasattr(
+      modeling_qwen2, 'eager_attention_forward'
+  ):
+    setattr(
+        modeling_qwen2,
+        'eager_attention_forward',
+        _qwen2_fp16_safe_eager_attention_forward,
+    )
 
   if hasattr(module, 'config') and module.config is not None:
     setattr(module.config, '_attn_implementation', 'eager')
@@ -155,7 +196,7 @@ class OmniGen2TextEncoder(nn.Module):
       attention_mask: torch.Tensor | None = None,
   ) -> torch.Tensor:
     b, s = input_ids.shape
-    mask_val = -1e9
+    mask_val = -1e4
     q_idx = torch.arange(s, dtype=torch.int32, device=input_ids.device).view(
         1, 1, s, 1
     )
@@ -459,7 +500,7 @@ class OmniGen2Attention(nn.Module):
       elif attn_mask.ndim == 2:
         attn_mask = (1.0 - attn_mask.to(dtype=torch.float32)).view(
             b, 1, 1, s
-        ) * -1e9
+        ) * -1e4
     out = (
         layers.sdpa_rank4(
             q,
@@ -789,7 +830,7 @@ class OmniGen2Transformer2DModel(nn.Module):
 
     cap_mask_4d = (1.0 - text_attention_mask.to(latents.dtype)).view(
         1, 1, 1, seq_len
-    ) * -1e9
+    ) * -1e4
     for layer in self.context_refiner:
       cap_hidden = layer(
           cap_hidden,
@@ -865,7 +906,7 @@ class OmniGen2Transformer2DModel(nn.Module):
     )
     joint_mask_4d = (torch.ones_like(joint_mask_2d) - joint_mask_2d).view(
         1, 1, 1, -1
-    ) * -1e9
+    ) * -1e4
 
     for layer in self.layers:
       joint_hidden = layer(

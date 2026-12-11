@@ -26,6 +26,7 @@
 #include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "runtime/executor/executor_settings_base.h"
 #include "support/tokenizer/tokenizer.h"
 
@@ -136,6 +137,14 @@ struct OmniGen2ModelConfig {
   std::optional<lm::Backend> textenc_backend;
   std::optional<lm::Backend> dit_backend;
   std::optional<lm::Backend> vae_backend;
+
+  // If true, forces FP32 precision on GPU unless overridden per subgraph.
+  bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> textenc_gpu_precision;
+  std::optional<GpuOptions::Precision> dit_gpu_precision;
+  std::optional<GpuOptions::Precision> vae_gpu_precision;
 };
 
 // Validates that all dimensions and step counts in `config` are within
@@ -189,7 +198,7 @@ BuildOmniGen2RotaryPosEmbed(absl::Span<const int32_t> pos_ids, int num_tokens,
 // `neg_inf`.
 absl::StatusOr<std::pair<std::vector<float>, std::vector<float>>>
 BuildOmniGen2AttentionMasks(int seq_len, int active_cap_len, int img_tokens,
-                            float neg_inf = -1e9f);
+                            float neg_inf = -1e4f);
 
 }  // namespace litert::omni::text2image::omnigen2
 
