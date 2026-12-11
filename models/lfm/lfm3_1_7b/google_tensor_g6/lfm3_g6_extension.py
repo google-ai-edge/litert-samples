@@ -70,8 +70,8 @@ _QUERY_BLOCK = 26
 # LiteRT-LM's -1e9 is -inf in the TPU's 16-bit floats, which gave NaN in a
 # sliding layer's decode attention over a 256-slot cache.
 _MASK_FLOOR = -3e4
-# The TPU keeps the sum of an int8 fully connected layer before its per-row
-# scale in 16-bit floats; lm_head and the MLP's w1 and w3 come closest to 65,504.
+# Power-of-two weight rescaling keeps fp16 intermediates in lm_head and the
+# MLP w1/w3 projections well within 16-bit float range (identical in float32).
 _LM_HEAD_SCALE = 8.0
 _FFN_SCALE = 4.0
 _PATCHED = '_lfm3_g6_patched'

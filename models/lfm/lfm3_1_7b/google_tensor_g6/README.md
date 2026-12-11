@@ -87,7 +87,7 @@ python verify_lfm3_1_7b_g6.py compare --work out_g6 --replies replies
 |---|---|
 | `get_export_defaults`: the Jinja template on, and `enable_neon_for_npu_greedy_sampling`, `use_hw_masking_for_npu` and `use_hw_cache_update_for_npu` in the ExecutorMetadata | The NPU preset turns the template off, and LFM3's thought channel needs it. LiteRT-LM's NPU executor uses its handwritten sampler, masks and cache update only when the bundle asks for them |
 | Each RMSNorm as plain operators on x / max\|x\| | In 16-bit floats the squares of LFM3's small activations underflow to 0; lowers RMSNorm to builtin ops to avoid custom composites |
-| `lm_head` with its weight times 8 and the final norm's weight over 8; each MLP's `w1` and `w3` times 4 and its `ffn_norm` over 4 | The TPU sums an int8 fully connected layer in 16-bit floats before its per-row scale, and these layers came closest to 65,504. The logits are the same |
+| `lm_head` with its weight times 8 and the final norm's weight over 8; each MLP's `w1` and `w3` times 4 and its `ffn_norm` over 4 | Power-of-two weight rescaling keeps fp16 intermediates well within 16-bit float range while leaving the float32 logits unchanged |
 | A floor of -3e4 on the sliding layers' decode mask | LiteRT-LM's -1e9 is -inf in 16-bit floats, which gave NaN over a 256-slot cache |
 | The single-token convolution as one product with the 7 stacked taps and a `tfl.sum` that keeps the reduced axis | Stacks all 7 conv taps into one product with keepdim sum for single-partition static lowering; `Tensor.sum` loses the kept axis in conversion |
 | The prefill convolution through litert-torch's `short_conv` composite, with the real slots read from the mask's diagonal | Padding slots of a short prefill call stay out of the conv state |
