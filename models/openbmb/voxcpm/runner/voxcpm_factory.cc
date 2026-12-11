@@ -30,6 +30,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_resources.h"
@@ -146,7 +147,30 @@ absl::StatusOr<std::unique_ptr<support::Tokenizer>> ResolveVoxCpmTokenizer(
   return tokenizer;
 }
 
+VoxCpmResolvedGpuPrecisions ResolveVoxCpmGpuPrecisions(
+    const VoxCpmModelConfig& config) {
+  return {
+      .tslm = ResolveGpuPrecision(
+          config.tslm_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+      .ralm = ResolveGpuPrecision(
+          config.ralm_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+      .loc_enc = ResolveGpuPrecision(
+          config.loc_enc_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp16),
+      .loc_dit = ResolveGpuPrecision(
+          config.loc_dit_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp16),
+  };
+}
+
 }  // namespace
+
+VoxCpmResolvedGpuPrecisions ResolveVoxCpmGpuPrecisionsForTesting(
+    const VoxCpmModelConfig& config) {
+  return ResolveVoxCpmGpuPrecisions(config);
+}
 
 absl::StatusOr<ModelResources> CreateVoxCpmResources(
     const VoxCpmModelConfig& config, absl::string_view model_path,
@@ -165,11 +189,24 @@ absl::StatusOr<ModelResources> CreateVoxCpmResources(
   ModelResources resources(env);
   resources.SetLmModelResources(lm_resources);
 
+  const VoxCpmResolvedGpuPrecisions precisions =
+      ResolveVoxCpmGpuPrecisions(config);
+
   const ModelOptions cpu_options =
       MakeModelOptions(model_path, cache_dir, lm::Backend::CPU, num_threads,
-                       config.force_fp32_on_gpu);
-  const ModelOptions accel_options = MakeModelOptions(
-      model_path, cache_dir, backend, num_threads, config.force_fp32_on_gpu);
+                       /*force_fp32_on_gpu=*/false);
+  const ModelOptions tslm_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.tslm);
+  const ModelOptions ralm_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.ralm);
+  const ModelOptions loc_enc_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.loc_enc);
+  const ModelOptions loc_dit_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.loc_dit);
 
   // `text_embedder` (table lookup) and `audio_vae_decoder` (long 1D causal
   // convs exceeding mobile OpenCL 16,384 texture width limits) always compile
@@ -179,19 +216,19 @@ absl::StatusOr<ModelResources> CreateVoxCpmResources(
       lm::proto::Text2SpeechMetadata::TF_LITE_TEXT_EMBEDDING,
       kResourceTextEmbedder, resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
-      *env, lm_resources, accel_options,
+      *env, lm_resources, tslm_options,
       lm::proto::Text2SpeechMetadata::TF_LITE_TALKER, kResourceTslm,
       resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
-      *env, lm_resources, accel_options,
+      *env, lm_resources, ralm_options,
       lm::proto::Text2SpeechMetadata::TF_LITE_MTP_DRAFTER, kResourceRalm,
       resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
-      *env, lm_resources, accel_options,
+      *env, lm_resources, loc_enc_options,
       lm::proto::Text2SpeechMetadata::TF_LITE_CODEC_EMBEDDING, kResourceLocEnc,
       resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
-      *env, lm_resources, accel_options,
+      *env, lm_resources, loc_dit_options,
       lm::proto::Text2SpeechMetadata::TF_LITE_ACOUSTIC, kResourceLocDit,
       resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(

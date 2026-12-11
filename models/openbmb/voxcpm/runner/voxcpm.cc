@@ -23,6 +23,7 @@
 #include "models/openbmb/voxcpm/runner/voxcpm_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -47,6 +48,22 @@
 #include "runtime/proto/text2speech_metadata.pb.h"
 #include "runtime/proto/text2speech_model_type.pb.h"
 #include "runtime/proto/text2speech_session_config.pb.h"
+
+ABSL_FLAG(std::string, voxcpm_gpu_precision, "",
+          "Optional GPU precision override for all VoxCPM GPU subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, voxcpm_tslm_gpu_precision, "",
+          "Optional GPU precision override for VoxCPM tslm "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, voxcpm_ralm_gpu_precision, "",
+          "Optional GPU precision override for VoxCPM ralm "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, voxcpm_loc_enc_gpu_precision, "",
+          "Optional GPU precision override for VoxCPM loc_enc "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, voxcpm_loc_dit_gpu_precision, "",
+          "Optional GPU precision override for VoxCPM loc_dit "
+          "(fp16, fp16_32, fp32).");
 
 namespace litert::omni::tts::voxcpm {
 namespace {
@@ -142,7 +159,24 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetVoxCpmSessionFactory(
   }
 
   VoxCpmModelConfig config;
-  config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_voxcpm_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.tslm_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_voxcpm_tslm_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.ralm_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_voxcpm_ralm_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.loc_enc_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_voxcpm_loc_enc_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.loc_dit_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_voxcpm_loc_dit_gpu_precision)));
   if (resolved.metadata.output_sample_rate() > 0) {
     config.sample_rate_hz = resolved.metadata.output_sample_rate();
   }

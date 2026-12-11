@@ -23,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/stage.h"
@@ -31,6 +32,22 @@
 #include "runtime/executor/executor_settings_base.h"
 
 namespace litert::omni::tts::voxcpm {
+
+// Effective per-subgraph GPU precisions for VoxCPM1.5. By default `tslm` and
+// `ralm` use FP32 for stop-head numerical stability, while `loc_enc` and
+// `loc_dit` run in pure FP16.
+struct VoxCpmResolvedGpuPrecisions {
+  GpuOptions::Precision tslm = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision ralm = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision loc_enc = GpuOptions::Precision::kFp16;
+  GpuOptions::Precision loc_dit = GpuOptions::Precision::kFp16;
+};
+
+// Resolves effective per-subgraph GPU precisions with precedence:
+// per-subgraph override > model-wide `gpu_precision` > `force_fp32_on_gpu` >
+// per-subgraph default (`tslm`/`ralm` FP32, `loc_enc`/`loc_dit` FP16).
+VoxCpmResolvedGpuPrecisions ResolveVoxCpmGpuPrecisionsForTesting(
+    const VoxCpmModelConfig& config);
 
 // Compiles all 6 VoxCPM1.5 TFLite subgraphs from a `.litertlm` container into a
 // `ModelResources` container.

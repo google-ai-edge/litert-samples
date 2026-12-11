@@ -16,9 +16,11 @@
 #define MODELS_OPENBMB_VOXCPM_RUNNER_VOXCPM_MODEL_CONFIG_H_
 
 #include <cstdint>
+#include <optional>
 
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
+#include "litert/cc/options/litert_gpu_options.h"
 
 namespace litert::omni::tts::voxcpm {
 
@@ -81,7 +83,14 @@ struct VoxCpmModelConfig {
   int vae_short_chunk_frames = kDefaultVaeShortChunkFrames;
   int sample_rate_hz = kDefaultSampleRateHz;
   uint64_t default_seed = kDefaultSeed;
+  // If true, forces FP32 precision on GPU unless overridden per subgraph.
   bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> tslm_gpu_precision;
+  std::optional<GpuOptions::Precision> ralm_gpu_precision;
+  std::optional<GpuOptions::Precision> loc_enc_gpu_precision;
+  std::optional<GpuOptions::Precision> loc_dit_gpu_precision;
 };
 
 // Validates that all VoxCPM1.5 configuration fields are in range and that

@@ -133,9 +133,9 @@ def _run_reference_minicpm4_backbone(
 
 
 def _inspect_tflite_rope_and_fc_types(
-    tflite_path: str, expected_cos: np.ndarray, expected_sin: np.ndarray
-) -> tuple[int, set[int], bool, bool]:
-  """Verifies FlatBuffer has 0 EMBEDDING_LOOKUP and FP32 RoPE tables."""
+    tflite_path: str, expected_inv_freq: np.ndarray
+) -> tuple[int, set[int], bool]:
+  """Verifies FlatBuffer has 0 EMBEDDING_LOOKUP and FP32 RoPE inv_freq."""
   with open(tflite_path, 'rb') as f:
     buf = bytearray(f.read())
   model = schema_fb.Model.GetRootAsModel(buf, 0)
@@ -145,10 +145,10 @@ def _inspect_tflite_rope_and_fc_types(
   ]
   embedding_lookup_count = 0
   fc_weight_types: set[int] = set()
-  found_fp32_cos = False
-  found_fp32_sin = False
-  cos_flat = np.ascontiguousarray(expected_cos, dtype=np.float32).reshape(-1)
-  sin_flat = np.ascontiguousarray(expected_sin, dtype=np.float32).reshape(-1)
+  found_fp32_inv_freq = False
+  inv_freq_flat = np.ascontiguousarray(
+      expected_inv_freq, dtype=np.float32
+  ).reshape(-1)
 
   for sg_idx in range(model.SubgraphsLength()):
     sg = model.Subgraphs(sg_idx)
@@ -170,14 +170,51 @@ def _inspect_tflite_rope_and_fc_types(
       ):
         continue
       raw_buf = model.Buffers(b_idx)
-      if raw_buf.DataLength() != cos_flat.nbytes:
+      if raw_buf.DataLength() != inv_freq_flat.nbytes:
         continue
       vals = np.frombuffer(bytes(raw_buf.DataAsNumpy()), dtype=np.float32)
-      if np.allclose(vals, cos_flat, rtol=1e-6, atol=1e-6):
-        found_fp32_cos = True
-      if np.allclose(vals, sin_flat, rtol=1e-6, atol=1e-6):
-        found_fp32_sin = True
-  return embedding_lookup_count, fc_weight_types, found_fp32_cos, found_fp32_sin
+      if np.allclose(vals, inv_freq_flat, rtol=1e-6, atol=1e-6):
+        found_fp32_inv_freq = True
+  return embedding_lookup_count, fc_weight_types, found_fp32_inv_freq
+
+
+def _assert_voxcpm_gpu_compatible(tflite_path: str) -> None:
+  """Asserts 0 GATHER_ND/BROADCAST_TO/SELECT_V2, rank <= 4, 1D INT32 GATHER."""
+  omni_testing.assert_gpu_compatible_tflite(
+      tflite_path,
+      max_rank=4,
+      forbidden_ops=(
+          schema_fb.BuiltinOperator.BROADCAST_TO,
+          schema_fb.BuiltinOperator.GATHER_ND,
+          schema_fb.BuiltinOperator.SELECT_V2,
+      ),
+  )
+  with open(tflite_path, 'rb') as f:
+    buf = f.read()
+  model = schema_fb.Model.GetRootAsModel(buf, 0)
+  opcodes = [
+      max(
+          (oc := model.OperatorCodes(i)).BuiltinCode(),
+          oc.DeprecatedBuiltinCode(),
+      )
+      for i in range(model.OperatorCodesLength())
+  ]
+  for sg_idx in range(model.SubgraphsLength()):
+    sg = model.Subgraphs(sg_idx)
+    for op_idx in range(sg.OperatorsLength()):
+      op = sg.Operators(op_idx)
+      if opcodes[op.OpcodeIndex()] == schema_fb.BuiltinOperator.GATHER:
+        idx_tensor = sg.Tensors(op.Inputs(1))
+        if idx_tensor.ShapeLength() != 1:
+          raise AssertionError(
+              f'GATHER indices tensor {idx_tensor.Name()!r} has rank '
+              f'{idx_tensor.ShapeLength()} != 1 in {tflite_path}.'
+          )
+        if idx_tensor.Type() != schema_fb.TensorType.INT32:
+          raise AssertionError(
+              f'GATHER indices tensor {idx_tensor.Name()!r} has type '
+              f'{idx_tensor.Type()} != INT32 in {tflite_path}.'
+          )
 
 
 class VoxCpmTest(absltest.TestCase):
@@ -844,6 +881,8 @@ class VoxCpmTest(absltest.TestCase):
               'audio_vae_decoder',
           },
       )
+      for path in artifacts.values():
+        _assert_voxcpm_gpu_compatible(path)
       rng = np.random.RandomState(42)
 
       # 1. text_embedder
@@ -1181,24 +1220,24 @@ class VoxCpmTest(absltest.TestCase):
           .base_lm.rope_emb
       )
       assert ref_rope is not None
-      expected_cos = ref_rope.cos_cached.numpy()
-      expected_sin = ref_rope.sin_cached.numpy()
+      expected_inv_freq = ref_rope.scaled_inv_freq.numpy()
 
       dumped_files = os.listdir(dump_dir)
+      dumped_tflites = sorted(f for f in dumped_files if f.endswith('.tflite'))
+      self.assertLen(dumped_tflites, 6)
+      for fname in dumped_tflites:
+        _assert_voxcpm_gpu_compatible(os.path.join(dump_dir, fname))
       for suffix, expected_dtype in (
           ('_tf_lite_talker.tflite', schema_fb.TensorType.INT4),
           ('_tf_lite_mtp_drafter.tflite', schema_fb.TensorType.INT8),
       ):
         matches = [f for f in dumped_files if f.endswith(suffix)]
         self.assertLen(matches, 1)
-        emb_ops, fc_types, fp32_cos, fp32_sin = (
-            _inspect_tflite_rope_and_fc_types(
-                os.path.join(dump_dir, matches[0]), expected_cos, expected_sin
-            )
+        emb_ops, fc_types, fp32_inv_freq = _inspect_tflite_rope_and_fc_types(
+            os.path.join(dump_dir, matches[0]), expected_inv_freq
         )
         self.assertEqual(emb_ops, 0)
-        self.assertTrue(fp32_cos)
-        self.assertTrue(fp32_sin)
+        self.assertTrue(fp32_inv_freq)
         self.assertIn(expected_dtype, fc_types)
 
 
