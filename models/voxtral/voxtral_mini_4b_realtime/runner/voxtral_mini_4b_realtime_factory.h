@@ -24,6 +24,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/stage.h"
@@ -45,6 +46,23 @@ inline constexpr absl::string_view kLlmBackboneResourceKey = "llm_backbone";
 absl::Status PopulateVoxtralRealtimeConfigFromProto(
     const lm::proto::Speech2TextMetadata& metadata,
     VoxtralRealtimeModelConfig& config);
+
+// Effective per-subgraph GPU precisions for Voxtral-Mini-4B-Realtime. By
+// default `audio_encoder` uses FP32 and `llm` runs in pure FP16.
+struct VoxtralRealtimeResolvedGpuPrecisions {
+  GpuOptions::Precision audio_encoder = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision llm = GpuOptions::Precision::kFp16;
+};
+
+// Resolves effective per-subgraph GPU precisions with precedence:
+// per-subgraph override > model-wide `gpu_precision` > `force_fp32_on_gpu` >
+// per-subgraph default (`audio_encoder` FP32, `llm` FP16). Rejects explicit
+// `llm_gpu_precision = kFp16WithFp32Accum` because `LlmExecutor` only supports
+// FP16 and FP32; when inherited from `gpu_precision`, logs a warning and falls
+// back to FP16 for `llm`.
+absl::StatusOr<VoxtralRealtimeResolvedGpuPrecisions>
+ResolveVoxtralRealtimeGpuPrecisionsForTesting(
+    const VoxtralRealtimeModelConfig& config);
 
 // Validates `language` from `Speech2TextSessionConfig` (accepts empty, "auto",
 // or BCP-47 tags matching Voxtral-Mini-4B-Realtime's 13 supported languages).

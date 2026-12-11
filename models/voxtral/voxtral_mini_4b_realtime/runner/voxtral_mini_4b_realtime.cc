@@ -14,6 +14,7 @@
 
 #include <iterator>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "models/voxtral/voxtral_mini_4b_realtime/runner/voxtral_mini_4b_realtime_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -30,6 +32,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_options.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/custom_model_utils.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/model_utils.h"
@@ -42,6 +45,16 @@
 #include "runtime/proto/speech2text_metadata.pb.h"
 #include "runtime/proto/speech2text_model_type.pb.h"
 #include "runtime/proto/speech2text_session_config.pb.h"
+
+ABSL_FLAG(std::string, voxtral_gpu_precision, "",
+          "Optional GPU precision override for all Voxtral-Realtime subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, voxtral_audio_encoder_gpu_precision, "",
+          "Optional GPU precision override for Voxtral-Realtime audio_encoder "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, voxtral_llm_gpu_precision, "",
+          "Optional GPU precision override for Voxtral-Realtime llm_backbone "
+          "(fp16, fp32).");
 
 namespace litert::omni::speech2text {
 namespace {
@@ -91,7 +104,24 @@ GetVoxtralRealtimeSessionFactory(
     unpacked_metadata.metadata.set_sample_rate_hz(kSampleRateHz);
   }
   VoxtralRealtimeModelConfig config;
-  config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_voxtral_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.audio_encoder_gpu_precision,
+      ParseGpuPrecision(
+          absl::GetFlag(FLAGS_voxtral_audio_encoder_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.llm_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_voxtral_llm_gpu_precision)));
+  if (config.llm_gpu_precision == GpuOptions::Precision::kFp16WithFp32Accum) {
+    return absl::InvalidArgumentError(
+        "--voxtral_llm_gpu_precision=fp16_32 is not supported by "
+        "llm_backbone; use fp16 or fp32.");
+  }
   ABSL_RETURN_IF_ERROR(PopulateVoxtralRealtimeConfigFromProto(
       unpacked_metadata.metadata, config));
   ABSL_RETURN_IF_ERROR(ApplySpeech2TextSessionConfig(session_config, config));

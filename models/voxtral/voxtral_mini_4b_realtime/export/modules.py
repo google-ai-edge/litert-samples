@@ -28,7 +28,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-_MASK_MIN_VALUE = -1e9
+_MASK_MIN_VALUE = -1e4
 
 
 @dataclasses.dataclass(frozen=True)
@@ -331,6 +331,35 @@ class VoxtralCausalAudioEncoder(nn.Module):
     )
     self.multi_modal_projector = VoxtralMultiModalProjector(config)
 
+    seq_len = config.downsample_factor
+    sliding_window = config.sliding_window
+    q_offsets = torch.arange(seq_len, dtype=torch.float32).reshape(1, seq_len)
+    k_offsets = (
+        torch.arange(sliding_window + seq_len, dtype=torch.float32)
+        - float(sliding_window)
+    ).reshape(1, sliding_window + seq_len)
+    q_col = q_offsets.reshape(1, 1, seq_len, 1)
+    k_row = k_offsets.reshape(1, 1, 1, sliding_window + seq_len)
+    causal_window_valid = (
+        (k_row <= q_col) & ((q_col - k_row) < float(sliding_window))
+    ).to(torch.float32)
+    freq_exponents = (2.0 / config.head_dim) * torch.arange(
+        config.head_dim // 2, dtype=torch.float32
+    )
+    rope_inv_freq = (
+        1.0 / (float(int(config.rope_theta)) ** freq_exponents)
+    ).reshape(1, 1, -1)
+    self._q_offsets_2d: torch.Tensor
+    self._k_offsets_2d: torch.Tensor
+    self._causal_window_valid: torch.Tensor
+    self._rope_inv_freq: torch.Tensor
+    self.register_buffer("_q_offsets_2d", q_offsets, persistent=False)
+    self.register_buffer("_k_offsets_2d", k_offsets, persistent=False)
+    self.register_buffer(
+        "_causal_window_valid", causal_window_valid, persistent=False
+    )
+    self.register_buffer("_rope_inv_freq", rope_inv_freq, persistent=False)
+
   def forward(
       self,
       mel: torch.Tensor,
@@ -359,38 +388,35 @@ class VoxtralCausalAudioEncoder(nn.Module):
     )
     seq_len = self.config.downsample_factor
     sliding_window = self.config.sliding_window
-    device = mel.device
 
-    # Build 50 Hz frame positions [pos, pos+1, ..., pos+seq_len-1].
-    pos_scalar = pos.to(torch.float32).reshape(1)
-    q_offsets = torch.arange(seq_len, dtype=torch.float32, device=device)
-    query_pos = pos_scalar + q_offsets  # [T]
-    cos, sin = rope_lib.build_rope(
-        query_pos, self.config.head_dim, base=int(self.config.rope_theta)
+    # Build 50 Hz frame positions [pos, pos+1, ..., pos+seq_len-1] using 2D
+    # `[1, 1] + [1, N]` tensors so ML Drift WebGPU maps `N` to Channel `C`
+    # instead of Batch `B` (avoiding 1D-constant `Tensor<Linear>` collapse).
+    pos_scalar = pos.to(torch.float32).reshape(1, 1)
+    query_pos = pos_scalar + self._q_offsets_2d  # [1, T]
+    # Multiply by precomputed inverse frequencies (in `(1.54e-6, 1.0]` for
+    # `rope_theta=1e6`, `head_dim=64`) instead of dividing by `timescale`
+    # (up to ~6.49e5 > FP16 max 65,504), which overflows constants to `+inf`
+    # under FP16/FP16_32 GPU precision.
+    radians = query_pos.unsqueeze(-1) * self._rope_inv_freq
+    cos = torch.cos(radians)
+    sin = torch.sin(radians)
+
+    # `k_row <= q_col` and `q_col - k_row < sliding_window` are independent of
+    # `pos` and precomputed in `_causal_window_valid`. Only `pos + k_off >= 0`
+    # depends on `pos`, and for `pos >= sliding_window` it is always true, so
+    # clamping `pos` to `sliding_window` keeps the check exact in FP16 forever.
+    pos_clamped = (
+        torch.clamp(pos, max=sliding_window).to(torch.float32).reshape(1, 1)
     )
-
-    # Logical key positions across concatenated [cache_k, k_new] of length
-    # sliding_window + seq_len are [pos - sliding_window .. pos + seq_len - 1].
-    k_offsets = torch.arange(
-        sliding_window + seq_len, dtype=torch.float32, device=device
-    ) - float(sliding_window)
-    key_pos = pos_scalar + k_offsets  # [SW + T]
-    q_col = query_pos.unsqueeze(1)  # [T, 1]
-    k_row = key_pos.unsqueeze(0)  # [1, SW + T]
-    valid = (
-        (k_row >= 0.0)
-        & (k_row <= q_col)
-        & ((q_col - k_row) < float(sliding_window))
+    valid_start = (
+        ((pos_clamped + self._k_offsets_2d) >= 0.0)
+        .to(torch.float32)
+        .reshape(1, 1, 1, sliding_window + seq_len)
     )
     attn_mask = (
-        torch.where(
-            valid,
-            torch.zeros((), dtype=torch.float32, device=device),
-            torch.full((), _MASK_MIN_VALUE, dtype=torch.float32, device=device),
-        )
-        .unsqueeze(0)
-        .unsqueeze(0)
-    )  # [1, 1, T, SW + T]
+        1.0 - valid_start * self._causal_window_valid
+    ) * _MASK_MIN_VALUE
 
     num_layers = self.config.num_hidden_layers
     k_chunks = torch.chunk(cache_k, num_layers, dim=1)

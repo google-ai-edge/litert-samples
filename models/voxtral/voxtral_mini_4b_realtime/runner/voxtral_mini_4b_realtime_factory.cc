@@ -28,6 +28,7 @@
 #include "models/voxtral/voxtral_mini_4b_realtime/runner/voxtral_mini_4b_realtime_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/log/absl_log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -37,6 +38,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_resources.h"
 #include "omni/base/custom_model_utils.h"
 #include "omni/base/io_types.h"
@@ -107,7 +109,38 @@ void ApplyVoxtralCustomProtoFields(const lm::proto::VoxtralRealtime& proto,
   }
 }
 
+absl::StatusOr<VoxtralRealtimeResolvedGpuPrecisions>
+ResolveVoxtralRealtimeGpuPrecisions(const VoxtralRealtimeModelConfig& config) {
+  if (config.llm_gpu_precision == GpuOptions::Precision::kFp16WithFp32Accum) {
+    return absl::InvalidArgumentError(
+        "llm_gpu_precision=fp16_32 is not supported by llm_backbone; use fp16 "
+        "or fp32.");
+  }
+  GpuOptions::Precision llm_precision = ResolveGpuPrecision(
+      config.llm_gpu_precision, config.gpu_precision, config.force_fp32_on_gpu,
+      GpuOptions::Precision::kFp16);
+  if (llm_precision == GpuOptions::Precision::kFp16WithFp32Accum) {
+    ABSL_LOG(WARNING)
+        << "Voxtral-Realtime llm_backbone does not support fp16_32 "
+           "(LlmExecutor only supports fp16 or fp32); running llm_backbone "
+           "in fp16.";
+    llm_precision = GpuOptions::Precision::kFp16;
+  }
+  return VoxtralRealtimeResolvedGpuPrecisions{
+      .audio_encoder = ResolveGpuPrecision(
+          config.audio_encoder_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+      .llm = llm_precision,
+  };
+}
+
 }  // namespace
+
+absl::StatusOr<VoxtralRealtimeResolvedGpuPrecisions>
+ResolveVoxtralRealtimeGpuPrecisionsForTesting(
+    const VoxtralRealtimeModelConfig& config) {
+  return ResolveVoxtralRealtimeGpuPrecisions(config);
+}
 
 absl::Status ValidateVoxtralRealtimeLanguage(absl::string_view language) {
   const absl::string_view trimmed = absl::StripAsciiWhitespace(language);
@@ -159,6 +192,8 @@ absl::StatusOr<ModelResources> CreateVoxtralRealtimeResources(
     return absl::InvalidArgumentError("Environment must not be null.");
   }
   ABSL_RETURN_IF_ERROR(ValidateVoxtralRealtimeModelConfig(config));
+  ABSL_ASSIGN_OR_RETURN(const VoxtralRealtimeResolvedGpuPrecisions precisions,
+                        ResolveVoxtralRealtimeGpuPrecisions(config));
 
   ABSL_ASSIGN_OR_RETURN(
       std::shared_ptr<lm::ModelResources> resolved_lm_resources,
@@ -176,14 +211,15 @@ absl::StatusOr<ModelResources> CreateVoxtralRealtimeResources(
 
   const ModelOptions cpu_options =
       MakeModelOptions(bundle_path, cache_dir, lm::Backend::CPU, num_threads,
-                       config.force_fp32_on_gpu);
+                       /*force_fp32_on_gpu=*/false);
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
       *env, resolved_lm_resources, cpu_options,
       lm::proto::Any2AnyMetadata::TF_LITE_TEXT_EMBEDDER,
       kTextEmbedderResourceKey, resources));
 
   ModelOptions audio_enc_options = MakeModelOptions(
-      bundle_path, cache_dir, backend, num_threads, config.force_fp32_on_gpu);
+      bundle_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.audio_encoder);
   if (audio_enc_options.backend == lm::Backend::GPU) {
     audio_enc_options.external_tensor_patterns = {
         "conv1_state",     "conv2_state",     "cache_k",     "cache_v",
@@ -196,7 +232,8 @@ absl::StatusOr<ModelResources> CreateVoxtralRealtimeResources(
       kAudioEncoderResourceKey, resources));
 
   const ModelOptions llm_options = MakeModelOptions(
-      bundle_path, cache_dir, backend, num_threads, config.force_fp32_on_gpu);
+      bundle_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.llm);
   ABSL_ASSIGN_OR_RETURN(std::unique_ptr<LiteRtLmRunner> llm_runner,
                         any2any::CreateBackboneLmRunner(*env, llm_options,
                                                         resolved_lm_resources));
