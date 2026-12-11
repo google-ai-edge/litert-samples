@@ -20,6 +20,7 @@
 #include <string>
 
 #include "absl/strings/string_view.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "runtime/executor/executor_settings_base.h"
 
 namespace litert::omni::any2any {
@@ -124,8 +125,13 @@ struct JanusProModelConfig {
   std::optional<lm::Backend> llm_backend;
   // Optional backend override for the VQ-16 image decoder model.
   std::optional<lm::Backend> image_gen_backend;
-  // Whether to force float32 precision on GPU instead of float16.
+  // If true, forces FP32 precision on GPU unless overridden per subgraph.
   bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> vision_gpu_precision;
+  std::optional<GpuOptions::Precision> llm_gpu_precision;
+  std::optional<GpuOptions::Precision> vq_decoder_gpu_precision;
 };
 
 }  // namespace litert::omni::any2any

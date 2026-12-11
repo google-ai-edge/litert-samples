@@ -25,6 +25,7 @@
 #include "models/deepseek/janus_pro/runner/llm_stage.h"
 #include "models/deepseek/janus_pro/runner/text_stage.h"
 #include "absl/base/nullability.h"
+#include "absl/log/absl_log.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -32,6 +33,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_input_fan_out_stage.h"
 #include "omni/any2any/any2any_resources.h"
 #include "omni/base/io_types.h"
@@ -48,20 +50,6 @@
 
 namespace litert::omni::any2any {
 namespace {
-
-absl::Status TryCompileAndRegister(
-    Environment& env, lm::ModelResources& lm_resources,
-    lm::proto::Any2AnyMetadata::TfLiteModelType section_type,
-    absl::string_view key, const ModelOptions& options, bool required,
-    ModelResources& resources) {
-  ABSL_ASSIGN_OR_RETURN(std::shared_ptr<CompiledModel> model,
-                        TryCompileSection(env, lm_resources, section_type, key,
-                                          options, required));
-  if (model != nullptr) {
-    return resources.AddCompiledModel(key, std::move(model));
-  }
-  return absl::OkStatus();
-}
 
 absl::StatusOr<std::unique_ptr<LiteRtRunner>> MaybeCreateSubmodelRunner(
     ModelResources& resources, absl::string_view key, bool required) {
@@ -92,54 +80,75 @@ absl::StatusOr<std::shared_ptr<LiteRtLmRunner>> MaybeCreateUncondLlmRunner(
   return runner;
 }
 
-}  // namespace
-
-absl::StatusOr<ModelResources> CreateJanusProResources(
-    const JanusProModelConfig& config, absl::string_view model_path,
-    absl::string_view cache_dir, lm::Backend backend, int num_threads,
-    std::shared_ptr<Environment> absl_nonnull env,
-    std::shared_ptr<lm::ModelResources> absl_nullable lm_resources) {
-  const Any2AnyResourceOptions base_options{
-      .model_display_name = "Janus-Pro",
-      .generate_audio = false,
-      .vision_backend = config.vision_backend,
-      .llm_backend = config.llm_backend,
-      .force_fp32_on_gpu = config.force_fp32_on_gpu,
+absl::StatusOr<JanusProResolvedGpuPrecisions> ResolveJanusProGpuPrecisions(
+    const JanusProModelConfig& config) {
+  if (config.llm_gpu_precision == GpuOptions::Precision::kFp16WithFp32Accum) {
+    return absl::InvalidArgumentError(
+        "llm_gpu_precision=fp16_32 is not supported by llm_backbone; use fp16 "
+        "or fp32.");
+  }
+  GpuOptions::Precision llm_precision = ResolveGpuPrecision(
+      config.llm_gpu_precision, config.gpu_precision, config.force_fp32_on_gpu,
+      GpuOptions::Precision::kFp16);
+  if (llm_precision == GpuOptions::Precision::kFp16WithFp32Accum) {
+    ABSL_LOG(WARNING)
+        << "Janus-Pro llm_backbone does not support fp16_32 (LlmExecutor only "
+           "supports fp16 or fp32); running llm_backbone in fp16.";
+    llm_precision = GpuOptions::Precision::kFp16;
+  }
+  return JanusProResolvedGpuPrecisions{
+      .vision = ResolveGpuPrecision(
+          config.vision_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+      .llm = llm_precision,
+      .vq_decoder = ResolveGpuPrecision(
+          config.vq_decoder_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
   };
-  ABSL_ASSIGN_OR_RETURN(
-      ModelResources resources,
-      CreateAny2AnyResources(base_options, model_path, cache_dir, backend,
-                             num_threads, env, std::move(lm_resources)));
+}
 
+absl::Status EnsureJanusProGenerationResourcesWithPrecisions(
+    const JanusProModelConfig& config,
+    const JanusProResolvedGpuPrecisions& precisions,
+    absl::string_view model_path, absl::string_view cache_dir,
+    lm::Backend backend, int num_threads, ModelResources& resources) {
+  std::shared_ptr<Environment> env = resources.environment();
   std::shared_ptr<lm::ModelResources> resolved_lm_resources =
       resources.GetLmModelResources();
+  if (env == nullptr || resolved_lm_resources == nullptr) {
+    return absl::InvalidArgumentError(
+        "Janus-Pro generation resources require initialized Environment and "
+        "lm::ModelResources.");
+  }
+
   const ModelOptions cpu_options =
       MakeModelOptions(model_path, cache_dir, lm::Backend::CPU, num_threads,
-                       config.force_fp32_on_gpu);
+                       /*force_fp32_on_gpu=*/false);
   const ModelOptions llm_options = MakeModelOptions(
       model_path, cache_dir, config.llm_backend.value_or(backend), num_threads,
-      config.force_fp32_on_gpu);
+      /*force_fp32_on_gpu=*/false, precisions.llm);
   const ModelOptions image_gen_options = MakeModelOptions(
       model_path, cache_dir, config.image_gen_backend.value_or(backend),
-      num_threads, config.force_fp32_on_gpu);
+      num_threads, /*force_fp32_on_gpu=*/false, precisions.vq_decoder);
 
-  ABSL_RETURN_IF_ERROR(TryCompileAndRegister(
-      *env, *resolved_lm_resources,
-      lm::proto::Any2AnyMetadata::TF_LITE_VQ_IMAGE_EMBEDDER,
-      "vq_image_embedder", cpu_options, config.generate_image, resources));
-  ABSL_RETURN_IF_ERROR(TryCompileAndRegister(
-      *env, *resolved_lm_resources,
-      lm::proto::Any2AnyMetadata::TF_LITE_GEN_HEAD, "gen_head", cpu_options,
-      config.generate_image, resources));
-  ABSL_RETURN_IF_ERROR(TryCompileAndRegister(
-      *env, *resolved_lm_resources,
-      lm::proto::Any2AnyMetadata::TF_LITE_VQ_IMAGE_DECODER, "vq_image_decoder",
-      image_gen_options, config.generate_image, resources));
-
-  if (config.generate_image ||
-      (resources.HasCompiledModel("vq_image_embedder") &&
-       resources.HasCompiledModel("gen_head") &&
-       resources.HasCompiledModel("vq_image_decoder"))) {
+  if (!resources.HasCompiledModel("vq_image_embedder")) {
+    ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
+        *env, resolved_lm_resources, cpu_options,
+        lm::proto::Any2AnyMetadata::TF_LITE_VQ_IMAGE_EMBEDDER,
+        "vq_image_embedder", resources));
+  }
+  if (!resources.HasCompiledModel("gen_head")) {
+    ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
+        *env, resolved_lm_resources, cpu_options,
+        lm::proto::Any2AnyMetadata::TF_LITE_GEN_HEAD, "gen_head", resources));
+  }
+  if (!resources.HasCompiledModel("vq_image_decoder")) {
+    ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
+        *env, resolved_lm_resources, image_gen_options,
+        lm::proto::Any2AnyMetadata::TF_LITE_VQ_IMAGE_DECODER,
+        "vq_image_decoder", resources));
+  }
+  if (!resources.HasLmRunner("uncond_llm_backbone")) {
     ABSL_ASSIGN_OR_RETURN(
         std::unique_ptr<LiteRtLmRunner> uncond_runner,
         CreateBackboneLmRunner(*env, llm_options,
@@ -147,8 +156,54 @@ absl::StatusOr<ModelResources> CreateJanusProResources(
     ABSL_RETURN_IF_ERROR(
         resources.AddLmRunner("uncond_llm_backbone", std::move(uncond_runner)));
   }
+  return absl::OkStatus();
+}
 
+}  // namespace
+
+absl::StatusOr<JanusProResolvedGpuPrecisions>
+ResolveJanusProGpuPrecisionsForTesting(const JanusProModelConfig& config) {
+  return ResolveJanusProGpuPrecisions(config);
+}
+
+absl::StatusOr<ModelResources> CreateJanusProResources(
+    const JanusProModelConfig& config, absl::string_view model_path,
+    absl::string_view cache_dir, lm::Backend backend, int num_threads,
+    std::shared_ptr<Environment> absl_nonnull env,
+    std::shared_ptr<lm::ModelResources> absl_nullable lm_resources) {
+  ABSL_ASSIGN_OR_RETURN(const JanusProResolvedGpuPrecisions precisions,
+                        ResolveJanusProGpuPrecisions(config));
+  const Any2AnyResourceOptions base_options{
+      .model_display_name = "Janus-Pro",
+      .generate_audio = false,
+      .vision_backend = config.vision_backend,
+      .llm_backend = config.llm_backend,
+      .force_fp32_on_gpu = config.force_fp32_on_gpu,
+      .llm_gpu_precision = precisions.llm,
+      .vision_gpu_precision = precisions.vision,
+  };
+  ABSL_ASSIGN_OR_RETURN(
+      ModelResources resources,
+      CreateAny2AnyResources(base_options, model_path, cache_dir, backend,
+                             num_threads, std::move(env),
+                             std::move(lm_resources)));
+  if (config.generate_image) {
+    ABSL_RETURN_IF_ERROR(EnsureJanusProGenerationResourcesWithPrecisions(
+        config, precisions, model_path, cache_dir, backend, num_threads,
+        resources));
+  }
   return resources;
+}
+
+absl::Status EnsureJanusProGenerationResources(
+    const JanusProModelConfig& config, absl::string_view model_path,
+    absl::string_view cache_dir, lm::Backend backend, int num_threads,
+    ModelResources& resources) {
+  ABSL_ASSIGN_OR_RETURN(const JanusProResolvedGpuPrecisions precisions,
+                        ResolveJanusProGpuPrecisions(config));
+  return EnsureJanusProGenerationResourcesWithPrecisions(
+      config, precisions, model_path, cache_dir, backend, num_threads,
+      resources);
 }
 
 absl::StatusOr<Stage<Output>* absl_nonnull> CreateJanusProComponents(

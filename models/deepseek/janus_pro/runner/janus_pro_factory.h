@@ -20,9 +20,11 @@
 
 #include "models/deepseek/janus_pro/runner/janus_pro_model_config.h"
 #include "absl/base/nullability.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/stage.h"
@@ -32,18 +34,45 @@
 
 namespace litert::omni::any2any {
 
+// Effective per-subgraph GPU precisions for Janus-Pro. By default `llm` runs
+// in pure FP16 while `vision` and `vq_decoder` use FP32.
+struct JanusProResolvedGpuPrecisions {
+  GpuOptions::Precision vision = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision llm = GpuOptions::Precision::kFp16;
+  GpuOptions::Precision vq_decoder = GpuOptions::Precision::kFp32;
+};
+
+// Resolves effective per-subgraph GPU precisions with precedence:
+// per-subgraph override > model-wide `gpu_precision` > `force_fp32_on_gpu` >
+// per-subgraph default (`llm` FP16, `vision`/`vq_decoder` FP32). Rejects
+// explicit `llm_gpu_precision = kFp16WithFp32Accum` because `LlmExecutor` only
+// supports FP16 and FP32; when inherited from `gpu_precision`, logs a warning
+// and falls back to FP16 for `llm`.
+absl::StatusOr<JanusProResolvedGpuPrecisions>
+ResolveJanusProGpuPrecisionsForTesting(const JanusProModelConfig& config);
+
 // Creates shared `ModelResources` for DeepSeek Janus-Pro, compiling
-// `text_embedder`, optional `vision_encoder`, `llm_backbone`, and the visual
-// generation sections (`vq_image_embedder`, `gen_head`, `vq_image_decoder`, and
-// `uncond_llm_backbone`, required when `config.generate_image` is true or
-// compiled whenever present in the `.litertlm` bundle) in a new
-// `ModelResources` retaining `env`. If `lm_resources` is non-null, it is reused
-// directly without reopening `model_path`.
+// `text_embedder`, optional `vision_encoder`, `llm_backbone`, and—only when
+// `config.generate_image` is true—the visual generation sections
+// (`vq_image_embedder`, `gen_head`, `vq_image_decoder`, and
+// `uncond_llm_backbone`) in a new `ModelResources` retaining `env`. Mode A
+// (`generate_image == false`) skips compiling visual generation subgraphs;
+// per-session Mode B overrides compile them lazily via
+// `EnsureJanusProGenerationResources`. If `lm_resources` is non-null, it is
+// reused directly without reopening `model_path`.
 absl::StatusOr<ModelResources> CreateJanusProResources(
     const JanusProModelConfig& config, absl::string_view model_path,
     absl::string_view cache_dir, lm::Backend backend, int num_threads,
     std::shared_ptr<Environment> absl_nonnull env,
     std::shared_ptr<lm::ModelResources> absl_nullable lm_resources = nullptr);
+
+// Lazily compiles and registers Janus-Pro's visual generation resources
+// (`vq_image_embedder`, `gen_head`, `vq_image_decoder`, and
+// `uncond_llm_backbone`) into `resources` if not already compiled.
+absl::Status EnsureJanusProGenerationResources(
+    const JanusProModelConfig& config, absl::string_view model_path,
+    absl::string_view cache_dir, lm::Backend backend, int num_threads,
+    ModelResources& resources);
 
 // Creates the Janus-Pro stage pipeline (`Any2AnyInputFanOutStage`,
 // `JanusProTextStage`, optional `JanusProImageStage`, `JanusProFrontendStage`,

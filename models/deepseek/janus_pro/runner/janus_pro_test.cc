@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -27,14 +28,17 @@
 #include <gtest/gtest.h>
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_expected.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_session.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_lm_runner.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/model_utils.h"
+#include "omni/multi_staged_session.h"
 #include "omni/omni_engine.h"
 #include "omni/omni_registry.h"
 #include "omni/omni_session.h"
@@ -48,6 +52,19 @@
 #include "support/util/test_utils.h"  // IWYU pragma: keep
 
 namespace litert::omni::any2any {
+
+class Any2AnySessionTest {
+ public:
+  static absl::StatusOr<std::unique_ptr<MultiStagedSession>>
+  CreateWithInputSource(
+      Any2AnySessionFactory& factory,
+      const lm::proto::Any2AnySessionConfig& session_config,
+      std::unique_ptr<OmniSession::InputSource> input_source) {
+    return factory.CreateWithInputSource(session_config,
+                                         std::move(input_source));
+  }
+};
+
 namespace {
 
 using ::absl_testing::IsOk;
@@ -100,11 +117,12 @@ TEST(JanusProFactoryTest,
   ASSERT_TRUE(env.HasValue());
   auto shared_env = std::make_shared<Environment>(std::move(*env));
 
-  // 1. Full bundle compiles all sections, retains `env`, and delegates
-  //    `BackboneLmModelResources`.
-  {
+  // 1. Full bundle skips T2I sections in Mode A (`generate_image = false`),
+  //    compiles all sections in Mode B (`generate_image = true`), retains
+  //    `env`, and delegates `BackboneLmModelResources`.
+  for (bool gen_mode : {false, true}) {
     JanusProModelConfig config;
-    config.generate_image = false;
+    config.generate_image = gen_mode;
     ASSERT_OK_AND_ASSIGN(ModelResources resources,
                          CreateJanusProResources(
                              config, full_bundle_path, ":nocache",
@@ -113,11 +131,11 @@ TEST(JanusProFactoryTest,
     EXPECT_TRUE(resources.HasLmModelResources());
     EXPECT_TRUE(resources.HasCompiledModel("text_embedder"));
     EXPECT_TRUE(resources.HasCompiledModel("vision_encoder"));
-    EXPECT_TRUE(resources.HasCompiledModel("vq_image_embedder"));
-    EXPECT_TRUE(resources.HasCompiledModel("gen_head"));
-    EXPECT_TRUE(resources.HasCompiledModel("vq_image_decoder"));
+    EXPECT_EQ(resources.HasCompiledModel("vq_image_embedder"), gen_mode);
+    EXPECT_EQ(resources.HasCompiledModel("gen_head"), gen_mode);
+    EXPECT_EQ(resources.HasCompiledModel("vq_image_decoder"), gen_mode);
     EXPECT_TRUE(resources.HasLmRunner("llm_backbone"));
-    EXPECT_TRUE(resources.HasLmRunner("uncond_llm_backbone"));
+    EXPECT_EQ(resources.HasLmRunner("uncond_llm_backbone"), gen_mode);
 
     ASSERT_OK_AND_ASSIGN(std::shared_ptr<LiteRtLmRunner> llm_runner,
                          resources.GetLmRunner("llm_backbone"));
@@ -318,6 +336,63 @@ TEST(JanusProSessionTest, RunsNonMockedVisualGenerationEndToEndViaOmniEngine) {
   EXPECT_TRUE(std::holds_alternative<OmniSession::EndOfOutputTurn>(end_out));
 }
 
+TEST(JanusProSessionTest, LazyCompilesGenerationResourcesOnModeBOverride) {
+  JanusProTestBundleOptions opts;
+  opts.llm_vocab_size = 28;
+  opts.llm_hidden_size = 4;
+  opts.vq_codebook_size = 8;
+  opts.image_size = 16;
+  opts.patch_size = 8;
+  opts.num_image_tokens = 4;
+  opts.generate_image = false;
+  opts.cfg_weight = 5.0f;
+  opts.image_temperature = 0.0f;
+  ASSERT_OK_AND_ASSIGN(
+      std::string bundle_path,
+      WriteJanusProBundle("janus_pro_lazy_mode_b.litertlm", opts));
+
+  OmniEngine::Settings settings;
+  settings.model_path = bundle_path;
+  settings.cache_dir = ":nocache";
+  settings.backend = OmniEngine::Settings::Backend::kCpu;
+  settings.num_threads = 1;
+
+  lm::proto::Any2AnySessionConfig init_und_cfg;
+  init_und_cfg.set_generate_image(false);
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<OmniSessionFactory> base_factory,
+                       OmniRegistry::Get().CreateSessionFactory(
+                           "janus-pro-1b", settings, &init_und_cfg));
+  auto* factory = dynamic_cast<Any2AnySessionFactory*>(base_factory.get());
+  ASSERT_NE(factory, nullptr);
+  EXPECT_FALSE(
+      factory->model_resources()->HasCompiledModel("vq_image_embedder"));
+  EXPECT_FALSE(factory->model_resources()->HasCompiledModel("gen_head"));
+  EXPECT_FALSE(
+      factory->model_resources()->HasCompiledModel("vq_image_decoder"));
+  EXPECT_FALSE(factory->model_resources()->HasLmRunner("uncond_llm_backbone"));
+
+  lm::proto::Any2AnySessionConfig gen_override;
+  gen_override.set_generate_image(true);
+  gen_override.set_cfg_weight(5.0f);
+  gen_override.set_image_temperature(0.0f);
+  gen_override.set_seed(42);
+  auto input_source = std::make_unique<PushInputSource>();
+  PushInputSource* raw_input = input_source.get();
+  ASSERT_OK_AND_ASSIGN(std::unique_ptr<MultiStagedSession> session,
+                       Any2AnySessionTest::CreateWithInputSource(
+                           *factory, gen_override, std::move(input_source)));
+  EXPECT_TRUE(
+      factory->model_resources()->HasCompiledModel("vq_image_embedder"));
+  EXPECT_TRUE(factory->model_resources()->HasCompiledModel("gen_head"));
+  EXPECT_TRUE(factory->model_resources()->HasCompiledModel("vq_image_decoder"));
+  EXPECT_TRUE(factory->model_resources()->HasLmRunner("uncond_llm_backbone"));
+
+  ASSERT_OK(raw_input->PushInput(OmniSession::TextInput{.text = "fox"}));
+  ASSERT_OK(raw_input->PushInput(OmniSession::EndOfInputTurn{}));
+  ASSERT_OK_AND_ASSIGN(OmniSession::Output img_out, session->ProcessNext());
+  EXPECT_TRUE(std::holds_alternative<ImageOutput>(img_out));
+}
+
 TEST(JanusProSessionTest, DefaultsLanguageAndCustomModelWhenOmitted) {
   lm::proto::Any2AnyMetadata bare_meta;
   ASSERT_OK_AND_ASSIGN(
@@ -451,6 +526,65 @@ TEST(JanusProSessionTest,
   EXPECT_THAT(
       OmniRegistry::Get().CreateSessionFactory("janus-pro-1b", settings),
       StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST(JanusProModelConfigTest, DefaultsAndParsesGpuPrecision) {
+  JanusProModelConfig config;
+  EXPECT_FALSE(config.force_fp32_on_gpu);
+  EXPECT_EQ(config.gpu_precision, std::nullopt);
+  EXPECT_EQ(config.vision_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.llm_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.vq_decoder_gpu_precision, std::nullopt);
+
+  ASSERT_OK_AND_ASSIGN(const JanusProResolvedGpuPrecisions defaults,
+                       ResolveJanusProGpuPrecisionsForTesting(config));
+  EXPECT_EQ(defaults.vision, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(defaults.llm, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(defaults.vq_decoder, GpuOptions::Precision::kFp32);
+
+  config.force_fp32_on_gpu = true;
+  ASSERT_OK_AND_ASSIGN(const JanusProResolvedGpuPrecisions forced_fp32,
+                       ResolveJanusProGpuPrecisionsForTesting(config));
+  EXPECT_EQ(forced_fp32.vision, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.llm, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.vq_decoder, GpuOptions::Precision::kFp32);
+
+  config.gpu_precision = GpuOptions::Precision::kFp16;
+  config.vq_decoder_gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  ASSERT_OK_AND_ASSIGN(const JanusProResolvedGpuPrecisions overridden,
+                       ResolveJanusProGpuPrecisionsForTesting(config));
+  EXPECT_EQ(overridden.vision, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(overridden.llm, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(overridden.vq_decoder, GpuOptions::Precision::kFp16WithFp32Accum);
+
+  // Model-wide fp16_32 resolves cleanly on vision/vq_decoder and warns + falls
+  // back to fp16 on llm_backbone (LlmExecutor only supports fp16 and fp32).
+  JanusProModelConfig inherited_accum_cfg;
+  inherited_accum_cfg.gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  ASSERT_OK_AND_ASSIGN(
+      const JanusProResolvedGpuPrecisions inherited_accum,
+      ResolveJanusProGpuPrecisionsForTesting(inherited_accum_cfg));
+  EXPECT_EQ(inherited_accum.vision, GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(inherited_accum.llm, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(inherited_accum.vq_decoder,
+            GpuOptions::Precision::kFp16WithFp32Accum);
+
+  // Explicit llm_gpu_precision=fp16_32 is rejected.
+  JanusProModelConfig invalid_llm_cfg;
+  invalid_llm_cfg.llm_gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  EXPECT_THAT(ResolveJanusProGpuPrecisionsForTesting(invalid_llm_cfg),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  ASSERT_OK_AND_ASSIGN(auto empty_prec, ParseGpuPrecision(""));
+  EXPECT_EQ(empty_prec, std::nullopt);
+  ASSERT_OK_AND_ASSIGN(auto fp16_prec, ParseGpuPrecision("fp16"));
+  EXPECT_EQ(fp16_prec, GpuOptions::Precision::kFp16);
+  ASSERT_OK_AND_ASSIGN(auto accum_prec, ParseGpuPrecision("fp16_32"));
+  EXPECT_EQ(accum_prec, GpuOptions::Precision::kFp16WithFp32Accum);
+  ASSERT_OK_AND_ASSIGN(auto fp32_prec, ParseGpuPrecision("fp32"));
+  EXPECT_EQ(fp32_prec, GpuOptions::Precision::kFp32);
+  EXPECT_THAT(ParseGpuPrecision("bf16"),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace
