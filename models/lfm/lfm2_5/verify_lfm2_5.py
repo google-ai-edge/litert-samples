@@ -328,13 +328,11 @@ def parity(args) -> int:
 def compare(args) -> int:
   refs = json.loads((args.work / "reference.json").read_text())
   equal = 0
-  seen = 0
   for name, ref in refs.items():
     path = args.replies / f"{name}.txt"
     if not path.exists():
       print(f"{name}: no {path}")
       continue
-    seen += 1
     want, got = bare(ref["text"]), bare(path.read_text(errors="replace"))
     if want == got:
       equal += 1
@@ -355,8 +353,8 @@ def compare(args) -> int:
     )
     print(f"  CPU:   {want[max(0, n - 60):n + 60]!r}")
     print(f"  phone: {got[max(0, n - 60):n + 60]!r}")
-  print(f"equal {equal} of {seen} present")
-  return 0 if seen > 0 and equal == seen else 1
+  print(f"equal {equal} of {len(refs)}")
+  return 0 if refs and equal == len(refs) else 1
 
 
 def main() -> int:
