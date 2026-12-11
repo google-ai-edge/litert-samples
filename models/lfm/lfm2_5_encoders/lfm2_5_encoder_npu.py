@@ -52,8 +52,8 @@ MAX_RULES = 8  # rule or route slots of the policy linter and the router
 COLBERT_QUERY_LEN = 32  # config_sentence_transformers.json: query_length
 # Padded keys: -1e9 is -inf in 16-bit floats.
 MASK_FLOOR = -30000.0
-# Powers of two that keep the int8 fully connected sums under 65,504 in 16-bit
-# floats; each is undone by the layer after it.
+# Powers of two that keep fp16 intermediates well within 16-bit float range;
+# each is undone by the layer after it.
 FFN_SCALE = 4.0  # ffn_norm / 4, w1 * 4
 W2_SCALE = 16.0  # w3 / 16, w2 * 16
 CONV_OUT_SCALE = 8.0  # the C rows of in_proj / 8, out_proj * 8
