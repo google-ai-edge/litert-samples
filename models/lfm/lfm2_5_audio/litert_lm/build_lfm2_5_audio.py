@@ -156,71 +156,103 @@ def compile_model(args):
   # The float32 encoder, which each NPU runs in 16-bit floats: the DFT and
   # mel matrices keep their full width instead of int8.
   encoder = args.export_dir / "audio_encoder.tflite"
-  dec_dir = args.compiled_dir / "decoder"
-  enc_dir = args.compiled_dir / "audio_encoder"
-  dec_dir.mkdir(parents=True)
-  enc_dir.mkdir()
 
   if args.target == "tensor_g6":
-    from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
-    from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
-
     if text.sha256(args.options_file) != text.OPTIONS_SHA256:
       raise SystemExit(f"{args.options_file} is not {text.OPTIONS_FILE} of"
                        f" {text.OPTIONS_REPO} at {text.OPTIONS_REVISION}")
-    # The decoder as the text recipe compiles it; the encoder with 16-bit
-    # floats too, without the decoder's option file.
-    for src, out_dir, extra in (
-        (decoder, dec_dir, {"google_tensor_truncation_type": "half",
-                            "google_tensor_extra_options_path":
-                                str(args.options_file)}),
-        (encoder, enc_dir, {"google_tensor_truncation_type": "half"}),
-    ):
-      result = aot_lib.aot_compile(
-          str(src), output_dir=out_dir,
-          target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
-          keep_going=False, **extra)
-      print(result.compilation_report(), flush=True)
-      (compiled,) = result.models
-      text._offloaded_or_exit(compiled.partition_stats, "Tensor G6")  # pylint: disable=protected-access
-      show(compiled.path)
-    return
 
-  import ai_edge_litert_sdk_qualcomm as sdk  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.core import aot_types  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.core import common  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.core.apply_plugin import ApplyPlugin  # pylint: disable=g-import-not-at-top
+  args.compiled_dir.parent.mkdir(parents=True, exist_ok=True)
+  tmp_dir = Path(tempfile.mkdtemp(
+      prefix=f".{args.compiled_dir.name}.", dir=args.compiled_dir.parent))
+  try:
+    dec_dir = tmp_dir / "decoder"
+    enc_dir = tmp_dir / "audio_encoder"
+    dec_dir.mkdir()
+    enc_dir.mkdir()
 
-  plugin = common.get_resource(
-      Path("vendors/qualcomm/compiler/libLiteRtCompilerPlugin_Qualcomm.so"))
-  with tempfile.TemporaryDirectory() as td:
-    # The decoder as the text recipe: each FULLY_CONNECTED on its int8 weight.
-    fused = Path(td) / "model_fc_int8.tflite"
-    text._fuse_fc_dequantize(decoder, fused)  # pylint: disable=protected-access
-    for src, out in ((fused, dec_dir / "model_compiled_SM8850.tflite"),
-                     (encoder, enc_dir / "audio_encoder_compiled_SM8850.tflite")):
-      out_model = aot_types.Model.create_from_path(out)
-      ApplyPlugin(experimental_capture_stderr=True)(
-          input_model=aot_types.Model.create_from_path(src),
-          output_model=out_model, soc_manufacturer="Qualcomm",
-          soc_model="SM8850", libs=str(plugin.parent),
-          sdk_libs_path=str(sdk.path_to_sdk_libs()),
-          qualcomm_optimization_level="O3", qualcomm_log_level="off",
-          qualcomm_enable_weight_sharing="true", qualcomm_vtcm_size=4)
-      text._offloaded_or_exit(out_model.partition_stats, "SM8850")  # pylint: disable=protected-access
-      show(out)
+    if args.target == "tensor_g6":
+      from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
+      from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
+
+      # The decoder as the text recipe compiles it; the encoder with 16-bit
+      # floats too, without the decoder's option file.
+      for src, out_dir, extra in (
+          (decoder, dec_dir, {"google_tensor_truncation_type": "half",
+                              "google_tensor_extra_options_path":
+                                  str(args.options_file)}),
+          (encoder, enc_dir, {"google_tensor_truncation_type": "half"}),
+      ):
+        result = aot_lib.aot_compile(
+            str(src), output_dir=out_dir,
+            target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
+            keep_going=False, **extra)
+        print(result.compilation_report(), flush=True)
+        (compiled,) = result.models
+        text._offloaded_or_exit(compiled.partition_stats, "Tensor G6")  # pylint: disable=protected-access
+        text.check_compiled_model(Path(compiled.path))
+    else:
+      import ai_edge_litert_sdk_qualcomm as sdk  # pylint: disable=g-import-not-at-top
+      from ai_edge_litert.aot.core import aot_types  # pylint: disable=g-import-not-at-top
+      from ai_edge_litert.aot.core import common  # pylint: disable=g-import-not-at-top
+      from ai_edge_litert.aot.core.apply_plugin import ApplyPlugin  # pylint: disable=g-import-not-at-top
+
+      plugin = common.get_resource(
+          Path("vendors/qualcomm/compiler/libLiteRtCompilerPlugin_Qualcomm.so"))
+      with tempfile.TemporaryDirectory() as td:
+        # The decoder as the text recipe: each FULLY_CONNECTED on its int8 weight.
+        fused = Path(td) / "model_fc_int8.tflite"
+        text._fuse_fc_dequantize(decoder, fused)  # pylint: disable=protected-access
+        for src, out in (
+            (fused, dec_dir / "model_compiled_SM8850.tflite"),
+            (encoder, enc_dir / "audio_encoder_compiled_SM8850.tflite"),
+        ):
+          out_model = aot_types.Model.create_from_path(out)
+          ApplyPlugin(experimental_capture_stderr=True)(
+              input_model=aot_types.Model.create_from_path(src),
+              output_model=out_model, soc_manufacturer="Qualcomm",
+              soc_model="SM8850", libs=str(plugin.parent),
+              sdk_libs_path=str(sdk.path_to_sdk_libs()),
+              qualcomm_optimization_level="O3", qualcomm_log_level="off",
+              qualcomm_enable_weight_sharing="true", qualcomm_vtcm_size=4)
+          text._offloaded_or_exit(out_model.partition_stats, "SM8850")  # pylint: disable=protected-access
+          text.check_compiled_model(out)
+
+    tmp_dir.rename(args.compiled_dir)
+  except BaseException:
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    raise
+  show(
+      *sorted((args.compiled_dir / "decoder").glob("*.tflite")),
+      *sorted((args.compiled_dir / "audio_encoder").glob("*.tflite")),
+  )
 
 
 def bundle(args):
   if args.target == "cpu":
     raise SystemExit("--target=cpu writes its bundle in the export stage")
+  dec_files = sorted((args.compiled_dir / "decoder").glob("*.tflite"))
+  enc_files = sorted((args.compiled_dir / "audio_encoder").glob("*.tflite"))
+  if len(dec_files) != 1:
+    raise SystemExit(
+        f"{args.compiled_dir / 'decoder'}: expected 1 compiled .tflite, found"
+        f" {len(dec_files)}"
+    )
+  if len(enc_files) != 1:
+    raise SystemExit(
+        f"{args.compiled_dir / 'audio_encoder'}: expected 1 compiled .tflite,"
+        f" found {len(enc_files)}"
+    )
+  (decoder,) = dec_files
+  (encoder,) = enc_files
+  text.check_compiled_model(decoder)
+  text.check_compiled_model(encoder)
+
   from litert_lm_builder import litertlm_builder  # pylint: disable=g-import-not-at-top
   from litert_lm_builder import litertlm_peek  # pylint: disable=g-import-not-at-top
   from litert_lm_builder.runtime.proto import llm_metadata_pb2  # pylint: disable=g-import-not-at-top
 
   ex = args.export_dir
-  (decoder,) = sorted((args.compiled_dir / "decoder").glob("*.tflite"))
-  (encoder,) = sorted((args.compiled_dir / "audio_encoder").glob("*.tflite"))
   kind = llm_metadata_pb2.LlmMetadata
   models = [
       (decoder, kind.TF_LITE_PREFILL_DECODE),
