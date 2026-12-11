@@ -31,11 +31,13 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_resources.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_lm_runner.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_resources.h"
+#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
 #include "omni/omni_session.h"
 #include "runtime/components/model_resources.h"
@@ -55,25 +57,66 @@ absl::StatusOr<std::unique_ptr<LiteRtRunner>> CreateOptionalRunner(
   return std::make_unique<LiteRtRunnerImpl>(model.get());
 }
 
+Lfm2AudioResolvedGpuPrecisions ResolveLfm2AudioGpuPrecisions(
+    const Lfm2AudioModelConfig& config) {
+  return {
+      .audio_encoder = ResolveGpuPrecision(
+          config.audio_encoder_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+      .llm = ResolveGpuPrecision(config.llm_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp16),
+      .tts = ResolveGpuPrecision(config.tts_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp16),
+      .vocoder = ResolveGpuPrecision(
+          config.vocoder_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp16),
+  };
+}
+
+Any2AnyResourceOptions BuildLfm2AudioResourceOptions(
+    const Lfm2AudioModelConfig& config) {
+  const Lfm2AudioResolvedGpuPrecisions precisions =
+      ResolveLfm2AudioGpuPrecisions(config);
+  return Any2AnyResourceOptions{
+      .model_display_name = "LFM2.5-Audio",
+      .generate_audio = config.generate_audio,
+      .audio_encoder_backend = config.audio_encoder_backend,
+      .llm_backend = config.llm_backend,
+      .tts_backend = config.tts_backend,
+      // Pin `audio_vocoder` to CPU by default: ML Drift WebGPU hits a
+      // `conv_transposed1x1280` output shape mismatch (122880 vs 122624) and
+      // exceeds the 32768 max 2D texture height on 410880-element tensors.
+      .vocoder_backend = config.vocoder_backend.value_or(lm::Backend::CPU),
+      .force_fp32_on_gpu = config.force_fp32_on_gpu,
+      .llm_gpu_precision = precisions.llm,
+      .audio_gpu_precision = precisions.audio_encoder,
+      .tts_gpu_precision = precisions.tts,
+      .vocoder_gpu_precision = precisions.vocoder,
+  };
+}
+
 }  // namespace
+
+Lfm2AudioResolvedGpuPrecisions ResolveLfm2AudioGpuPrecisionsForTesting(
+    const Lfm2AudioModelConfig& config) {
+  return ResolveLfm2AudioGpuPrecisions(config);
+}
+
+Any2AnyResourceOptions BuildLfm2AudioResourceOptionsForTesting(
+    const Lfm2AudioModelConfig& config) {
+  return BuildLfm2AudioResourceOptions(config);
+}
 
 absl::StatusOr<ModelResources> CreateLfm2AudioResources(
     const Lfm2AudioModelConfig& config, absl::string_view model_path,
     absl::string_view cache_dir, lm::Backend backend, int num_threads,
     std::shared_ptr<Environment> absl_nonnull env,
     std::shared_ptr<lm::ModelResources> absl_nullable lm_resources) {
-  const Any2AnyResourceOptions resource_options{
-      .model_display_name = "LFM2.5-Audio",
-      .generate_audio = config.generate_audio,
-      .audio_encoder_backend = config.audio_encoder_backend,
-      .llm_backend = config.llm_backend,
-      .tts_backend = config.tts_backend,
-      .vocoder_backend = config.vocoder_backend,
-      .force_fp32_on_gpu = config.force_fp32_on_gpu,
-  };
-  return CreateAny2AnyResources(resource_options, model_path, cache_dir,
-                                backend, num_threads, std::move(env),
-                                std::move(lm_resources));
+  return CreateAny2AnyResources(BuildLfm2AudioResourceOptions(config),
+                                model_path, cache_dir, backend, num_threads,
+                                std::move(env), std::move(lm_resources));
 }
 
 absl::StatusOr<Stage<Output>* absl_nonnull> CreateLfm2AudioComponents(

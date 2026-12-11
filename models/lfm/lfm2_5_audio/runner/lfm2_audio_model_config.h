@@ -20,6 +20,7 @@
 #include <string>
 
 #include "absl/strings/string_view.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "runtime/executor/executor_settings_base.h"
 
 namespace litert::omni::any2any {
@@ -159,7 +160,14 @@ struct Lfm2AudioModelConfig {
   std::optional<lm::Backend> llm_backend = std::nullopt;
   std::optional<lm::Backend> tts_backend = std::nullopt;
   std::optional<lm::Backend> vocoder_backend = std::nullopt;
+  // If true, forces FP32 activations on GPU unless overridden per subgraph.
   bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> audio_encoder_gpu_precision;
+  std::optional<GpuOptions::Precision> llm_gpu_precision;
+  std::optional<GpuOptions::Precision> tts_gpu_precision;
+  std::optional<GpuOptions::Precision> vocoder_gpu_precision;
 };
 
 }  // namespace litert::omni::any2any

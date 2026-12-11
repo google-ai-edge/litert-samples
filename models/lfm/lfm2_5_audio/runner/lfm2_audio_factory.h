@@ -23,6 +23,8 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
+#include "omni/any2any/any2any_resources.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/stage.h"
@@ -31,6 +33,28 @@
 #include "runtime/executor/executor_settings_base.h"
 
 namespace litert::omni::any2any {
+
+// Effective per-subgraph GPU precisions for LFM2.5-Audio. By default
+// `audio_encoder` uses FP32 while `llm` and `tts` run in pure FP16 (`vocoder`
+// defaults to CPU).
+struct Lfm2AudioResolvedGpuPrecisions {
+  GpuOptions::Precision audio_encoder = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision llm = GpuOptions::Precision::kFp16;
+  GpuOptions::Precision tts = GpuOptions::Precision::kFp16;
+  GpuOptions::Precision vocoder = GpuOptions::Precision::kFp16;
+};
+
+// Resolves effective per-subgraph GPU precisions with precedence:
+// per-subgraph override > model-wide `gpu_precision` > `force_fp32_on_gpu` >
+// per-subgraph default (`audio_encoder` FP32, `llm`/`tts`/`vocoder` FP16).
+Lfm2AudioResolvedGpuPrecisions ResolveLfm2AudioGpuPrecisionsForTesting(
+    const Lfm2AudioModelConfig& config);
+
+// Builds the `Any2AnyResourceOptions` used by `CreateLfm2AudioResources`,
+// pinning `audio_vocoder` to CPU by default (avoiding WebGPU transposed-conv
+// shape/texture-height limits).
+Any2AnyResourceOptions BuildLfm2AudioResourceOptionsForTesting(
+    const Lfm2AudioModelConfig& config);
 
 // Creates shared `ModelResources` for LFM2.5-Audio-1.5B, compiling the
 // sub-models (`text_embedder`, optional `audio_encoder`, `llm_backbone`, and,
