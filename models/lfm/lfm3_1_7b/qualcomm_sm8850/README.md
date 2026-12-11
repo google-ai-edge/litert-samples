@@ -7,7 +7,7 @@ The recipe is a script only: no compiled model and no file of Qualcomm's SDK. It
 ## Before you start
 
 - **litert-torch with #1505 and #1510**, for the export: the [G6 recipe's environment](../google_tensor_g6/README.md#environment).
-- **Qualcomm's compiler**, for the compile stage: a Linux x86_64 environment with `ai-edge-litert` and `ai-edge-litert-sdk-qualcomm` (checked with 2.4.0 of both, on Python 3.11) and the Qualcomm AI Runtime SDK it uses. The compile stage runs with the Python of that environment.
+- **Qualcomm's compiler**, for the compile stage: a Linux x86_64 environment with `ai-edge-litert` and `ai-edge-litert-sdk-qualcomm` (checked with 2.4.0 of both, which carries QAIRT `2.52.0.261104`, on Python 3.11) and the Qualcomm AI Runtime SDK it uses; on Ubuntu x86_64 the compiler plugin also needs `libc++1` from `apt`. The compile stage runs with the Python of that environment.
 - **A Linux x86_64 host**, as for the G6 recipe: the export and the CPU references peak at about 27 GB and 28 GB of memory.
 
 ## Build
@@ -31,7 +31,7 @@ python ../google_tensor_g6/verify_lfm3_1_7b_g6.py reference --work out_sm8850
 
 ## Check a bundle on a compatible SM8850 device
 
-You need LiteRT-LM's `litert_lm_advanced_main` built for Android arm64, as in the [G6 recipe](../google_tensor_g6/README.md#check-a-bundle-on-a-compatible-tensor-g6-device), and LiteRT's `libLiteRtDispatch_Qualcomm.so` with the Qualcomm AI Runtime's HTP libraries for Hexagon v81. The prompts are the G6 recipe's.
+You need LiteRT-LM's `litert_lm_advanced_main` built for Android arm64, as in the [G6 recipe](../google_tensor_g6/README.md#check-a-bundle-on-a-compatible-tensor-g6-device), and LiteRT's `libLiteRtDispatch_Qualcomm.so` with the Qualcomm AI Runtime's HTP libraries for Hexagon v81 from the same QAIRT release that compiled the model (`2.52.0.261104` for `ai-edge-litert-sdk-qualcomm` 2.4.0). The prompts are the G6 recipe's.
 
 ```bash
 adb shell mkdir -p /data/local/tmp/lfm3
