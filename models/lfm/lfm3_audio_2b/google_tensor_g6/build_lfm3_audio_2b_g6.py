@@ -109,30 +109,19 @@ def embedder(args):
 
 
 def compile_model(args):
-  from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
-
-  out = args.work / "compiled_audio_encoder"
-  if out.exists():
-    raise SystemExit(f"{out} exists; remove it to compile again")
-  text.compile_model(args)
-  result = aot_lib.aot_compile(
-      str(args.export_dir / "audio_encoder.tflite"),
-      output_dir=out,
-      target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
-      keep_going=False,
-      # bfloat16 keeps float32's exponent range for the encoder's activations;
-      # the decoder's option file is for the decoder only.
-      google_tensor_truncation_type="bfloat16",
-  )
-  print(result.compilation_report(), flush=True)
-  (compiled,) = result.models
-  partial = [s for s in compiled.partition_stats.subgraph_stats
-             if s.num_ops_offloaded != s.num_total_ops]
-  if partial:
-    raise SystemExit(f"not every op of the audio encoder runs on the TPU:"
-                     f" {partial}")
-  text.show(compiled.path)
+  text.compile_all(args.work, [
+      text.decoder_compile_job(args),
+      (
+          args.export_dir / "audio_encoder.tflite",
+          args.work / "compiled_audio_encoder",
+          "the audio encoder",
+          {
+              # bfloat16 keeps float32's exponent range for the encoder's
+              # activations; the decoder's option file is for the decoder only.
+              "google_tensor_truncation_type": "bfloat16",
+          },
+      ),
+  ])
 
 
 def bundle(args):
