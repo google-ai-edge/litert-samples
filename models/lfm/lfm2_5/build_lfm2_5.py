@@ -251,6 +251,61 @@ def _offloaded_or_exit(stats, target):
     raise SystemExit(f"not every op runs on the {target} NPU: {partial}")
 
 
+def check_compiled_model(path: Path):
+  """Refuses a compiled model that is empty or not one DISPATCH_OP per signature."""
+  from ai_edge_litert import schema_py_generated as schema  # pylint: disable=g-import-not-at-top
+
+  path = Path(path)
+  if not path.is_file():
+    raise SystemExit(f"{path}: compiled model does not exist")
+  size = path.stat().st_size
+  if size == 0:
+    raise SystemExit(f"{path}: compiled model is 0 bytes")
+  with open(path, "rb") as f, mmap.mmap(f.fileno(), 0,
+                                        access=mmap.ACCESS_READ) as mm:
+    if size < 8 or mm[4:8] != b"TFL3":
+      raise SystemExit(f"{path}: not a valid TFLite flatbuffer")
+    try:
+      model = schema.Model.GetRootAs(mm, 0)
+      n_subgraphs = model.SubgraphsLength()
+      n_sigs = model.SignatureDefsLength()
+    except Exception as exc:
+      raise SystemExit(f"{path}: unreadable TFLite flatbuffer: {exc}") from exc
+    if n_subgraphs == 0:
+      raise SystemExit(f"{path}: compiled model has no subgraphs")
+
+    if n_sigs > 0:
+      targets = []
+      for i in range(n_sigs):
+        sd = model.SignatureDefs(i)
+        key = sd.SignatureKey()
+        name = key.decode("utf-8") if isinstance(key, (bytes, bytearray)) else str(key)
+        targets.append((name, sd.SubgraphIndex()))
+    else:
+      targets = [(f"subgraph {i}", i) for i in range(n_subgraphs)]
+
+    for label, sgi in targets:
+      if sgi < 0 or sgi >= n_subgraphs:
+        raise SystemExit(f"{path}: {label} points to invalid subgraph {sgi}")
+      sg = model.Subgraphs(sgi)
+      n_ops = sg.OperatorsLength()
+      if n_ops != 1:
+        raise SystemExit(
+            f"{path}: {label} has {n_ops} operators, expected 1 DISPATCH_OP"
+        )
+      op = sg.Operators(0)
+      oc = model.OperatorCodes(op.OpcodeIndex())
+      custom = oc.CustomCode()
+      if isinstance(custom, (bytes, bytearray)):
+        custom = custom.decode("utf-8", errors="replace")
+      if custom != "DISPATCH_OP":
+        raise SystemExit(
+            f"{path}: {label} operator is {custom!r} (builtin"
+            f" {oc.BuiltinCode() or oc.DeprecatedBuiltinCode()}), expected"
+            " 'DISPATCH_OP'"
+        )
+
+
 def _fuse_fc_dequantize(src, dst):
   """Copies src to dst with each FULLY_CONNECTED reading its int8 weight.
 
@@ -529,63 +584,80 @@ def compile_model(args):
   src = args.export_dir / "model_quantized.tflite"
 
   if args.target == "tensor_g6":
-    from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
-    from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
-
     if sha256(args.options_file) != OPTIONS_SHA256:
       raise SystemExit(f"{args.options_file} is not {OPTIONS_FILE} of"
                        f" {OPTIONS_REPO} at {OPTIONS_REVISION}")
-    if args.spec.split_compile:
-      out_dir.mkdir(parents=True)
-      _compile_g6_per_signature(
-          src, out_dir / "model_compiled_Tensor_G6.tflite", args.options_file)
-      return
-    # 16-bit floats, which the model changes of lfm2_5_npu_extension.py keep
-    # in range, and the compiler options of Google's Gemma 3 1B G6 bundle.
-    result = aot_lib.aot_compile(
-        str(src), output_dir=out_dir,
-        target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
-        keep_going=False, google_tensor_truncation_type="half",
-        google_tensor_extra_options_path=str(args.options_file))
-    print(result.compilation_report(), flush=True)
-    (compiled,) = result.models
-    _offloaded_or_exit(compiled.partition_stats, "Tensor G6")
-    show(compiled.path)
-    return
 
-  import ai_edge_litert_sdk_qualcomm as sdk  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.core import aot_types  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.core import common  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.core.apply_plugin import ApplyPlugin  # pylint: disable=g-import-not-at-top
+  out_dir.parent.mkdir(parents=True, exist_ok=True)
+  tmp_dir = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.", dir=out_dir.parent))
+  try:
+    if args.target == "tensor_g6":
+      if args.spec.split_compile:
+        out = tmp_dir / "model_compiled_Tensor_G6.tflite"
+        _compile_g6_per_signature(src, out, args.options_file)
+        check_compiled_model(out)
+      else:
+        from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
+        from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
 
-  out_dir.mkdir(parents=True)
-  out = out_dir / "model_compiled_SM8850.tflite"
-  plugin = common.get_resource(
-      Path("vendors/qualcomm/compiler/libLiteRtCompilerPlugin_Qualcomm.so"))
-  with tempfile.TemporaryDirectory() as td:
-    fused = Path(td) / "model_fc_int8.tflite"
-    _fuse_fc_dequantize(src, fused)
-    out_model = aot_types.Model.create_from_path(out)
-    ApplyPlugin(experimental_capture_stderr=True)(
-        input_model=aot_types.Model.create_from_path(fused),
-        output_model=out_model, soc_manufacturer="Qualcomm",
-        soc_model="SM8850", libs=str(plugin.parent),
-        sdk_libs_path=str(sdk.path_to_sdk_libs()),
-        qualcomm_optimization_level="O3", qualcomm_log_level="off",
-        qualcomm_enable_weight_sharing="true", qualcomm_vtcm_size=4)
-  _offloaded_or_exit(out_model.partition_stats, "SM8850")
-  show(out)
+        # 16-bit floats, which the model changes of lfm2_5_npu_extension.py keep
+        # in range, and the compiler options of Google's Gemma 3 1B G6 bundle.
+        result = aot_lib.aot_compile(
+            str(src), output_dir=tmp_dir,
+            target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
+            keep_going=False, google_tensor_truncation_type="half",
+            google_tensor_extra_options_path=str(args.options_file))
+        print(result.compilation_report(), flush=True)
+        (compiled,) = result.models
+        _offloaded_or_exit(compiled.partition_stats, "Tensor G6")
+        check_compiled_model(Path(compiled.path))
+    else:
+      import ai_edge_litert_sdk_qualcomm as sdk  # pylint: disable=g-import-not-at-top
+      from ai_edge_litert.aot.core import aot_types  # pylint: disable=g-import-not-at-top
+      from ai_edge_litert.aot.core import common  # pylint: disable=g-import-not-at-top
+      from ai_edge_litert.aot.core.apply_plugin import ApplyPlugin  # pylint: disable=g-import-not-at-top
+
+      out = tmp_dir / "model_compiled_SM8850.tflite"
+      plugin = common.get_resource(
+          Path("vendors/qualcomm/compiler/libLiteRtCompilerPlugin_Qualcomm.so"))
+      with tempfile.TemporaryDirectory() as td:
+        fused = Path(td) / "model_fc_int8.tflite"
+        _fuse_fc_dequantize(src, fused)
+        out_model = aot_types.Model.create_from_path(out)
+        ApplyPlugin(experimental_capture_stderr=True)(
+            input_model=aot_types.Model.create_from_path(fused),
+            output_model=out_model, soc_manufacturer="Qualcomm",
+            soc_model="SM8850", libs=str(plugin.parent),
+            sdk_libs_path=str(sdk.path_to_sdk_libs()),
+            qualcomm_optimization_level="O3", qualcomm_log_level="off",
+            qualcomm_enable_weight_sharing="true", qualcomm_vtcm_size=4)
+      _offloaded_or_exit(out_model.partition_stats, "SM8850")
+      check_compiled_model(out)
+
+    tmp_dir.rename(out_dir)
+  except BaseException:
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    raise
+  show(*sorted(out_dir.glob("*.tflite")))
 
 
 def bundle(args):
   if args.target == "cpu":
     raise SystemExit("--target=cpu writes its bundle in the export stage")
+  compiled_files = sorted(args.compiled_dir.glob("*.tflite"))
+  if len(compiled_files) != 1:
+    raise SystemExit(
+        f"{args.compiled_dir}: expected 1 compiled .tflite, found"
+        f" {len(compiled_files)}"
+    )
+  (compiled,) = compiled_files
+  check_compiled_model(compiled)
+
   from litert_lm_builder import litertlm_builder  # pylint: disable=g-import-not-at-top
   from litert_lm_builder import litertlm_peek  # pylint: disable=g-import-not-at-top
   from litert_lm_builder.runtime.proto import llm_metadata_pb2  # pylint: disable=g-import-not-at-top
 
   ex = args.export_dir
-  (compiled,) = sorted(args.compiled_dir.glob("*.tflite"))
   kind = llm_metadata_pb2.LlmMetadata
   sources = [ex / "llm_metadata.pb", ex / "executor_metadata.pb",
              ex / "tokenizer.json", compiled, ex / "embedder_direct.tflite",
