@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -30,9 +31,11 @@
 #include "absl/status/statusor.h"
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_expected.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_session.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
+#include "omni/base/model_utils.h"
 #include "omni/multi_staged_session.h"
 #include "omni/omni_engine.h"
 #include "omni/omni_registry.h"
@@ -129,9 +132,9 @@ TEST(Cosmos3EdgeFactoryTest, ValidatesResourcesAndMissingGenerationSections) {
                                          lm::Backend::CPU, 1, shared_env),
               StatusIs(absl::StatusCode::kNotFound));
 
-  // Full bundle compiles vision_encoder, cosmos3_gen_dit, and
-  // cosmos3_vae_decoder regardless of initial `generate_image` flag so
-  // per-session overrides work in both directions.
+  // Full bundle skips compiling `cosmos3_gen_dit` and `cosmos3_vae_decoder`
+  // during Mode A (`generate_image = false`) so VLM sessions avoid extra
+  // compilation cost/memory, and compiles both when `generate_image = true`.
   Cosmos3EdgeTestBundleOptions full_opts;
   ASSERT_OK_AND_ASSIGN(
       std::string full_path,
@@ -145,8 +148,10 @@ TEST(Cosmos3EdgeFactoryTest, ValidatesResourcesAndMissingGenerationSections) {
     EXPECT_TRUE(full_res.HasCompiledModel("text_embedder"));
     EXPECT_TRUE(full_res.HasCompiledModel("vision_encoder"));
     EXPECT_TRUE(full_res.HasCompiledModel("llm_backbone"));
-    EXPECT_TRUE(full_res.HasCompiledModel(cosmos3_edge::kSectionGenDit));
-    EXPECT_TRUE(full_res.HasCompiledModel(cosmos3_edge::kSectionVaeDecoder));
+    EXPECT_EQ(full_res.HasCompiledModel(cosmos3_edge::kSectionGenDit),
+              gen_mode);
+    EXPECT_EQ(full_res.HasCompiledModel(cosmos3_edge::kSectionVaeDecoder),
+              gen_mode);
   }
 }
 
@@ -219,8 +224,16 @@ TEST(Cosmos3EdgeEngineTest,
                        OmniRegistry::Get().CreateSessionFactory(
                            "nvidia/Cosmos3-Edge", settings));
 
-  // 1. Active session lease blocks concurrent second session until destroyed.
+  // 1. Active session lease blocks concurrent second session until destroyed,
+  //    and Mode A VLM succeeds without compiling DiT or VAE sections.
   {
+    auto* any2any_factory = dynamic_cast<Any2AnySessionFactory*>(factory.get());
+    ASSERT_NE(any2any_factory, nullptr);
+    EXPECT_FALSE(any2any_factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionGenDit));
+    EXPECT_FALSE(any2any_factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionVaeDecoder));
+
     auto src1 = std::make_unique<PushInputSource>();
     PushInputSource* raw_src1 = src1.get();
     ASSERT_OK_AND_ASSIGN(auto session1, factory->Create(std::move(src1)));
@@ -249,6 +262,10 @@ TEST(Cosmos3EdgeEngineTest,
       }
     }
     EXPECT_THAT(turns, ElementsAre("Hello Hello", "Hello Hello"));
+    EXPECT_FALSE(any2any_factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionGenDit));
+    EXPECT_FALSE(any2any_factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionVaeDecoder));
   }
 
   // 2. Lease released: create a Mode B (`generate_image = true`) engine via
@@ -327,6 +344,10 @@ TEST(Cosmos3EdgeEngineTest,
                              "nvidia/Cosmos3-Edge", settings, &init_und_cfg));
     auto* factory = dynamic_cast<Any2AnySessionFactory*>(base_factory.get());
     ASSERT_NE(factory, nullptr);
+    EXPECT_FALSE(factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionGenDit));
+    EXPECT_FALSE(factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionVaeDecoder));
 
     lm::proto::Any2AnySessionConfig gen_override;
     gen_override.set_generate_image(true);
@@ -337,6 +358,10 @@ TEST(Cosmos3EdgeEngineTest,
     ASSERT_OK_AND_ASSIGN(std::unique_ptr<MultiStagedSession> session,
                          Any2AnySessionTest::CreateWithInputSource(
                              *factory, gen_override, std::move(src)));
+    EXPECT_TRUE(factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionGenDit));
+    EXPECT_TRUE(factory->model_resources()->HasCompiledModel(
+        cosmos3_edge::kSectionVaeDecoder));
     ASSERT_OK(raw_src->PushInput(TextInput{.text = "red fox"}));
     raw_src->Finish();
 
@@ -392,6 +417,51 @@ TEST(Cosmos3EdgeEngineTest,
     }
     EXPECT_THAT(turns, ElementsAre("Hello Hello"));
   }
+}
+
+TEST(Cosmos3EdgeModelConfigTest, DefaultsAndParsesGpuPrecision) {
+  Cosmos3EdgeModelConfig config;
+  EXPECT_FALSE(config.force_fp32_on_gpu);
+  EXPECT_EQ(config.gpu_precision, std::nullopt);
+  EXPECT_EQ(config.vision_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.llm_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.dit_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.vae_gpu_precision, std::nullopt);
+
+  const Cosmos3EdgeResolvedGpuPrecisions defaults =
+      ResolveCosmos3EdgeGpuPrecisionsForTesting(config);
+  EXPECT_EQ(defaults.vision, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(defaults.llm, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(defaults.dit, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(defaults.vae, GpuOptions::Precision::kFp16);
+
+  config.force_fp32_on_gpu = true;
+  const Cosmos3EdgeResolvedGpuPrecisions forced_fp32 =
+      ResolveCosmos3EdgeGpuPrecisionsForTesting(config);
+  EXPECT_EQ(forced_fp32.vision, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.llm, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.dit, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.vae, GpuOptions::Precision::kFp32);
+
+  config.gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  config.vae_gpu_precision = GpuOptions::Precision::kFp16;
+  const Cosmos3EdgeResolvedGpuPrecisions overridden =
+      ResolveCosmos3EdgeGpuPrecisionsForTesting(config);
+  EXPECT_EQ(overridden.vision, GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(overridden.llm, GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(overridden.dit, GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(overridden.vae, GpuOptions::Precision::kFp16);
+
+  ASSERT_OK_AND_ASSIGN(auto empty_prec, ParseGpuPrecision(""));
+  EXPECT_EQ(empty_prec, std::nullopt);
+  ASSERT_OK_AND_ASSIGN(auto fp16_prec, ParseGpuPrecision("fp16"));
+  EXPECT_EQ(fp16_prec, GpuOptions::Precision::kFp16);
+  ASSERT_OK_AND_ASSIGN(auto accum_prec, ParseGpuPrecision("fp16_32"));
+  EXPECT_EQ(accum_prec, GpuOptions::Precision::kFp16WithFp32Accum);
+  ASSERT_OK_AND_ASSIGN(auto fp32_prec, ParseGpuPrecision("fp32"));
+  EXPECT_EQ(fp32_prec, GpuOptions::Precision::kFp32);
+  EXPECT_THAT(ParseGpuPrecision("fp8"),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace

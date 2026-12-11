@@ -24,6 +24,7 @@
 #include "models/cosmos/cosmos3_edge/runner/cosmos3_edge_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -42,9 +43,26 @@
 #include "omni/omni_registry.h"
 #include "omni/omni_session.h"
 #include "runtime/components/model_resources.h"
+#include "runtime/executor/executor_settings_base.h"
 #include "runtime/proto/any2any_metadata.pb.h"
 #include "runtime/proto/any2any_model_type.pb.h"
 #include "runtime/proto/any2any_session_config.pb.h"
+
+ABSL_FLAG(std::string, cosmos3_edge_gpu_precision, "",
+          "Optional GPU precision override for all Cosmos3-Edge subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, cosmos3_edge_vision_gpu_precision, "",
+          "Optional GPU precision override for Cosmos3-Edge vision_encoder "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, cosmos3_edge_llm_gpu_precision, "",
+          "Optional GPU precision override for Cosmos3-Edge llm_backbone "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, cosmos3_edge_dit_gpu_precision, "",
+          "Optional GPU precision override for Cosmos3-Edge cosmos3_gen_dit "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, cosmos3_edge_vae_gpu_precision, "",
+          "Optional GPU precision override for Cosmos3-Edge "
+          "cosmos3_vae_decoder (fp16, fp16_32, fp32).");
 
 namespace litert::omni::any2any {
 namespace {
@@ -106,7 +124,25 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> CreateSessionFactory(
     resolved_metadata.metadata.add_supported_languages("en-US");
   }
   Cosmos3EdgeModelConfig config;
-  config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_cosmos3_edge_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.vision_gpu_precision,
+      ParseGpuPrecision(
+          absl::GetFlag(FLAGS_cosmos3_edge_vision_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.llm_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_cosmos3_edge_llm_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.dit_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_cosmos3_edge_dit_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.vae_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_cosmos3_edge_vae_gpu_precision)));
   if (resolved_metadata.metadata.has_system_prompt()) {
     config.system_prompt = resolved_metadata.metadata.system_prompt();
   }
@@ -119,18 +155,21 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> CreateSessionFactory(
 
   auto shared_env = std::make_shared<Environment>(std::move(env));
   const int num_threads = settings.num_threads > 0 ? settings.num_threads : 4;
-  ABSL_ASSIGN_OR_RETURN(ModelResources model_resources,
-                        CreateCosmos3EdgeResources(
-                            config, settings.model_path, settings.cache_dir,
-                            ToLmBackend(settings.backend), num_threads,
-                            std::move(shared_env), std::move(lm_resources)));
+  const lm::Backend lm_backend = ToLmBackend(settings.backend);
+  ABSL_ASSIGN_OR_RETURN(
+      ModelResources model_resources,
+      CreateCosmos3EdgeResources(config, settings.model_path,
+                                 settings.cache_dir, lm_backend, num_threads,
+                                 std::move(shared_env),
+                                 std::move(lm_resources)));
   auto resources = std::make_shared<ModelResources>(std::move(model_resources));
 
   LeasedAny2AnySessionOptions lease_options{
       .model_display_name = "Cosmos3-Edge",
   };
   LeasedAny2AnySessionFactory::ComponentBuilder component_builder =
-      [base_config = std::move(config)](
+      [base_config = std::move(config), model_path = settings.model_path,
+       cache_dir = settings.cache_dir, lm_backend, num_threads](
           const lm::proto::Any2AnySessionConfig& effective_config,
           std::unique_ptr<OmniSession::InputSource> absl_nonnull input_source,
           std::shared_ptr<ModelResources> absl_nonnull model_resources,
@@ -138,6 +177,11 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> CreateSessionFactory(
       -> absl::StatusOr<Stage<Output>* absl_nonnull> {
     Cosmos3EdgeModelConfig session_model_config = base_config;
     ApplySessionConfigToModelConfig(effective_config, session_model_config);
+    if (session_model_config.generate_image) {
+      ABSL_RETURN_IF_ERROR(EnsureCosmos3EdgeGenerationResources(
+          session_model_config, model_path, cache_dir, lm_backend, num_threads,
+          *model_resources));
+    }
     return CreateCosmos3EdgeComponents(session_model_config,
                                        std::move(input_source),
                                        std::move(model_resources), stages);

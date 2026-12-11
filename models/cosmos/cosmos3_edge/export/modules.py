@@ -605,7 +605,7 @@ class Cosmos3EdgeVisionEncoderLayer(nn.Module):
     x = x + self.self_attn.out_proj(attn_out)
 
     h2 = self.layer_norm2(x)
-    mlp_out = self.mlp.fc2(F.gelu(self.mlp.fc1(h2), approximate="tanh"))
+    mlp_out = self.mlp.fc2(F.gelu(self.mlp.fc1(h2), approximate="none"))
     return x + mlp_out
 
 
@@ -684,8 +684,16 @@ class Cosmos3EdgeVisionEncoder(nn.Module):
     self.projector = _VisionProjector(config)
 
   def forward(self, pixel_patches: torch.Tensor) -> dict[str, torch.Tensor]:
-    x = self.visual.embeddings.patch_embedding(pixel_patches)
-    x = x + self.resized_pos_embed
+    g = self.config.vision_grid_size
+    d = self.config.vision_hidden_size
+    # Keep both operands 4D `[1, g, g, d]` around the positional-embedding add
+    # so TFLite's `FULLY_CONNECTED(keep_num_dims=false)` cannot collapse the
+    # runtime input to 2D `[g*g, d]` against a 3D constant `[1, g*g, d]`.
+    x = self.visual.embeddings.patch_embedding(pixel_patches).reshape(
+        1, g, g, d
+    )
+    x = x + self.resized_pos_embed.reshape(1, g, g, d)
+    x = x.reshape(1, g * g, d)
     for layer in self.visual.encoder.layers:
       x = layer(x)
     x = self.visual.post_layernorm(x)
@@ -1021,9 +1029,7 @@ class Cosmos3EdgeGenAttention(nn.Module):
         .reshape(1, num_gen, self.num_kv_heads, self.head_dim)
         .transpose(1, 2)
     )
-    q, k = layers.apply_rotary_pos_emb(
-        q, k, cos_gen, sin_gen, unsqueeze_dim=1
-    )
+    q, k = layers.apply_rotary_pos_emb(q, k, cos_gen, sin_gen, unsqueeze_dim=1)
 
     all_k = torch.cat((k_und_layer, k), dim=2)
     all_v = torch.cat((v_und_layer, v), dim=2)
@@ -1140,18 +1146,39 @@ class WanRmsNorm2d(nn.Module):
 
   def __init__(self, channels: int):
     super().__init__()
-    self.scale = channels**0.5
     self.gamma = nn.Parameter(torch.ones(1, channels, 1, 1))
 
   def forward(self, x: torch.Tensor) -> torch.Tensor:
-    norm = torch.sqrt(torch.clamp(x.pow(2).sum(dim=1, keepdim=True), min=1e-24))
-    return (x / norm) * (self.scale * self.gamma)
+    return (
+        x
+        * torch.rsqrt(torch.clamp(x.pow(2).mean(dim=1, keepdim=True), min=1e-5))
+        * self.gamma
+    )
+
+
+def _repeat_channels(x: torch.Tensor, repeats: int) -> torch.Tensor:
+  if repeats == 1:
+    return x
+  b, c, h, w = x.shape
+  x_4d = x.reshape(b * c, 1, h, w)
+  return torch.cat([x_4d] * repeats, dim=1).reshape(b, c * repeats, h, w)
+
+
+def _pixel_shuffle_4d(y: torch.Tensor, factor_s: int) -> torch.Tensor:
+  """Rank-<=4 pixel shuffle avoiding `H * W` flattening in transpose dims."""
+  b, c_all, h, w = y.shape
+  out_c = c_all // (factor_s * factor_s)
+  return (
+      y.reshape(b * out_c * factor_s, factor_s, h, w)
+      .permute(0, 2, 3, 1)
+      .reshape(b * out_c, factor_s, h, w * factor_s)
+      .permute(0, 2, 1, 3)
+      .reshape(b, out_c, h * factor_s, w * factor_s)
+  )
 
 
 class WanDupUp2d(nn.Module):
   """Bit-exact `T=1, first_chunk=True` 2D reduction of `DupUp3D`."""
-
-  gather_idx: torch.Tensor
 
   def __init__(
       self,
@@ -1161,6 +1188,9 @@ class WanDupUp2d(nn.Module):
       factor_s: int = 2,
   ):
     super().__init__()
+    self.in_channels = in_channels
+    self.out_channels = out_channels
+    self.factor_t = factor_t
     self.factor_s = factor_s
     factor = factor_t * factor_s * factor_s
     if (out_channels * factor) % in_channels != 0:
@@ -1168,20 +1198,38 @@ class WanDupUp2d(nn.Module):
           f"out_channels * factor ({out_channels * factor}) must be divisible"
           f" by in_channels ({in_channels})."
       )
-    repeats = (out_channels * factor) // in_channels
-    t_sel = factor_t - 1
-    indices: list[int] = []
-    for o in range(out_channels):
-      base = o * factor + t_sel * factor_s * factor_s
-      for s in range(factor_s * factor_s):
-        indices.append((base + s) // repeats)
-    self.register_buffer(
-        "gather_idx", torch.tensor(indices, dtype=torch.int32), persistent=False
-    )
+    self.repeats = (out_channels * factor) // in_channels
 
   def forward(self, x: torch.Tensor) -> torch.Tensor:
-    y = torch.index_select(x, 1, self.gather_idx)
-    return F.pixel_shuffle(y, self.factor_s)
+    b, _, h, w = x.shape
+    fs2 = self.factor_s * self.factor_s
+    if self.in_channels == self.out_channels:
+      # `repeats == factor_t * fs2`, so selecting `t = factor_t - 1` repeats
+      # every channel `fs2` times across `(factor_s, factor_s)`, which is
+      # bit-exact identical to nearest-neighbor spatial upsampling and avoids
+      # large `Batch * Width` transpose dispatches on WebGPU.
+      return F.interpolate(x, scale_factor=float(self.factor_s), mode="nearest")
+    if self.factor_t == 1 and self.repeats == self.factor_s:
+      # Each group of `factor_s` input channels alternates vertically across
+      # `factor_s` rows while sharing `factor_s` horizontal repetition.
+      x_w = F.interpolate(
+          x, scale_factor=(1.0, float(self.factor_s)), mode="nearest"
+      )
+      return (
+          x_w.reshape(
+              b * self.out_channels, self.factor_s, h, w * self.factor_s
+          )
+          .permute(0, 2, 1, 3)
+          .reshape(b, self.out_channels, h * self.factor_s, w * self.factor_s)
+      )
+    if self.factor_t == 1:
+      y = _repeat_channels(x, self.repeats)
+    else:
+      x_rep = _repeat_channels(x, self.repeats)
+      y = x_rep.reshape(b * self.out_channels, self.factor_t, fs2, h * w)[
+          :, self.factor_t - 1, :, :
+      ].reshape(b, self.out_channels * fs2, h, w)
+    return _pixel_shuffle_4d(y, self.factor_s)
 
 
 class WanResidualBlock2d(nn.Module):
@@ -1221,8 +1269,10 @@ class WanAttentionBlock2d(nn.Module):
     b, c, h, w = x.shape
     qkv = self.to_qkv(self.norm(x)).reshape(b, 3 * c, h * w).transpose(1, 2)
     q, k, v = qkv.chunk(3, dim=-1)
-    scale = c**-0.5
-    attn = torch.softmax(torch.matmul(q, k.transpose(-2, -1)) * scale, dim=-1)
+    half_scale = float(c) ** -0.25
+    q = q * half_scale
+    k = k * half_scale
+    attn = torch.softmax(torch.matmul(q, k.transpose(-2, -1)), dim=-1)
     out = torch.matmul(attn, v).transpose(1, 2).reshape(b, c, h, w)
     return self.proj(out) + identity
 
@@ -1335,8 +1385,6 @@ class _WanDecoderBody2d(nn.Module):
 class Cosmos3EdgeWanVaeDecoder2D(nn.Module):
   """Mathematically exact `T=1` 2D-collapsed `AutoencoderKLWan` decoder."""
 
-  unpatchify_idx: torch.Tensor
-
   def __init__(self, config: Cosmos3EdgeConfig):
     super().__init__()
     self.config = config
@@ -1344,22 +1392,6 @@ class Cosmos3EdgeWanVaeDecoder2D(nn.Module):
         config.latent_channels, config.latent_channels, kernel_size=1
     )
     self.decoder = _WanDecoderBody2d(config)
-
-    # Exact rank-<=4 `unpatchify(patch_size)`:
-    # Upstream permutes `[B, C, p_w, p_h, H, W] -> [B, C, H, p_h, W, p_w]`.
-    # Swapping `(p_w, p_h)` before `F.pixel_shuffle` matches it bit-for-bit.
-    p = config.vae_patch_size
-    rgb_c = config.vae_out_channels // (p * p)
-    unpatch_idx: list[int] = []
-    for c in range(rgb_c):
-      for ph in range(p):
-        for pw in range(p):
-          unpatch_idx.append(c * p * p + pw * p + ph)
-    self.register_buffer(
-        "unpatchify_idx",
-        torch.tensor(unpatch_idx, dtype=torch.int32),
-        persistent=False,
-    )
 
   def forward(self, latents: torch.Tensor) -> dict[str, torch.Tensor]:
     """Decodes denormalized `[1, 48, H/16, W/16]` -> RGB `[1, 3, H, W]`."""
@@ -1371,9 +1403,19 @@ class Cosmos3EdgeWanVaeDecoder2D(nn.Module):
     for up_block in self.decoder.up_blocks:
       x = up_block(x)
     x = self.decoder.conv_out(F.silu(self.decoder.norm_out(x)))
-    if self.config.vae_patch_size > 1:
-      x = torch.index_select(x, 1, self.unpatchify_idx)
-      x = F.pixel_shuffle(x, self.config.vae_patch_size)
+    p = self.config.vae_patch_size
+    if p > 1:
+      # Exact rank-<=4 `unpatchify(patch_size)` without `H * W` flattening:
+      # Upstream permutes `[B, C, p_w, p_h, H, W] -> [B, C, H, p_h, W, p_w]`.
+      b, c_all, h, w = x.shape
+      rgb_c = c_all // (p * p)
+      x = (
+          x.reshape(b * rgb_c * p, p, h, w)
+          .permute(0, 2, 1, 3)
+          .reshape(b * rgb_c, p, h * p, w)
+          .permute(0, 2, 3, 1)
+          .reshape(b, rgb_c, h * p, w * p)
+      )
     return {"image": torch.clamp(x, min=-1.0, max=1.0)}
 
 

@@ -20,6 +20,7 @@ import os
 import tempfile
 
 from absl.testing import absltest
+import litert_torch
 from litert_torch import converter_v2
 from litert_torch.generative.export_hf import export as export_script
 from litert_torch.generative.export_hf.core import export_utils
@@ -38,6 +39,89 @@ from models.cosmos.cosmos3_edge.export import modules
 from models.cosmos.cosmos3_edge.export import test_fixtures
 from models.cosmos.cosmos3_edge.runner import cosmos3_edge_pb2
 from ai_edge_litert.compiled_model import CompiledModel
+from ai_edge_litert import schema_py_generated as schema_fb
+
+_BINARY_ELEMENTWISE_OPS = frozenset({
+    schema_fb.BuiltinOperator.ADD,
+    schema_fb.BuiltinOperator.SUB,
+    schema_fb.BuiltinOperator.MUL,
+    schema_fb.BuiltinOperator.DIV,
+})
+
+
+def _assert_no_binary_const_rank_mismatch(tflite_path: str) -> None:
+  """Asserts no binary op with 1 const input has rank mismatch or 2D const."""
+  with open(tflite_path, "rb") as f:
+    model = schema_fb.Model.GetRootAsModel(f.read(), 0)
+  opcodes = [
+      max(
+          (oc := model.OperatorCodes(i)).BuiltinCode(),
+          oc.DeprecatedBuiltinCode(),
+      )
+      for i in range(model.OperatorCodesLength())
+  ]
+  for sg_idx in range(model.SubgraphsLength()):
+    sg = model.Subgraphs(sg_idx)
+    for op_idx in range(sg.OperatorsLength()):
+      op = sg.Operators(op_idx)
+      code = opcodes[op.OpcodeIndex()]
+      if code not in _BINARY_ELEMENTWISE_OPS or op.InputsLength() != 2:
+        continue
+      in0_idx, in1_idx = op.Inputs(0), op.Inputs(1)
+      if in0_idx < 0 or in1_idx < 0 or op.OutputsLength() < 1:
+        continue
+      t0, t1 = sg.Tensors(in0_idx), sg.Tensors(in1_idx)
+      out_t = sg.Tensors(op.Outputs(0))
+
+      def _is_const(t) -> bool:
+        b = t.Buffer()
+        return (
+            0 < b < model.BuffersLength() and model.Buffers(b).DataLength() > 0
+        )
+
+      c0, c1 = _is_const(t0), _is_const(t1)
+      if c0 == c1:
+        continue
+      const_t, rt_t = (t0, t1) if c0 else (t1, t0)
+      rt_shape = [rt_t.Shape(k) for k in range(rt_t.ShapeLength())]
+      const_shape = [const_t.Shape(k) for k in range(const_t.ShapeLength())]
+      out_shape = [out_t.Shape(k) for k in range(out_t.ShapeLength())]
+      if len(rt_shape) != len(out_shape):
+        raise AssertionError(
+            f"Binary op code={code} in subgraph[{sg_idx}] op[{op_idx}] of"
+            f" {tflite_path} has runtime input shape {rt_shape} != output"
+            f" rank {out_shape} with constant input {const_shape}."
+        )
+      if len(const_shape) == 2 and const_shape[0] > 1:
+        raise AssertionError(
+            f"Binary op code={code} in subgraph[{sg_idx}] op[{op_idx}] of"
+            f" {tflite_path} has 2D non-unit constant shape {const_shape}"
+            f" with runtime input {rt_shape}."
+        )
+
+
+def _assert_webgpu_dispatch_limits(
+    tflite_path: str, max_batch_times_width: int = 65535
+) -> None:
+  """Asserts 4D tensors fit WebGPU `maxComputeWorkgroupsPerDimension`."""
+  with open(tflite_path, "rb") as f:
+    model = schema_fb.Model.GetRootAsModel(f.read(), 0)
+  for sg_idx in range(model.SubgraphsLength()):
+    sg = model.Subgraphs(sg_idx)
+    for op_idx in range(sg.OperatorsLength()):
+      op = sg.Operators(op_idx)
+      for out_i in range(op.OutputsLength()):
+        t_idx = op.Outputs(out_i)
+        if t_idx < 0:
+          continue
+        t = sg.Tensors(t_idx)
+        shape = [t.Shape(k) for k in range(t.ShapeLength())]
+        if len(shape) == 4 and shape[0] * shape[2] > max_batch_times_width:
+          raise AssertionError(
+              f"Subgraph[{sg_idx}] op[{op_idx}] output tensor {t_idx} in"
+              f" {tflite_path} has 4D shape {shape} with Batch*Width ="
+              f" {shape[0] * shape[2]} > {max_batch_times_width}."
+          )
 
 
 def _ref_wan_causal_conv3d(
@@ -188,6 +272,72 @@ class Cosmos3EdgeExportTest(absltest.TestCase):
       out_2d = mod_2d(z_2d)["image"]
       out_3d = _ref_wan_vae_decode_3d(z_2d.unsqueeze(2), cfg, vae_sd)
     np.testing.assert_allclose(out_2d.numpy(), out_3d.numpy(), atol=1e-5)
+
+  def test_wan_dup_up_and_unpatchify_rank4_bit_exact(self):
+    """Verifies rank-<=4 `WanDupUp2d` and unpatchify match `index_select`."""
+    torch.manual_seed(13)
+    for in_c, out_c, factor_t, factor_s in (
+        (16, 16, 2, 2),
+        (16, 16, 1, 2),
+        (16, 8, 1, 2),
+        (16, 8, 2, 2),
+        (8, 16, 2, 2),
+        (16, 4, 1, 2),
+    ):
+      x = torch.randn(1, in_c, 4, 5, dtype=torch.float32)
+      dup_up = modules.WanDupUp2d(in_c, out_c, factor_t, factor_s).eval()
+      factor = factor_t * factor_s * factor_s
+      repeats = (out_c * factor) // in_c
+      t_sel = factor_t - 1
+      gather_list: list[int] = []
+      for o in range(out_c):
+        base = o * factor + t_sel * factor_s * factor_s
+        for s in range(factor_s * factor_s):
+          gather_list.append((base + s) // repeats)
+      gather_idx = torch.tensor(gather_list, dtype=torch.int32)
+      ref = F.pixel_shuffle(torch.index_select(x, 1, gather_idx), factor_s)
+      with torch.no_grad():
+        got = dup_up(x)
+      self.assertTrue(
+          torch.equal(got, ref),
+          msg=f"Mismatch for {(in_c, out_c, factor_t, factor_s)}",
+      )
+
+    # Verify 4D unpatchify bit-exact parity against original `unpatchify_idx`.
+    p = 2
+    rgb_c = 3
+    x_out = torch.randn(1, rgb_c * p * p, 6, 7, dtype=torch.float32)
+    unpatch_list: list[int] = []
+    for c in range(rgb_c):
+      for ph in range(p):
+        for pw in range(p):
+          unpatch_list.append(c * p * p + pw * p + ph)
+    unpatch_idx = torch.tensor(unpatch_list, dtype=torch.int32)
+    ref_unpatch = F.pixel_shuffle(torch.index_select(x_out, 1, unpatch_idx), p)
+    b, _, h, w = x_out.shape
+    got_unpatch = (
+        x_out.reshape(b * rgb_c * p, p, h, w)
+        .permute(0, 2, 1, 3)
+        .reshape(b * rgb_c, p, h * p, w)
+        .permute(0, 2, 3, 1)
+        .reshape(b, rgb_c, h * p, w * p)
+    )
+    self.assertTrue(torch.equal(got_unpatch, ref_unpatch))
+
+  def test_wan_dup_up_production_shapes_webgpu_dispatch_limit(self):
+    """Verifies production WanDupUp2d shapes stay within WebGPU B*W <= 65535."""
+    with tempfile.TemporaryDirectory() as tmp:
+      for idx, (in_c, out_c, factor_t, h, w) in enumerate((
+          (1024, 1024, 2, 16, 16),
+          (1024, 1024, 2, 32, 32),
+          (1024, 512, 1, 64, 64),
+      )):
+        mod = modules.WanDupUp2d(in_c, out_c, factor_t, factor_s=2).eval()
+        sample = torch.zeros(1, in_c, h, w, dtype=torch.float32)
+        out_path = os.path.join(tmp, f"dup_up_{idx}.tflite")
+        litert_torch.convert(mod, (sample,)).export(out_path)
+        omni_testing.assert_gpu_compatible_tflite(out_path, max_rank=4)
+        _assert_webgpu_dispatch_limits(out_path, max_batch_times_width=65535)
 
   def test_static_prefix_mot_matches_joint_mot_reference(self):
     """Verifies factored static-prefix MoT matches joint attention."""
@@ -413,6 +563,12 @@ class Cosmos3EdgeExportTest(absltest.TestCase):
       )
       self.assertTrue(artifacts["cosmos3_gen_dit"].endswith(".bin"))
       self.assertTrue(artifacts["cosmos3_vae_decoder"].endswith(".bin"))
+
+      # 0. Audit WebGPU op/rank compatibility across all 5 exported subgraphs.
+      for path in artifacts.values():
+        omni_testing.assert_gpu_compatible_tflite(path, max_rank=4)
+        _assert_no_binary_const_rank_mismatch(path)
+        _assert_webgpu_dispatch_limits(path)
 
       # 1. Text embedder parity.
       emb_pt = modules.Cosmos3EdgeTextEmbedder(
@@ -679,6 +835,9 @@ class Cosmos3EdgeExportTest(absltest.TestCase):
       )
       for path in artifacts.values():
         self.assertGreater(os.path.getsize(path), 0)
+        omni_testing.assert_gpu_compatible_tflite(path, max_rank=4)
+        _assert_no_binary_const_rank_mismatch(path)
+        _assert_webgpu_dispatch_limits(path)
 
   def test_single_file_vision_encoder_prefix_loads_in_v1_fallback(self):
     """Verifies single-file `vision_encoder.model.visual.*` keys load in V1."""
