@@ -114,10 +114,10 @@ python verify_lfm2_5.py compare --slug lfm2_5_230m --work out_230m --replies rep
 | `build_llm_metadata`: the template's conditions that keep the thought of the latest assistant turn dropped, so every earlier turn renders without it | LiteRT-LM renders the history again at each turn and needs the new render to extend the old one |
 | `build_llm_metadata`: a `parse_content` macro in the older templates (350M-Base, 1.2B-Base, 1.2B-JP, 1.2B-JP-202606) that turn non-string content into JSON | LiteRT-LM passes message content as a list of parts; the macro renders it as the same string |
 | Each RMSNorm as plain operators on x / max\|x\| | In 16-bit floats the squares of small activations underflow to 0; the NPU compilers also need no `odml.rms_norm` composite |
-| `lm_head` with its weight times 8 and the final norm's weight over 8; each MLP's `w1` and `w3` times 4 and its `ffn_norm` over 4 | The NPU sums an int8 fully connected layer in 16-bit floats before its per-row scale, and these layers come closest to 65,504. The logits are the same |
-| The single-token convolution as one product with the 3 stacked taps and a `tfl.sum` that keeps the reduced axis | Pixel 11's on-device compiler fails on litert-torch's tap-by-tap form over one-row slices of the state; `Tensor.sum` loses the kept axis in conversion |
+| `lm_head` with its weight times 8 and the final norm's weight over 8; each MLP's `w1` and `w3` times 4 and its `ffn_norm` over 4 | Power-of-two weight rescaling keeps fp16 intermediates well within 16-bit float range while leaving the float32 logits unchanged |
+| The single-token convolution as one product with the 3 stacked taps and a `tfl.sum` that keeps the reduced axis | Replaces per-tap slicing with a single stacked product and preserves the reduced axis in conversion |
 | The prefill convolution through litert-torch's `short_conv` composite, with the real slots read from the mask's diagonal | Padding slots of a short prefill call stay out of the conv state |
-| Prefill attention in blocks of 26 queries, and `rotate_half` as a matmul with a signed permutation | The blocks Pixel 11's on-device compiler takes for LFM3-1.7B's attention against 2,048 + 128 keys; it rejects the half-width slices of a head |
+| Prefill attention in blocks of 26 queries, and `rotate_half` as a matmul with a signed permutation | Tiles prefill attention into 26-query blocks for static KV+prefill lowering and expresses `rotate_half` without half-head slicing |
 
 ### The 2.6B models on Tensor G6
 
