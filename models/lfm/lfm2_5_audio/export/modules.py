@@ -278,14 +278,17 @@ class RelPositionMultiHeadAttention(nn.Module):
     n_batch_pos = pos_emb.size(0)
     p = self.linear_pos(pos_emb).view(n_batch_pos, -1, self.h, self.d_k)
 
-    q_with_bias_u = (q + self.pos_bias_u).transpose(1, 2)
-    q_with_bias_v = (q + self.pos_bias_v).transpose(1, 2)
+    inv_sqrt_s = self.d_k**-0.25
+    q_with_bias_u = ((q + self.pos_bias_u) * inv_sqrt_s).transpose(1, 2)
+    q_with_bias_v = ((q + self.pos_bias_v) * inv_sqrt_s).transpose(1, 2)
 
-    matrix_ac = torch.matmul(q_with_bias_u, k.transpose(-2, -1))
-    matrix_bd = torch.matmul(q_with_bias_v, p.permute(0, 2, 3, 1))
+    matrix_ac = torch.matmul(q_with_bias_u, (k * inv_sqrt_s).transpose(-2, -1))
+    matrix_bd = torch.matmul(
+        q_with_bias_v, (p * inv_sqrt_s).permute(0, 2, 3, 1)
+    )
     matrix_bd = self._rel_shift(matrix_bd)[:, :, :, : matrix_ac.size(-1)]
 
-    scores = (matrix_ac + matrix_bd) / self.s_d_k
+    scores = matrix_ac + matrix_bd
     if att_valid_mask is not None:
       scores = torch.where(
           att_valid_mask, scores, torch.full_like(scores, -10000.0)
@@ -1311,7 +1314,7 @@ class DetokLfm2Model(nn.Module):
     attn_mask = torch.where(
         valid,
         torch.zeros((seqlen, seqlen), dtype=dtype, device=device),
-        torch.full((seqlen, seqlen), -1e9, dtype=dtype, device=device),
+        torch.full((seqlen, seqlen), -1e4, dtype=dtype, device=device),
     ).view(1, 1, seqlen, seqlen)
 
     hidden_states = inputs_embeds
@@ -1374,7 +1377,7 @@ class ISTFT(nn.Module):
       valid_stft_mask: torch.Tensor | None = None,
   ) -> torch.Tensor:
     # log_mag, phase: [B, n_fft // 2 + 1, T_frames]
-    mag = torch.exp(log_mag)
+    mag = torch.exp(torch.clamp(log_mag, max=10.0))
     real = mag * torch.cos(phase)
     imag = mag * torch.sin(phase)
     if valid_stft_mask is not None:
@@ -1412,7 +1415,7 @@ class ISTFT(nn.Module):
         stride=self.hop_length,
         padding=self.pad,
     )
-    y = y / torch.clamp(envelope, min=1e-11)
+    y = y / torch.clamp(envelope, min=1e-4)
     return y.squeeze(1)
 
 

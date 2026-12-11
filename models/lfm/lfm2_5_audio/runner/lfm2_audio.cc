@@ -23,6 +23,7 @@
 #include "models/lfm/lfm2_5_audio/runner/lfm2_audio_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -45,6 +46,22 @@
 #include "runtime/proto/any2any_metadata.pb.h"
 #include "runtime/proto/any2any_model_type.pb.h"
 #include "runtime/proto/any2any_session_config.pb.h"
+
+ABSL_FLAG(std::string, lfm2_audio_gpu_precision, "",
+          "Optional GPU precision override for all LFM2.5-Audio subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, lfm2_audio_encoder_gpu_precision, "",
+          "Optional GPU precision override for LFM2.5-Audio audio_encoder "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, lfm2_audio_llm_gpu_precision, "",
+          "Optional GPU precision override for LFM2.5-Audio llm_backbone "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, lfm2_audio_tts_gpu_precision, "",
+          "Optional GPU precision override for LFM2.5-Audio TTS subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, lfm2_audio_vocoder_gpu_precision, "",
+          "Optional GPU precision override for LFM2.5-Audio audio_vocoder "
+          "(fp16, fp16_32, fp32).");
 
 namespace litert::omni::any2any {
 namespace {
@@ -194,7 +211,24 @@ absl::StatusOr<std::unique_ptr<OmniSessionFactory>> GetLfm2AudioSessionFactory(
   }
 
   Lfm2AudioModelConfig config;
-  config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_lfm2_audio_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.audio_encoder_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_lfm2_audio_encoder_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.llm_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_lfm2_audio_llm_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.tts_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_lfm2_audio_tts_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.vocoder_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_lfm2_audio_vocoder_gpu_precision)));
   PopulateLfm2AudioConfigFromProto(resolved.metadata, resolved.custom, config);
   if (session_config != nullptr) {
     lm::proto::Any2AnySessionConfig init_session_cfg;

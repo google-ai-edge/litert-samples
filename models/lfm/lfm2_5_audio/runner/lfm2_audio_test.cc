@@ -19,6 +19,7 @@
 #include <iterator>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -51,6 +52,8 @@
 #include "litert/cc/litert_layout.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
+#include "litert/cc/options/litert_gpu_options.h"
+#include "omni/any2any/any2any_resources.h"
 #include "omni/any2any/any2any_session.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_lm_runner.h"
@@ -1757,6 +1760,60 @@ TEST(Lfm2AudioFactoryTest,
     EXPECT_TRUE(resources.HasCompiledModel("text_embedder"));
     EXPECT_THAT(resources.GetLmRunner("llm_backbone"), IsOk());
   }
+}
+
+TEST(Lfm2AudioFactoryTest, DefaultsAudioVocoderToCpuAndParsesGpuPrecision) {
+  Lfm2AudioModelConfig default_cfg;
+  EXPECT_FALSE(default_cfg.force_fp32_on_gpu);
+  const Any2AnyResourceOptions default_opts =
+      BuildLfm2AudioResourceOptionsForTesting(default_cfg);
+  EXPECT_EQ(default_opts.vocoder_backend, lm::Backend::CPU);
+  EXPECT_FALSE(default_opts.force_fp32_on_gpu);
+  EXPECT_EQ(default_opts.audio_gpu_precision, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(default_opts.llm_gpu_precision, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(default_opts.tts_gpu_precision, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(default_opts.vocoder_gpu_precision, GpuOptions::Precision::kFp16);
+
+  const Lfm2AudioResolvedGpuPrecisions defaults =
+      ResolveLfm2AudioGpuPrecisionsForTesting(default_cfg);
+  EXPECT_EQ(defaults.audio_encoder, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(defaults.llm, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(defaults.tts, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(defaults.vocoder, GpuOptions::Precision::kFp16);
+
+  Lfm2AudioModelConfig override_cfg;
+  override_cfg.vocoder_backend = lm::Backend::GPU;
+  override_cfg.force_fp32_on_gpu = true;
+  const Any2AnyResourceOptions override_opts =
+      BuildLfm2AudioResourceOptionsForTesting(override_cfg);
+  EXPECT_EQ(override_opts.vocoder_backend, lm::Backend::GPU);
+  EXPECT_TRUE(override_opts.force_fp32_on_gpu);
+  const Lfm2AudioResolvedGpuPrecisions forced_fp32 =
+      ResolveLfm2AudioGpuPrecisionsForTesting(override_cfg);
+  EXPECT_EQ(forced_fp32.audio_encoder, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.llm, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.tts, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.vocoder, GpuOptions::Precision::kFp32);
+
+  override_cfg.gpu_precision = GpuOptions::Precision::kFp16;
+  override_cfg.tts_gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  const Lfm2AudioResolvedGpuPrecisions overridden =
+      ResolveLfm2AudioGpuPrecisionsForTesting(override_cfg);
+  EXPECT_EQ(overridden.audio_encoder, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(overridden.llm, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(overridden.tts, GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(overridden.vocoder, GpuOptions::Precision::kFp16);
+
+  ASSERT_OK_AND_ASSIGN(auto empty_prec, ParseGpuPrecision(""));
+  EXPECT_EQ(empty_prec, std::nullopt);
+  ASSERT_OK_AND_ASSIGN(auto fp16_prec, ParseGpuPrecision("fp16"));
+  EXPECT_EQ(fp16_prec, GpuOptions::Precision::kFp16);
+  ASSERT_OK_AND_ASSIGN(auto accum_prec, ParseGpuPrecision("fp16_32"));
+  EXPECT_EQ(accum_prec, GpuOptions::Precision::kFp16WithFp32Accum);
+  ASSERT_OK_AND_ASSIGN(auto fp32_prec, ParseGpuPrecision("fp32"));
+  EXPECT_EQ(fp32_prec, GpuOptions::Precision::kFp32);
+  EXPECT_THAT(ParseGpuPrecision("unknown"),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace
