@@ -116,6 +116,18 @@ class Lfm3VlG6ExtensionTest(ext_testing.ModelExtensionTestMixin,
                             lfm3_g6_extension.Lfm3LiteRTShortConv)
     self.assertIs(language_model.embedding_norm, norm)
 
+  def test_model_type_uses_generic_model_for_tool_calling(self):
+    model_type = lfm3_vl_g6_extension.Lfm3VlG6Extension().get_llm_model_type_proto(
+        None, None)
+    self.assertEqual(model_type.WhichOneof('model_type'), 'generic_model')
+    gm = model_type.generic_model
+    self.assertTrue(gm.image_enabled)
+    self.assertEqual(gm.delimiter_regex, '(<image_soft_token>)')
+    self.assertEqual(gm.image_token_regex, '<image_soft_token>')
+    self.assertEqual(gm.image_tensor_height, _SIZE)
+    self.assertEqual(gm.image_tensor_width, _SIZE)
+    self.assertFalse(gm.add_image_end)
+
 
 class BuildLfm3VlG6Test(absltest.TestCase):
 

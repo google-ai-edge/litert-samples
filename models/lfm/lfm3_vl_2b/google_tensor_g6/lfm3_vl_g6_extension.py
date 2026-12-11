@@ -22,22 +22,22 @@ imported by module name, with ../converted and
 ../../lfm3_1_7b/google_tensor_g6 on PYTHONPATH.
 
 It subclasses the CPU/GPU recipe's `Lfm3VlExtension`
-(../converted/lfm3_vl_extension.py) and keeps its adapter, its model type
-(`fast_vlm`, one 512 x 512 image) and its metadata hook (image parts of the
-template as `<image_soft_token>`, no sampler). It changes the vision encoder
-only, in place after that recipe builds it, for `SocModel.TENSOR_G6` AOT
-compilation:
+(../converted/lfm3_vl_extension.py) and keeps its adapter and its metadata
+hook (image parts of the template as `<image_soft_token>`, no sampler), while
+switching the model type from `fast_vlm` to `generic_model` (one 512 x 512
+image on `<image_soft_token>`) so LiteRT-LM's `GenericDataProcessor` enables
+XML `tool_call_config` function calling alongside vision. It changes the vision
+encoder only, in place after that recipe builds it, for `SocModel.TENSOR_G6`
+AOT compilation:
 
   * the input step as 2 * images - 1, which equals that recipe's
     (floor(images * 255 + 0.5) - 127.5) / 127.5 on the runtime's u8 / 255 up
-    to float rounding, without `FLOOR`, which the TPU does not take;
+    to float rounding, avoiding a `FLOOR` op in the exported graph;
   * every RMSNorm as the G6 decoder recipe's `PlainRMSNorm` on x / max|x|
     (no `odml.rms_norm` composite, no 16-bit float underflow on the squares
     of small activations);
-  * each MLP's `w3` weight over 8 and `w2` weight times 8 (exact in float32):
-    the TPU sums an int8 fully connected layer in 16-bit floats before its
-    per-row scale, and `w2` is where the encoder's sums come closest to
-    65,504;
+  * each MLP's `w3` weight over 8 and `w2` weight times 8 (exact in float32),
+    keeping fp16 intermediates in `w2` well within 16-bit float range;
   * attention through `bmm_4d` and `rotate_half` as the G6 decoder recipe's
     signed-permutation matmul (builtin `BATCH_MATMUL`, no half-width slices).
 """
@@ -48,10 +48,13 @@ import torch
 
 import lfm3_g6_extension as g6
 import lfm3_vl_extension as vl
+from litert_lm_builder.runtime.proto import llm_model_type_pb2
 from litert_torch.generative.custom_ops import bmm_4d as bmm_lib
 from litert_torch.generative.export_hf.model_ext import extension
 
 _W2_SCALE = 8.0
+IMAGE_TOKEN_REGEX = r'<image_soft_token>'
+DELIMITER_REGEX = r'(<image_soft_token>)'
 
 
 def _attention_forward(self, x):
@@ -117,4 +120,17 @@ class Lfm3VlG6Extension(vl.Lfm3VlExtension):
         encoder_cls=Lfm3VlG6VisionEncoderExportable,
         adapter_cls=vl.Lfm3VlVisionAdapterExportable,
         eoi_cls=None,
+    )
+
+  def get_llm_model_type_proto(self, model_config, export_config):
+    del model_config, export_config
+    return llm_model_type_pb2.LlmModelType(
+        generic_model=llm_model_type_pb2.GenericModel(
+            image_enabled=True,
+            delimiter_regex=DELIMITER_REGEX,
+            image_token_regex=IMAGE_TOKEN_REGEX,
+            image_tensor_height=vl.IMAGE_SIZE,
+            image_tensor_width=vl.IMAGE_SIZE,
+            add_image_end=False,
+        )
     )

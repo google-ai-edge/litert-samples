@@ -3,10 +3,10 @@
 Scripts that build [LiquidAI/LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B) (revision `2c4698d3`) into one `.litertlm` bundle for the NPU of Google Tensor G6 (`SocModel.TENSOR_G6`), run by [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM)'s NPU executor, with text and one image in and text out. They put together two recipes and add only the vision encoder's changes for the TPU:
 
 - the text decoder, its export settings and its compile come from the LFM3-1.7B Tensor G6 recipe, [`../../lfm3_1_7b/google_tensor_g6/`](../../lfm3_1_7b/google_tensor_g6/): int8 weights, prefill calls of 128 tokens, a 2,048-token cache with ring caches of 256 in the 5 sliding-window layers, compiled with 16-bit float activations;
-- the vision encoder, the adapter, the model type and the template's image part come from the CPU/GPU recipe, [`../converted/`](../converted/): one 512 x 512 image of 256 tokens, model type `fast_vlm`;
+- the vision encoder, the adapter and the template's image part come from the CPU/GPU recipe, [`../converted/`](../converted/): one 512 x 512 image of 256 tokens; the model type is `generic_model` (splitting on `<image_soft_token>`) so LiteRT-LM's `GenericDataProcessor` supports XML `tool_call_config` function calling alongside vision;
 - this folder changes that vision encoder so that the TPU compiles it ([below](#what-the-extension-changes-and-why)); it gets int8 weights and is compiled with bfloat16 activations. The adapter runs on the CPU with its weights in 16-bit floats.
 
-The bundle runs on stock LiteRT-LM. For `fast_vlm`, LiteRT-LM's vision executor runs the encoder on the image tensor and hands the adapter the encoder's whole output (`EncodeImageTensor` in `runtime/executor/vision_litert_compiled_model_executor.cc`), so the adapter sees all 1,024 patches and gives 256 tokens.
+The bundle runs on stock LiteRT-LM. LiteRT-LM's vision executor runs the encoder on the image tensor and hands the adapter the encoder's whole output (`EncodeImageTensor` in `runtime/executor/vision_litert_compiled_model_executor.cc`), so the adapter sees all 1,024 patches and gives 256 tokens.
 
 The recipe is scripts only: no compiled model and no file of the Tensor SDK. You compile with your own Tensor SDK access and check your bundle against the CPU ([below](#check-a-bundle-on-a-compatible-tensor-g6-device)).
 
@@ -90,9 +90,9 @@ python verify_lfm3_vl_2b_g6.py compare --work out_vl_g6 --replies replies
 
 | Change | Why |
 |---|---|
-| The input step as 2 x images - 1 instead of `floor(images * 255 + 0.5)`, then (u8 - 127.5) / 127.5 | The TPU does not take `FLOOR`. On LiteRT-LM's u8 / 255 both give the same values up to float rounding |
+| The input step as 2 x images - 1 instead of `floor(images * 255 + 0.5)`, then (u8 - 127.5) / 127.5 | Avoids a `FLOOR` op in the exported graph; on LiteRT-LM's u8 / 255 both give the same values up to float rounding |
 | Each RMSNorm as the decoder recipe's plain operators on x / max\|x\| | In 16-bit floats the squares of small activations underflow to 0; no `odml.rms_norm` composite |
-| Each MLP's `w3` weight over 8 and its `w2` weight times 8 | The TPU sums an int8 fully connected layer in 16-bit floats before its per-row scale, and `w2` is where the encoder's sums come closest to 65,504. The float32 result is the same |
+| Each MLP's `w3` weight over 8 and its `w2` weight times 8 | Power-of-two weight rescaling keeps fp16 intermediates well within 16-bit float range; the float32 result is the same |
 | Attention through `bmm_4d`, and `rotate_half` as the decoder recipe's matmul with a signed permutation | Builtin `BATCH_MATMUL`, no half-width slices of each head |
 | The vision encoder compiled with `google_tensor_truncation_type="bfloat16"` | bfloat16 keeps float32's exponent range for the encoder's activations |
 
