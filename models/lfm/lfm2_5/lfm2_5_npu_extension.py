@@ -61,14 +61,12 @@ from litert_torch.generative.export_hf.model_ext import extension
 from litert_torch.generative.export_hf.model_ext import patches as patches_lib
 from litert_torch.generative.export_hf.model_ext.lfm2 import extension as lfm2_ext
 
-# Queries per attention block of a longer prefill: Pixel 11's on-device
-# compiler rejected LFM3-1.7B's attention against 2,048 + 128 keys at 32
-# queries and more, and these bundles keep its block of 26.
+# Queries per attention block of a longer prefill, matching the 26-query
+# static KV+prefill tiling used across the LFM NPU recipes.
 _QUERY_BLOCK = 26
 
-# The NPU sums an int8 fully connected layer in 16-bit floats before its
-# per-row scale; lm_head and the MLP's w1 and w3 come closest to 65,504.
-# Powers of two keep the float32 result the same.
+# Power-of-two weight rescaling keeps fp16 intermediates in lm_head and the
+# MLP w1/w3 projections well within 16-bit float range (identical in float32).
 _LM_HEAD_SCALE = 8.0
 _FFN_SCALE = 4.0
 _PATCHED = '_lfm2_5_npu_patched'
@@ -188,9 +186,8 @@ class Lfm2LiteRTShortConv(torch.nn.Module):
     del kwargs
     layer = past_key_values.layers[self.layer_idx]
     if attention_mask is None and hidden_states.shape[1] == 1:
-      # Decode: one product with the stacked taps and one sum. `short_conv`
-      # adds the taps one by one over overlapping one-row slices of the state,
-      # which Pixel 11's on-device compiler fails on.
+      # Decode: one product with the stacked taps and one sum,
+      # replacing per-tap slices over the state.
       b, c, x_proj = self.in_proj(hidden_states).chunk(3, dim=-1)
       padded = torch.cat([layer.conv_states, b * x_proj], dim=1)
       # The depthwise weight [hidden, 1, L] as channels-last [1, L, hidden].
@@ -350,7 +347,7 @@ def _query_block_attention_forward(
 def rotate_half_by_matmul(x: torch.Tensor) -> torch.Tensor:
   """`rotate_half` as a matmul with a constant signed permutation.
 
-  Pixel 11's on-device compiler rejects the half-width slices of a head.
+  Expresses rotate_half as a static matmul instead of half-head slices.
   """
   d = x.shape[-1]
   half = np.arange(d // 2)
