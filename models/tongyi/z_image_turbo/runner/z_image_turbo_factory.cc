@@ -33,6 +33,7 @@
 #include "absl/types/span.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_cache.h"
@@ -153,7 +154,27 @@ absl::StatusOr<bool> TryCompileAndRegisterMainBlockShard(
   return true;
 }
 
+ZImageTurboResolvedGpuPrecisions ResolveZImageTurboGpuPrecisions(
+    const ZImageTurboModelConfig& config) {
+  return {
+      .text_encoder = ResolveGpuPrecision(
+          config.text_encoder_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp16),
+      .dit = ResolveGpuPrecision(config.dit_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp32),
+      .vae = ResolveGpuPrecision(config.vae_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp32),
+  };
+}
+
 }  // namespace
+
+ZImageTurboResolvedGpuPrecisions ResolveZImageTurboGpuPrecisionsForTesting(
+    const ZImageTurboModelConfig& config) {
+  return ResolveZImageTurboGpuPrecisions(config);
+}
 
 absl::StatusOr<ModelResources> CreateZImageTurboResources(
     const ZImageTurboModelConfig& config, absl::string_view model_folder,
@@ -189,24 +210,38 @@ absl::StatusOr<ModelResources> CreateZImageTurboResources(
   std::shared_ptr<lm::ModelResources> container =
       resources.GetLmModelResources();
 
-  const ModelOptions options = MakeModelOptions(
-      model_folder, cache_dir.empty() ? kNoCacheDir : cache_dir, backend,
-      num_threads > 0 ? num_threads : 4, /*force_fp32_on_gpu=*/true);
+  const ZImageTurboResolvedGpuPrecisions precisions =
+      ResolveZImageTurboGpuPrecisions(config);
+
+  const absl::string_view effective_cache =
+      cache_dir.empty() ? kNoCacheDir : cache_dir;
+  const int effective_threads = num_threads > 0 ? num_threads : 4;
+  const ModelOptions text_enc_options = MakeModelOptions(
+      model_folder, effective_cache, backend, effective_threads,
+      /*force_fp32_on_gpu=*/false, precisions.text_encoder);
+  const ModelOptions dit_options = MakeModelOptions(
+      model_folder, effective_cache, backend, effective_threads,
+      /*force_fp32_on_gpu=*/false, precisions.dit);
+  const ModelOptions vae_options = MakeModelOptions(
+      model_folder, effective_cache, backend, effective_threads,
+      /*force_fp32_on_gpu=*/false, precisions.vae);
 
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteOrFile(
-      env_ref, options, container, Text2ImageMetadata::TF_LITE_TEXT_ENCODER,
-      kTextEncModel, config.text_encoder_file, resources));
+      env_ref, text_enc_options, container,
+      Text2ImageMetadata::TF_LITE_TEXT_ENCODER, kTextEncModel,
+      config.text_encoder_file, resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
-      env_ref, options, container, z_image_turbo::kCapEmbedderSectionName,
+      env_ref, dit_options, container, z_image_turbo::kCapEmbedderSectionName,
       kCapEmbModel, config.cap_embedder_file, resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
-      env_ref, options, container, z_image_turbo::kContextRefinerSectionName,
-      kContextRefModel, config.context_refiner_file, resources));
+      env_ref, dit_options, container,
+      z_image_turbo::kContextRefinerSectionName, kContextRefModel,
+      config.context_refiner_file, resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
-      env_ref, options, container, z_image_turbo::kXEmbedderSectionName,
+      env_ref, dit_options, container, z_image_turbo::kXEmbedderSectionName,
       kXEmbModel, config.x_embedder_file, resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinaryOrFile(
-      env_ref, options, container, z_image_turbo::kNoiseRefinerSectionName,
+      env_ref, dit_options, container, z_image_turbo::kNoiseRefinerSectionName,
       kNoiseRefModel, config.noise_refiner_file, resources));
 
   size_t loaded_main_blocks = 0;
@@ -215,7 +250,7 @@ absl::StatusOr<ModelResources> CreateZImageTurboResources(
     ABSL_ASSIGN_OR_RETURN(
         const bool loaded,
         TryCompileAndRegisterMainBlockShard(
-            env_ref, options, container, i, kMainBlockModels[i],
+            env_ref, dit_options, container, i, kMainBlockModels[i],
             config.main_block_files[i], resources));
     if (!loaded) {
       break;
@@ -229,12 +264,13 @@ absl::StatusOr<ModelResources> CreateZImageTurboResources(
   }
 
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteOrFile(
-      env_ref, options, container,
+      env_ref, dit_options, container,
       Text2ImageMetadata::TF_LITE_DIFFUSION_TRANSFORMER_FINAL, kFinalModel,
       config.final_layer_file, resources));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteOrFile(
-      env_ref, options, container, Text2ImageMetadata::TF_LITE_IMAGE_DECODER,
-      kVaeDecModel, config.vae_decoder_file, resources));
+      env_ref, vae_options, container,
+      Text2ImageMetadata::TF_LITE_IMAGE_DECODER, kVaeDecModel,
+      config.vae_decoder_file, resources));
 
   return resources;
 }

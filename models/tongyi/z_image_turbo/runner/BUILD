@@ -43,6 +43,7 @@ cc_library(
     deps = [
         ":z_image_turbo_cc_proto",
         "@com_google_absl//absl/strings:string_view",
+        "@litert_archive//litert/cc/options:litert_gpu_options",
     ],
 )
 
@@ -89,6 +90,7 @@ cc_library(
         "@com_google_absl//absl/types:span",
         "@litert_archive//litert/cc:litert_compiled_model",
         "@litert_archive//litert/cc:litert_environment",
+        "@litert_archive//litert/cc/options:litert_gpu_options",
         "@litert_lm//omni/base:io_types",
         "@litert_lm//omni/base:litert_runner",
         "@litert_lm//omni/base:model_cache",
@@ -117,6 +119,7 @@ cc_library(
         ":z_image_turbo_model_config",
         "@com_google_absl//absl/algorithm:container",
         "@com_google_absl//absl/base:nullability",
+        "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:status_macros",
@@ -243,6 +246,7 @@ cc_test(
         "@litert_archive//litert/cc:litert_environment_options",
         "@litert_archive//litert/cc:litert_macros",
         "@litert_archive//litert/cc:litert_tensor_buffer",
+        "@litert_archive//litert/cc/options:litert_gpu_options",
         "@litert_lm//omni:omni_engine",
         "@litert_lm//omni:omni_registry",
         "@litert_lm//omni:omni_session",
@@ -250,6 +254,7 @@ cc_test(
         "@litert_lm//omni/base:litert_runner",
         "@litert_lm//omni/base:model_cache",
         "@litert_lm//omni/base:model_resources",
+        "@litert_lm//omni/base:model_utils",
         "@litert_lm//omni/base:stage",
         "@litert_lm//omni/testing:test_bundle_utils",
         "@litert_lm//omni/text2image:io_types",

@@ -49,6 +49,7 @@ from ai_edge_litert import schema_py_generated as schema_fb
 _FORBIDDEN_GPU_OPS: tuple[int, ...] = (
     schema_fb.BuiltinOperator.BROADCAST_TO,
     schema_fb.BuiltinOperator.GATHER_ND,
+    schema_fb.BuiltinOperator.SELECT_V2,
     schema_fb.BuiltinOperator.COMPLEX_ABS,
     schema_fb.BuiltinOperator.REAL,
     schema_fb.BuiltinOperator.IMAG,

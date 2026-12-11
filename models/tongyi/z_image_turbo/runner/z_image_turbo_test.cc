@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -37,10 +38,12 @@
 #include "litert/cc/litert_environment_options.h"
 #include "litert/cc/litert_macros.h"
 #include "litert/cc/litert_tensor_buffer.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_cache.h"
 #include "omni/base/model_resources.h"
+#include "omni/base/model_utils.h"
 #include "omni/base/stage.h"
 #include "omni/omni_engine.h"
 #include "omni/omni_registry.h"
@@ -544,6 +547,47 @@ TEST(ZImageTurboEngineTest, EnforcesSingleActiveSessionLease) {
       std::unique_ptr<OmniSession> second_session,
       engine->CreateSession(std::make_unique<PushInputSource>()));
   EXPECT_NE(second_session, nullptr);
+}
+
+TEST(ZImageTurboFactoryTest, DefaultsAndParsesGpuPrecision) {
+  ZImageTurboModelConfig config;
+  EXPECT_FALSE(config.force_fp32_on_gpu);
+  EXPECT_EQ(config.gpu_precision, std::nullopt);
+  EXPECT_EQ(config.text_encoder_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.dit_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.vae_gpu_precision, std::nullopt);
+
+  const ZImageTurboResolvedGpuPrecisions defaults =
+      ResolveZImageTurboGpuPrecisionsForTesting(config);
+  EXPECT_EQ(defaults.text_encoder, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(defaults.dit, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(defaults.vae, GpuOptions::Precision::kFp32);
+
+  config.force_fp32_on_gpu = true;
+  const ZImageTurboResolvedGpuPrecisions forced_fp32 =
+      ResolveZImageTurboGpuPrecisionsForTesting(config);
+  EXPECT_EQ(forced_fp32.text_encoder, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.dit, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.vae, GpuOptions::Precision::kFp32);
+
+  config.gpu_precision = GpuOptions::Precision::kFp16;
+  config.dit_gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  const ZImageTurboResolvedGpuPrecisions overridden =
+      ResolveZImageTurboGpuPrecisionsForTesting(config);
+  EXPECT_EQ(overridden.text_encoder, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(overridden.dit, GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(overridden.vae, GpuOptions::Precision::kFp16);
+
+  ASSERT_OK_AND_ASSIGN(auto empty_prec, ParseGpuPrecision(""));
+  EXPECT_EQ(empty_prec, std::nullopt);
+  ASSERT_OK_AND_ASSIGN(auto fp16_prec, ParseGpuPrecision("fp16"));
+  EXPECT_EQ(fp16_prec, GpuOptions::Precision::kFp16);
+  ASSERT_OK_AND_ASSIGN(auto accum_prec, ParseGpuPrecision("fp16_32"));
+  EXPECT_EQ(accum_prec, GpuOptions::Precision::kFp16WithFp32Accum);
+  ASSERT_OK_AND_ASSIGN(auto fp32_prec, ParseGpuPrecision("fp32"));
+  EXPECT_EQ(fp32_prec, GpuOptions::Precision::kFp32);
+  EXPECT_THAT(ParseGpuPrecision("int8"),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace

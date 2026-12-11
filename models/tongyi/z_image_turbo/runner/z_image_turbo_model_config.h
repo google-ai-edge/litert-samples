@@ -17,11 +17,13 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "models/tongyi/z_image_turbo/runner/z_image_turbo.pb.h"
 #include "absl/strings/string_view.h"
+#include "litert/cc/options/litert_gpu_options.h"
 
 namespace litert::omni::text2image {
 namespace z_image_turbo {
@@ -130,6 +132,14 @@ struct ZImageTurboModelConfig {
   };
   std::string final_layer_file = "zc_final.tflite";
   std::string vae_decoder_file = "zvae.tflite";
+
+  // If true, forces FP32 precision on GPU unless overridden per subgraph.
+  bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> text_encoder_gpu_precision;
+  std::optional<GpuOptions::Precision> dit_gpu_precision;
+  std::optional<GpuOptions::Precision> vae_gpu_precision;
 
   // Returns spatial latent size (`img_size / 8`).
   int LatentSize() const;

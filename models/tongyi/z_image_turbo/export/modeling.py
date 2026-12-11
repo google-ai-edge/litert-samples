@@ -164,7 +164,7 @@ class ZImageAttention(nn.Module):
     key_norm = cos[:, :, :, :2].abs().sum(dim=-1, keepdim=True) + sin[
         :, :, :, :2
     ].abs().sum(dim=-1, keepdim=True)
-    attn_bias = torch.where(key_norm > 0, 0.0, -1e4).permute(0, 2, 3, 1)
+    attn_bias = ((key_norm <= 0).to(q.dtype) * (-1e4)).permute(0, 2, 3, 1)
     out = (
         layers.sdpa_rank4(q, k, v, attention_mask=attn_bias)
         .transpose(1, 2)
@@ -398,8 +398,8 @@ class ZImageTransformer2DModel(nn.Module):
     elif cap_pad_mask.ndim == 2:
       cap_pad_mask = cap_pad_mask.unsqueeze(-1)
     cap_emb = self.cap_embedder(cap_feats)
-    pad_tok = self.cap_pad_token.view(1, 1, -1).expand_as(cap_emb)
-    return torch.where(cap_pad_mask, pad_tok, cap_emb)
+    mask = cap_pad_mask.to(cap_emb.dtype)
+    return cap_emb * (1.0 - mask) + self.cap_pad_token.view(1, 1, -1) * mask
 
   def embed_x(
       self,
@@ -413,8 +413,8 @@ class ZImageTransformer2DModel(nn.Module):
     if x_pad_mask is not None:
       if x_pad_mask.ndim == 2:
         x_pad_mask = x_pad_mask.unsqueeze(-1)
-      pad_tok = self.x_pad_token.view(1, 1, -1).expand_as(x_emb)
-      x_emb = torch.where(x_pad_mask, pad_tok, x_emb)
+      mask = x_pad_mask.to(x_emb.dtype)
+      x_emb = x_emb * (1.0 - mask) + self.x_pad_token.view(1, 1, -1) * mask
     adaln_input = self.t_embedder(t * self.t_scale)
     return x_emb, adaln_input
 
