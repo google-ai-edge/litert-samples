@@ -105,7 +105,7 @@ The decoder, its metadata and its template are the text recipe's ([what it chang
 |---|---|
 | The projector's 2 x 2 merge of neighboring patches (`pixel_unshuffle`) at the end of the vision encoder: `images` [1, 1024, 768] to `features` [1, 256, 4 D]; the adapter is the projector's two layers on those 256 rows | Stock LiteRT-LM copies 256 rows of the encoder's row width into the adapter (see the top of this page) |
 | Each LayerNorm as plain operators on d = x - mean(x) over max\|d\| | The squares of d leave the range of 16-bit floats; the composite-free form also compiles for both NPUs |
-| The patch embedding, `q_proj`, `k_proj`, `v_proj`, `fc1`, `fc2` and the projector's two layers with their weights times 4, 4, 4, 4, 32, 32, 4 and 8, and the norm or activation in front of each over the same power of two | The NPU sums an int8 fully connected layer in 16-bit floats before its per-row scale; the float32 result is the same |
+| The patch embedding, `q_proj`, `k_proj`, `v_proj`, `fc1`, `fc2` and the projector's two layers with their weights times 4, 4, 4, 4, 32, 32, 4 and 8, and the norm or activation in front of each over the same power of two | Power-of-two weight rescaling keeps fp16 intermediates well within 16-bit float range; the float32 result is the same |
 | The positional embedding resized to 32 x 32 patches ahead of time; attention through `bmm_4d`, with 1 / sqrt(head_dim) in `q_proj` | Only builtin operators: no `RESIZE_BILINEAR` of a constant, no composite |
 | `LlmModelType.lfm2`: `<\|image_start\|>` and `<\|image_end\|>`, 16 x 16 patches, at most 1,024, pooling 2, one 512 x 512 image tensor, mean and std 0.5 | LiteRT-LM's image preprocessing and image tokens for LFM2-VL |
 

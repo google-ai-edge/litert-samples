@@ -29,8 +29,8 @@ extension for the SigLIP2 vision encoder and the projector:
   * Every LayerNorm as plain operators on x - mean(x) over its max |.|, so no
     square leaves the range of 16-bit floats.
   * Power-of-two weight scales, moved into the norm or activation in front,
-    that keep the 16-bit sums of the int8 fully connected layers further from
-    65,504; the float32 result is the same.
+    that keep fp16 intermediates well within 16-bit float range; the float32
+    result is the same.
   * The positional embedding resized for 32 x 32 patches ahead of time, and
     attention through `bmm_4d` with the 1 / sqrt(head_dim) in `q_proj`: only
     builtin operators, so the NPU compilers take the whole encoder.
