@@ -125,39 +125,28 @@ def embedder(args):
     text.show(ex / f"{name}_fp16.tflite")
 
 
-def compile_encoder(args, source, out, **options):
-  """aot_compile for TENSOR_G6 of one encoder; stops unless every op is on
-  the TPU."""
-  from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
-
-  result = aot_lib.aot_compile(
-      str(args.export_dir / source), output_dir=args.work / out,
-      target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
-      keep_going=False, **options)
-  print(result.compilation_report(), flush=True)
-  (compiled,) = result.models
-  partial = [s for s in compiled.partition_stats.subgraph_stats
-             if s.num_ops_offloaded != s.num_total_ops]
-  if partial:
-    raise SystemExit(f"not every op of {source} runs on the TPU: {partial}")
-  text.show(compiled.path)
-
-
 def compile_model(args):
-  for out in ("compiled_vision_encoder", "compiled_audio_encoder"):
-    if (args.work / out).exists():
-      raise SystemExit(f"{args.work / out} exists; remove it to compile again")
-  text.compile_model(args)
   # bfloat16 keeps float32's exponent range for the encoders' activations; the
   # option file goes with the vision encoder, as in the LFM3-VL-2B G6 recipe,
   # not with the audio encoder, as in the LFM3-Audio-2B G6 recipe.
-  compile_encoder(args, "vision_encoder_quantized.tflite",
-                  "compiled_vision_encoder",
-                  google_tensor_truncation_type="bfloat16",
-                  google_tensor_extra_options_path=str(args.options_file))
-  compile_encoder(args, "audio_encoder.tflite", "compiled_audio_encoder",
-                  google_tensor_truncation_type="bfloat16")
+  text.compile_all(args.work, [
+      text.decoder_compile_job(args),
+      (
+          args.export_dir / "vision_encoder_quantized.tflite",
+          args.work / "compiled_vision_encoder",
+          "vision_encoder_quantized.tflite",
+          {
+              "google_tensor_truncation_type": "bfloat16",
+              "google_tensor_extra_options_path": str(args.options_file),
+          },
+      ),
+      (
+          args.export_dir / "audio_encoder.tflite",
+          args.work / "compiled_audio_encoder",
+          "audio_encoder.tflite",
+          {"google_tensor_truncation_type": "bfloat16"},
+      ),
+  ])
 
 
 def bundle(args):

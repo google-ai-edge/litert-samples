@@ -23,9 +23,14 @@ tower, a 4-layer speech encoder and a 4-layer LFM3 decoder, 64 wide.
 """
 
 import functools
+from pathlib import Path
 import re
+import sys
+import types
+from unittest import mock
 
 from absl.testing import absltest
+from ai_edge_litert import schema_py_generated as schema
 from huggingface_hub import snapshot_download
 import numpy as np
 from PIL import Image
@@ -35,10 +40,12 @@ import transformers
 from litert_torch.generative.export_hf.core import exportable_module_config
 from litert_torch.generative.export_hf.model_ext import extension
 from litert_torch.generative.export_hf.model_ext import testing as ext_testing
+import build_lfm3_1_7b_g6 as build_text
 import build_lfm3_omni_2b_g6 as build
 import lfm3_audio_extension as audio_ext
 import lfm3_audio_g6_extension as audio_g6
 import lfm3_g6_extension
+import lfm3_g6_extension_test as g6_test
 import lfm3_omni_g6_extension as omni
 import lfm3_vl_extension as vl
 import lfm3_vl_g6_extension as vl_g6
@@ -216,6 +223,144 @@ class Lfm3OmniG6ExtensionTest(ext_testing.ModelExtensionTestMixin,
                    '<|vision_start|><image_soft_token><|vision_end|>'
                    '<|vision_start|><|audio|><|vision_end|>'),
         ['<image_soft_token>', '<|audio|>'])
+
+
+class BuildLfm3OmniG6Test(absltest.TestCase):
+
+  def _make_work(self):
+    work = Path(self.create_tempdir().full_path)
+    export_dir = work / 'export'
+    export_dir.mkdir()
+    for name in ('model_quantized.tflite', 'vision_encoder_quantized.tflite',
+                 'audio_encoder.tflite'):
+      (export_dir / name).write_bytes(b'src')
+    options_file = work / build_text.OPTIONS_FILE
+    options_file.write_bytes(b'opts')
+    return types.SimpleNamespace(
+        work=work, export_dir=export_dir, options_file=options_file)
+
+  def test_partial_audio_after_vision_success_leaves_no_output_dirs(self):
+    args = self._make_work()
+
+    def fake_compile(src, output_dir, **kwargs):
+      del kwargs
+      out_path = Path(output_dir) / (Path(src).stem + '_compiled.tflite')
+      if 'audio_encoder' in src:
+        g6_test._write_tflite_ops(out_path, [  # pylint: disable=protected-access
+            ('encode', [
+                (schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP'),
+                (schema.BuiltinOperator.ADD, None),
+            ]),
+        ])
+        return g6_test._fake_compile_result(out_path, 9, 10)  # pylint: disable=protected-access
+      sigs = (
+          [('vision_encoder', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])]
+          if 'vision_encoder' in src
+          else [('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+                ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])]
+      )
+      g6_test._write_tflite_ops(out_path, sigs)  # pylint: disable=protected-access
+      return g6_test._fake_compile_result(out_path, 10, 10)  # pylint: disable=protected-access
+
+    with (
+        mock.patch.object(
+            build_text, 'sha256', return_value=build_text.OPTIONS_SHA256),
+        mock.patch.dict(
+            sys.modules, g6_test._fake_aot_modules(fake_compile)),  # pylint: disable=protected-access
+    ):
+      with self.assertRaisesRegex(SystemExit, 'audio_encoder.tflite'):
+        build.compile_model(args)
+
+    for d in ('compiled', 'compiled_vision_encoder', 'compiled_audio_encoder'):
+      self.assertFalse((args.work / d).exists(), d)
+    leftovers = [p for p in args.work.iterdir() if p.name.startswith('.compiled')]
+    self.assertEqual(leftovers, [])
+
+  def test_compile_model_renames_all_three_on_success(self):
+    args = self._make_work()
+
+    def fake_compile(src, output_dir, **kwargs):
+      del kwargs
+      out_path = Path(output_dir) / (Path(src).stem + '_compiled.tflite')
+      if 'vision_encoder' in src:
+        sigs = [('vision_encoder', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])]
+      elif 'audio_encoder' in src:
+        sigs = [('encode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])]
+      else:
+        sigs = [('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+                ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])]
+      g6_test._write_tflite_ops(out_path, sigs)  # pylint: disable=protected-access
+      return g6_test._fake_compile_result(out_path, 10, 10)  # pylint: disable=protected-access
+
+    with (
+        mock.patch.object(
+            build_text, 'sha256', return_value=build_text.OPTIONS_SHA256),
+        mock.patch.dict(
+            sys.modules, g6_test._fake_aot_modules(fake_compile)),  # pylint: disable=protected-access
+    ):
+      build.compile_model(args)
+
+    for d, fname in (
+        ('compiled', 'model_quantized_compiled.tflite'),
+        ('compiled_vision_encoder', 'vision_encoder_quantized_compiled.tflite'),
+        ('compiled_audio_encoder', 'audio_encoder_compiled.tflite'),
+    ):
+      self.assertTrue((args.work / d / fname).is_file(), d)
+
+  def test_bundle_refuses_partial_audio_encoder(self):
+    args = self._make_work()
+    for d in ('compiled', 'compiled_vision_encoder', 'compiled_audio_encoder'):
+      (args.work / d).mkdir()
+    g6_test._write_tflite_ops(  # pylint: disable=protected-access
+        args.work / 'compiled' / 'dec.tflite',
+        [('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+         ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])],
+    )
+    g6_test._write_tflite_ops(  # pylint: disable=protected-access
+        args.work / 'compiled_vision_encoder' / 'vis.tflite',
+        [('vision_encoder', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])],
+    )
+    g6_test._write_tflite_ops(  # pylint: disable=protected-access
+        args.work / 'compiled_audio_encoder' / 'aud.tflite',
+        [('encode', [
+            (schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP'),
+            (schema.BuiltinOperator.ADD, None),
+        ])],
+    )
+    for name in ('embedder_direct.tflite', 'vision_adapter_fp16.tflite',
+                 'audio_adapter_fp16.tflite', 'auxiliary.tflite'):
+      (args.export_dir / name).write_bytes(b'ok')
+
+    kind = types.SimpleNamespace(
+        TF_LITE_PREFILL_DECODE=1,
+        TF_LITE_VISION_ENCODER=2,
+        TF_LITE_AUDIO_ENCODER_HW=3,
+        TF_LITE_EMBEDDER=4,
+        TF_LITE_VISION_ADAPTER=5,
+        TF_LITE_AUDIO_ADAPTER=6,
+        TF_LITE_AUX=7,
+    )
+    fake_builder_cls = mock.MagicMock()
+    fake_mods = {
+        'litert_lm_builder': types.SimpleNamespace(
+            litertlm_builder=types.SimpleNamespace(
+                LitertLmFileBuilder=fake_builder_cls),
+            litertlm_peek=types.SimpleNamespace(),
+            runtime=types.SimpleNamespace(
+                proto=types.SimpleNamespace(
+                    llm_metadata_pb2=types.SimpleNamespace(LlmMetadata=kind))),
+        ),
+        'litert_lm_builder.runtime': types.SimpleNamespace(),
+        'litert_lm_builder.runtime.proto': types.SimpleNamespace(
+            llm_metadata_pb2=types.SimpleNamespace(LlmMetadata=kind)),
+        'litert_lm_builder.runtime.proto.llm_metadata_pb2': types.SimpleNamespace(
+            LlmMetadata=kind),
+    }
+    with mock.patch.dict(sys.modules, fake_mods):
+      with self.assertRaisesRegex(SystemExit, 'DISPATCH_OP'):
+        build.bundle(args)
+    fake_builder_cls.assert_not_called()
+    self.assertFalse((args.work / build.BUNDLE).exists())
 
 
 if __name__ == '__main__':
