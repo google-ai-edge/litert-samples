@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "litert/cc/options/litert_gpu_options.h"
 
 namespace litert::omni::any2any {
 namespace cosmos3_edge {
@@ -67,9 +69,10 @@ inline constexpr int kVisionEndTokenId = 21;
 // `Cosmos3EdgeEmbeddingSegment::token_ids` and `Cosmos3EdgeFrontendChunk`.
 inline constexpr int kImageEmbedSentinelTokenId = -100;
 
-// Additive attention mask fill value safe in both FP16 GPU (`> -65504`) and
-// FP32 CPU (`exp(-45824) == 0`).
-inline constexpr float kMaskedAttentionLogit = -45824.0f;
+// Additive attention mask fill value safe in both FP16 GPU (leaves margin
+// below `-65504` when summed with negative scores) and FP32 CPU
+// (`exp(-1e4) == 0`).
+inline constexpr float kMaskedAttentionLogit = -1e4f;
 
 // Default `nvidia/Cosmos3-Edge` understanding / MoT hyperparameters.
 inline constexpr int kDefaultHiddenSize = 2048;
@@ -229,7 +232,14 @@ struct Cosmos3EdgeModelConfig {
   int top_k = 50;
   uint64_t seed = 42;
 
+  // If true, forces FP32 precision on GPU unless overridden per subgraph.
   bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> vision_gpu_precision;
+  std::optional<GpuOptions::Precision> llm_gpu_precision;
+  std::optional<GpuOptions::Precision> dit_gpu_precision;
+  std::optional<GpuOptions::Precision> vae_gpu_precision;
 
   // Derived helper dimensions.
   int vision_grid_size() const { return vision_image_size / vision_patch_size; }

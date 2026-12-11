@@ -34,6 +34,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_resources.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
@@ -62,18 +63,6 @@ absl::Status CompileAndRegisterSection(
                                           resource_key, options, required));
   if (compiled == nullptr) return absl::OkStatus();
   return resources.AddCompiledModel(resource_key, std::move(compiled));
-}
-
-absl::Status TryCompileGenericBinarySection(
-    Environment& env, const std::shared_ptr<lm::ModelResources>& lm_resources,
-    absl::string_view section_name, const ModelOptions& options,
-    absl::string_view resource_key, ModelResources& resources, bool required) {
-  absl::Status status = CompileAndRegisterGenericBinarySection(
-      env, lm_resources, options, section_name, resource_key, resources);
-  if (!required && absl::IsNotFound(status)) {
-    return absl::OkStatus();
-  }
-  return status;
 }
 
 absl::StatusOr<std::unique_ptr<text2image::VaeDecoderStage>>
@@ -139,7 +128,30 @@ absl::StatusOr<Stage<Output>* absl_nonnull> AppendModeBTailStages(
   return output_stage;
 }
 
+Cosmos3EdgeResolvedGpuPrecisions ResolveCosmos3EdgeGpuPrecisions(
+    const Cosmos3EdgeModelConfig& config) {
+  return {
+      .vision = ResolveGpuPrecision(
+          config.vision_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp16),
+      .llm = ResolveGpuPrecision(config.llm_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp16),
+      .dit = ResolveGpuPrecision(config.dit_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp16),
+      .vae = ResolveGpuPrecision(config.vae_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp16),
+  };
+}
+
 }  // namespace
+
+Cosmos3EdgeResolvedGpuPrecisions ResolveCosmos3EdgeGpuPrecisionsForTesting(
+    const Cosmos3EdgeModelConfig& config) {
+  return ResolveCosmos3EdgeGpuPrecisions(config);
+}
 
 absl::StatusOr<ModelResources> CreateCosmos3EdgeResources(
     const Cosmos3EdgeModelConfig& config, absl::string_view model_path,
@@ -159,11 +171,18 @@ absl::StatusOr<ModelResources> CreateCosmos3EdgeResources(
   ModelResources resources(env);
   resources.SetLmModelResources(resolved_lm_resources);
 
+  const Cosmos3EdgeResolvedGpuPrecisions precisions =
+      ResolveCosmos3EdgeGpuPrecisions(config);
+
   const ModelOptions cpu_options =
       MakeModelOptions(model_path, cache_dir, lm::Backend::CPU, num_threads,
                        /*force_fp32_on_gpu=*/false);
-  const ModelOptions main_options = MakeModelOptions(
-      model_path, cache_dir, backend, num_threads, config.force_fp32_on_gpu);
+  const ModelOptions vision_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.vision);
+  const ModelOptions llm_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.llm);
 
   ABSL_RETURN_IF_ERROR(CompileAndRegisterSection(
       *env, *resolved_lm_resources,
@@ -171,21 +190,50 @@ absl::StatusOr<ModelResources> CreateCosmos3EdgeResources(
       "text_embedder", resources, /*required=*/true));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterSection(
       *env, *resolved_lm_resources,
-      lm::proto::Any2AnyMetadata::TF_LITE_VISION_ENCODER, main_options,
+      lm::proto::Any2AnyMetadata::TF_LITE_VISION_ENCODER, vision_options,
       "vision_encoder", resources, /*required=*/false));
   ABSL_RETURN_IF_ERROR(CompileAndRegisterSection(
       *env, *resolved_lm_resources,
-      lm::proto::Any2AnyMetadata::TF_LITE_LLM_BACKBONE, main_options,
+      lm::proto::Any2AnyMetadata::TF_LITE_LLM_BACKBONE, llm_options,
       "llm_backbone", resources, /*required=*/true));
-  ABSL_RETURN_IF_ERROR(TryCompileGenericBinarySection(
-      *env, resolved_lm_resources, cosmos3_edge::kSectionGenDit, main_options,
-      cosmos3_edge::kSectionGenDit, resources,
-      /*required=*/config.generate_image));
-  ABSL_RETURN_IF_ERROR(TryCompileGenericBinarySection(
-      *env, resolved_lm_resources, cosmos3_edge::kSectionVaeDecoder,
-      main_options, cosmos3_edge::kSectionVaeDecoder, resources,
-      /*required=*/config.generate_image));
+  if (config.generate_image) {
+    ABSL_RETURN_IF_ERROR(EnsureCosmos3EdgeGenerationResources(
+        config, model_path, cache_dir, backend, num_threads, resources));
+  }
   return resources;
+}
+
+absl::Status EnsureCosmos3EdgeGenerationResources(
+    const Cosmos3EdgeModelConfig& config, absl::string_view model_path,
+    absl::string_view cache_dir, lm::Backend backend, int num_threads,
+    ModelResources& resources) {
+  std::shared_ptr<Environment> env = resources.environment();
+  std::shared_ptr<lm::ModelResources> lm_resources =
+      resources.GetLmModelResources();
+  if (env == nullptr || lm_resources == nullptr) {
+    return absl::InvalidArgumentError(
+        "Cosmos3-Edge generation resources require initialized Environment "
+        "and lm::ModelResources.");
+  }
+  const Cosmos3EdgeResolvedGpuPrecisions precisions =
+      ResolveCosmos3EdgeGpuPrecisions(config);
+  const ModelOptions dit_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.dit);
+  const ModelOptions vae_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.vae);
+  if (!resources.HasCompiledModel(cosmos3_edge::kSectionGenDit)) {
+    ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinarySection(
+        *env, lm_resources, dit_options, cosmos3_edge::kSectionGenDit,
+        cosmos3_edge::kSectionGenDit, resources));
+  }
+  if (!resources.HasCompiledModel(cosmos3_edge::kSectionVaeDecoder)) {
+    ABSL_RETURN_IF_ERROR(CompileAndRegisterGenericBinarySection(
+        *env, lm_resources, vae_options, cosmos3_edge::kSectionVaeDecoder,
+        cosmos3_edge::kSectionVaeDecoder, resources));
+  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<Stage<Output>* absl_nonnull> CreateCosmos3EdgeComponents(
