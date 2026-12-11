@@ -42,11 +42,14 @@ Usage:
 import argparse
 import hashlib
 import io
+import mmap
 import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import zlib
-from pathlib import Path
 
 MODEL_ID = "LiquidAI/LFM3-1.7B"
 REVISION = "1da06bec6a819da10b54c67e5c90972b46d81871"
@@ -165,34 +168,127 @@ def embedder(args):
   show(out)
 
 
-def compile_model(args):
+def _non_dispatch_signatures(buf):
+  """Returns (name, reason) for each signature not offloaded to one DISPATCH_OP."""
+  from ai_edge_litert import schema_py_generated as schema  # pylint: disable=g-import-not-at-top
+
+  model = schema.Model.GetRootAs(buf, 0)
+  n_subgraphs = model.SubgraphsLength()
+  if n_subgraphs == 0:
+    return [("<model>", "no subgraphs")]
+  if model.SignatureDefsLength():
+    targets = [
+        ((sig.SignatureKey() or b"").decode("utf-8", "replace"),
+         sig.SubgraphIndex())
+        for i in range(model.SignatureDefsLength())
+        for sig in (model.SignatureDefs(i),)
+    ]
+  else:
+    targets = [(f"subgraph {i}", i) for i in range(n_subgraphs)]
+  bad = []
+  custom = schema.BuiltinOperator.CUSTOM
+  for name, sgi in targets:
+    if sgi < 0 or sgi >= n_subgraphs:
+      bad.append((name, f"missing subgraph {sgi}"))
+      continue
+    sg = model.Subgraphs(sgi)
+    if sg.OperatorsLength() != 1:
+      bad.append((name, f"{sg.OperatorsLength()} ops"))
+      continue
+    oc = model.OperatorCodes(sg.Operators(0).OpcodeIndex())
+    code = max(oc.BuiltinCode(), oc.DeprecatedBuiltinCode())
+    if code != custom or oc.CustomCode() != b"DISPATCH_OP":
+      bad.append((name, f"op ({code}, {oc.CustomCode()!r})"))
+  return bad
+
+
+def check_compiled_model(path):
+  """Refuses a missing, empty, invalid or partly-offloaded compiled .tflite."""
+  path = Path(path)
+  if not path.is_file():
+    raise SystemExit(f"{path} does not exist")
+  if path.stat().st_size == 0:
+    raise SystemExit(f"{path} is empty (0 bytes)")
+  try:
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0,
+                                          access=mmap.ACCESS_READ) as mm:
+      bad = _non_dispatch_signatures(mm)
+  except Exception as exc:
+    raise SystemExit(f"{path} is not a valid TFLite model: {exc}") from exc
+  if bad:
+    detail = ", ".join(f"{name}: {why}" for name, why in bad)
+    raise SystemExit(
+        f"{path}: expected one DISPATCH_OP in each signature ({detail})")
+
+
+def compile_to_dir(source, out_dir, label=None, **options):
+  """Runs aot_compile for TENSOR_G6 into out_dir and checks full TPU offload."""
   from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
   from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
 
-  if sha256(args.options_file) != OPTIONS_SHA256:
-    raise SystemExit(f"{args.options_file} is not {OPTIONS_FILE} of"
-                     f" {OPTIONS_REPO} at {OPTIONS_REVISION}")
-  out = args.work / "compiled"
-  if out.exists():
-    raise SystemExit(f"{out} exists; remove it to compile again")
   result = aot_lib.aot_compile(
-      str(args.export_dir / "model_quantized.tflite"),
-      output_dir=out,
+      str(source),
+      output_dir=out_dir,
       target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
       keep_going=False,
-      # 16-bit float activations for SocModel.TENSOR_G6, which the
-      # model changes of lfm3_g6_extension.py keep in range, and the compiler
-      # options of Google's Gemma 3 1B G6 bundle.
-      google_tensor_truncation_type="half",
-      google_tensor_extra_options_path=str(args.options_file),
+      **options,
   )
   print(result.compilation_report(), flush=True)
   (compiled,) = result.models
   partial = [s for s in compiled.partition_stats.subgraph_stats
              if s.num_ops_offloaded != s.num_total_ops]
   if partial:
-    raise SystemExit(f"not every op runs on the TPU: {partial}")
-  show(compiled.path)
+    who = f" of {label}" if label else ""
+    raise SystemExit(f"not every op{who} runs on the TPU: {partial}")
+  check_compiled_model(compiled.path)
+  return Path(compiled.path)
+
+
+def compile_all(work, jobs):
+  """Compiles each (source, final_dir, label, options) into a temp dir under
+  work and renames all final_dirs only after every job passes."""
+  for _, final_dir, _, _ in jobs:
+    if final_dir.exists():
+      raise SystemExit(f"{final_dir} exists; remove it to compile again")
+  staged = []
+  try:
+    for source, final_dir, label, options in jobs:
+      tmp_dir = Path(tempfile.mkdtemp(prefix=f".{final_dir.name}.", dir=work))
+      staged.append((tmp_dir, final_dir))
+      compile_to_dir(source, tmp_dir, label=label, **options)
+    renamed = []
+    for tmp_dir, final_dir in staged:
+      tmp_dir.rename(final_dir)
+      renamed.append(final_dir)
+    staged.clear()
+  finally:
+    for tmp_dir, _ in staged:
+      shutil.rmtree(tmp_dir, ignore_errors=True)
+  for final_dir in renamed:
+    show(*sorted(final_dir.glob("*.tflite")))
+
+
+def decoder_compile_job(args):
+  """Returns the compile_all job tuple for the LFM3-1.7B Tensor G6 decoder."""
+  if sha256(args.options_file) != OPTIONS_SHA256:
+    raise SystemExit(f"{args.options_file} is not {OPTIONS_FILE} of"
+                     f" {OPTIONS_REPO} at {OPTIONS_REVISION}")
+  return (
+      args.export_dir / "model_quantized.tflite",
+      args.work / "compiled",
+      None,
+      {
+          # 16-bit float activations for SocModel.TENSOR_G6, which the
+          # model changes of lfm3_g6_extension.py keep in range, and the
+          # compiler options of Google's Gemma 3 1B G6 bundle.
+          "google_tensor_truncation_type": "half",
+          "google_tensor_extra_options_path": str(args.options_file),
+      },
+  )
+
+
+def compile_model(args):
+  compile_all(args.work, [decoder_compile_job(args)])
 
 
 def bundle(args):
@@ -212,6 +308,19 @@ def write_bundle(out, export_dir, models):
   """The export's metadata and tokenizer, then `models` ((path, kind) pairs)."""
   from litert_lm_builder import litertlm_builder  # pylint: disable=g-import-not-at-top
   from litert_lm_builder import litertlm_peek  # pylint: disable=g-import-not-at-top
+  from litert_lm_builder.runtime.proto import llm_metadata_pb2  # pylint: disable=g-import-not-at-top
+
+  kind_enum = llm_metadata_pb2.LlmMetadata
+  compiled_kinds = {
+      kind_enum.TF_LITE_PREFILL_DECODE,
+      kind_enum.TF_LITE_VISION_ENCODER,
+      kind_enum.TF_LITE_AUDIO_ENCODER_HW,
+  }
+  for path, kind in models:
+    if kind in compiled_kinds:
+      check_compiled_model(path)
+    elif not Path(path).is_file() or Path(path).stat().st_size == 0:
+      raise SystemExit(f"{path} is missing or empty")
 
   sources = [export_dir / "llm_metadata.pb",
              export_dir / "executor_metadata.pb", export_dir / "tokenizer.json",
