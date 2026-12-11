@@ -38,6 +38,71 @@ from models.voxtral.voxtral_mini_4b_realtime.export import voxtral_mini_4b_realt
 from models.voxtral.voxtral_mini_4b_realtime.runner import voxtral_mini_4b_realtime_pb2
 from ai_edge_litert import compiled_model as compiled_model_lib
 from litert_lm_builder.runtime.proto import speech2text_metadata_pb2
+from ai_edge_litert import schema_py_generated as schema_fb
+
+
+def _assert_no_1d_non_scalar_const_add(tflite_path: str) -> None:
+  """Asserts no ADD op pairs a 1D non-scalar constant with a 1D output."""
+  with open(tflite_path, "rb") as f:
+    buf = f.read()
+  model = schema_fb.Model.GetRootAsModel(buf, 0)
+  opcodes = [
+      max(
+          (oc := model.OperatorCodes(i)).BuiltinCode(),
+          oc.DeprecatedBuiltinCode(),
+      )
+      for i in range(model.OperatorCodesLength())
+  ]
+  for sg_idx in range(model.SubgraphsLength()):
+    sg = model.Subgraphs(sg_idx)
+    for op_idx in range(sg.OperatorsLength()):
+      op = sg.Operators(op_idx)
+      if opcodes[op.OpcodeIndex()] != schema_fb.BuiltinOperator.ADD:
+        continue
+      out_t = sg.Tensors(op.Outputs(0))
+      if out_t.ShapeLength() != 1:
+        continue
+      for in_pos in range(op.InputsLength()):
+        in_t = sg.Tensors(op.Inputs(in_pos))
+        buf_idx = in_t.Buffer()
+        is_const = (
+            0 < buf_idx < model.BuffersLength()
+            and model.Buffers(buf_idx).DataLength() > 0
+        )
+        if is_const and in_t.ShapeLength() == 1 and in_t.Shape(0) > 1:
+          raise AssertionError(
+              f"1D ADD with non-scalar 1D constant {in_t.Name()!r} "
+              f"shape=[{in_t.Shape(0)}] in subgraph[{sg_idx}] of {tflite_path}."
+          )
+
+
+def _assert_fp16_safe_float_constants(tflite_path: str) -> None:
+  """Asserts every FLOAT32 constant tensor fits within finite FP16 range."""
+  with open(tflite_path, "rb") as f:
+    buf = f.read()
+  model = schema_fb.Model.GetRootAsModel(buf, 0)
+  fp16_max = float(np.finfo(np.float16).max)
+  for sg_idx in range(model.SubgraphsLength()):
+    sg = model.Subgraphs(sg_idx)
+    for t_idx in range(sg.TensorsLength()):
+      tensor = sg.Tensors(t_idx)
+      if tensor.Type() != schema_fb.TensorType.FLOAT32:
+        continue
+      buf_idx = tensor.Buffer()
+      if not (0 < buf_idx < model.BuffersLength()):
+        continue
+      t_buf = model.Buffers(buf_idx)
+      if t_buf.DataLength() == 0:
+        continue
+      vals = np.frombuffer(t_buf.DataAsNumpy().tobytes(), dtype=np.float32)
+      if vals.size == 0:
+        continue
+      max_abs = float(np.max(np.abs(vals)))
+      if not np.isfinite(max_abs) or max_abs > fp16_max:
+        raise AssertionError(
+            f"FLOAT32 constant {tensor.Name()!r} exceeds FP16 max "
+            f"(max_abs={max_abs}) in subgraph[{sg_idx}] of {tflite_path}."
+        )
 
 
 def _load_hf_ref_model(
@@ -231,6 +296,62 @@ class VoxtralMini4BRealtimeExportTest(absltest.TestCase):
           ),
       )
 
+  def test_audio_encoder_rope_inv_freq_fp16_safe_for_default_config(self):
+    """Checks RoPE inverse frequencies stay finite/positive in FP16."""
+    cfg = modules.VoxtralAudioEncoderConfig(
+        num_mel_bins=16,
+        hidden_size=64,
+        intermediate_size=64,
+        num_hidden_layers=1,
+        num_attention_heads=1,
+        num_key_value_heads=1,
+        head_dim=64,
+        sliding_window=8,
+        rope_theta=1_000_000.0,
+        llm_hidden_size=64,
+    )
+    torch.manual_seed(3)
+    enc = modules.VoxtralCausalAudioEncoder(cfg).eval()
+    buffers = dict(enc.named_buffers())
+    self.assertIn("_rope_inv_freq", buffers)
+    self.assertNotIn("_rope_inv_freq", enc.state_dict())
+    inv_freq = buffers["_rope_inv_freq"]
+    self.assertEqual(tuple(inv_freq.shape), (1, 1, 32))
+    self.assertLessEqual(float(inv_freq.max().item()), 1.0)
+    self.assertGreater(float(inv_freq.min().item()), 0.0)
+    inv_freq_fp16 = inv_freq.to(torch.float16)
+    self.assertTrue(bool(torch.isfinite(inv_freq_fp16).all().item()))
+    self.assertTrue(bool((inv_freq_fp16 > 0).all().item()))
+
+    expected = 1.0 / (
+        1_000_000.0 ** ((2.0 / 64.0) * torch.arange(32, dtype=torch.float32))
+    )
+    self.assertLess(
+        float((inv_freq.reshape(-1) - expected).abs().max().item()), 1e-7
+    )
+
+    mel = torch.randn((1, cfg.num_mel_bins, cfg.mel_frames_per_token))
+    conv1_state = torch.zeros((1, cfg.num_mel_bins, 2))
+    conv2_state = torch.zeros((1, cfg.hidden_size, 1))
+    cache_k = torch.zeros((
+        1,
+        cfg.num_hidden_layers * cfg.num_key_value_heads,
+        cfg.sliding_window,
+        cfg.head_dim,
+    ))
+    cache_v = torch.zeros_like(cache_k)
+    pos = torch.tensor([1000], dtype=torch.int32)
+    with torch.no_grad():
+      out_fp32 = enc(mel, conv1_state, conv2_state, cache_k, cache_v, pos)[
+          "audio_embeds"
+      ]
+      inv_freq.copy_(inv_freq_fp16.to(torch.float32))
+      out_fp16_const = enc(
+          mel, conv1_state, conv2_state, cache_k, cache_v, pos
+      )["audio_embeds"]
+    self.assertTrue(bool(torch.isfinite(out_fp16_const).all().item()))
+    self.assertLess(float((out_fp32 - out_fp16_const).abs().max().item()), 1e-3)
+
   def test_pytorch_ada_rms_folded_mistral_matches_hf_llm(self):
     """Verifies AdaRMSNorm-folded MistralForCausalLM matches HF logits."""
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -301,6 +422,16 @@ class VoxtralMini4BRealtimeExportTest(absltest.TestCase):
       )
       self.assertIsNotNone(result.litert_lm_path)
       self.assertTrue(os.path.exists(result.litert_lm_path))
+
+      # 0. Audit WebGPU op/rank compatibility across all 3 exported subgraphs.
+      for sub_path in (
+          result.audio_encoder_path,
+          result.text_embedder_path,
+          result.llm_backbone_path,
+      ):
+        omni_testing.assert_gpu_compatible_tflite(sub_path, max_rank=4)
+      _assert_no_1d_non_scalar_const_add(result.audio_encoder_path)
+      _assert_fp16_safe_float_constants(result.audio_encoder_path)
 
       # 1. Verify audio_encoder CompiledModel numerical parity with HF.
       enc_cm = compiled_model_lib.CompiledModel.from_file(

@@ -15,9 +15,11 @@
 #ifndef MODELS_VOXTRAL_VOXTRAL_MINI_4B_REALTIME_RUNNER_VOXTRAL_MINI_4B_REALTIME_MODEL_CONFIG_H_
 #define MODELS_VOXTRAL_VOXTRAL_MINI_4B_REALTIME_RUNNER_VOXTRAL_MINI_4B_REALTIME_MODEL_CONFIG_H_
 
+#include <optional>
 #include <string>
 
 #include "absl/status/status.h"
+#include "litert/cc/options/litert_gpu_options.h"
 
 namespace litert::omni::speech2text {
 
@@ -83,7 +85,12 @@ struct VoxtralRealtimeModelConfig {
   // Optional language hint from `Speech2TextSessionConfig` (e.g., "en-US" or
   // "auto"). Voxtral Realtime detects spoken language automatically from audio.
   std::string language = "auto";
+  // If true, forces FP32 precision on GPU unless overridden per subgraph.
   bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> audio_encoder_gpu_precision;
+  std::optional<GpuOptions::Precision> llm_gpu_precision;
 
   // Number of mono PCM samples per 80 ms audio token (`8 * 160 = 1280`).
   constexpr int token_pcm_samples() const {

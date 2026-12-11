@@ -14,6 +14,7 @@
 
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -33,7 +34,9 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/notification.h"
 #include "absl/time/time.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
+#include "omni/base/model_utils.h"
 #include "omni/omni_engine.h"
 #include "omni/omni_registry.h"
 #include "omni/omni_session.h"
@@ -319,6 +322,62 @@ TEST(VoxtralRealtimeTest,
   ASSERT_TRUE(done.WaitForNotificationWithTimeout(absl::Seconds(10)));
   EXPECT_TRUE(absl::IsOutOfRange(terminal_status)) << terminal_status;
   EXPECT_EQ(absl::StrJoin(async_words, " "), "Hello world realtime");
+}
+
+TEST(VoxtralRealtimeModelConfigTest, DefaultsAndParsesGpuPrecision) {
+  VoxtralRealtimeModelConfig config;
+  EXPECT_FALSE(config.force_fp32_on_gpu);
+  EXPECT_EQ(config.gpu_precision, std::nullopt);
+  EXPECT_EQ(config.audio_encoder_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.llm_gpu_precision, std::nullopt);
+
+  ASSERT_OK_AND_ASSIGN(const VoxtralRealtimeResolvedGpuPrecisions defaults,
+                       ResolveVoxtralRealtimeGpuPrecisionsForTesting(config));
+  EXPECT_EQ(defaults.audio_encoder, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(defaults.llm, GpuOptions::Precision::kFp16);
+
+  config.force_fp32_on_gpu = true;
+  ASSERT_OK_AND_ASSIGN(const VoxtralRealtimeResolvedGpuPrecisions forced_fp32,
+                       ResolveVoxtralRealtimeGpuPrecisionsForTesting(config));
+  EXPECT_EQ(forced_fp32.audio_encoder, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(forced_fp32.llm, GpuOptions::Precision::kFp32);
+
+  config.gpu_precision = GpuOptions::Precision::kFp16;
+  config.audio_encoder_gpu_precision =
+      GpuOptions::Precision::kFp16WithFp32Accum;
+  ASSERT_OK_AND_ASSIGN(const VoxtralRealtimeResolvedGpuPrecisions overridden,
+                       ResolveVoxtralRealtimeGpuPrecisionsForTesting(config));
+  EXPECT_EQ(overridden.audio_encoder,
+            GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(overridden.llm, GpuOptions::Precision::kFp16);
+
+  // Model-wide fp16_32 resolves cleanly on audio_encoder and warns + falls back
+  // to fp16 on llm_backbone (LlmExecutor only supports fp16 and fp32).
+  VoxtralRealtimeModelConfig inherited_accum_cfg;
+  inherited_accum_cfg.gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  ASSERT_OK_AND_ASSIGN(
+      const VoxtralRealtimeResolvedGpuPrecisions inherited_accum,
+      ResolveVoxtralRealtimeGpuPrecisionsForTesting(inherited_accum_cfg));
+  EXPECT_EQ(inherited_accum.audio_encoder,
+            GpuOptions::Precision::kFp16WithFp32Accum);
+  EXPECT_EQ(inherited_accum.llm, GpuOptions::Precision::kFp16);
+
+  // Explicit llm_gpu_precision=fp16_32 is rejected.
+  VoxtralRealtimeModelConfig invalid_llm_cfg;
+  invalid_llm_cfg.llm_gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  EXPECT_THAT(ResolveVoxtralRealtimeGpuPrecisionsForTesting(invalid_llm_cfg),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  ASSERT_OK_AND_ASSIGN(auto empty_prec, ParseGpuPrecision(""));
+  EXPECT_EQ(empty_prec, std::nullopt);
+  ASSERT_OK_AND_ASSIGN(auto fp16_prec, ParseGpuPrecision("fp16"));
+  EXPECT_EQ(fp16_prec, GpuOptions::Precision::kFp16);
+  ASSERT_OK_AND_ASSIGN(auto accum_prec, ParseGpuPrecision("fp16_32"));
+  EXPECT_EQ(accum_prec, GpuOptions::Precision::kFp16WithFp32Accum);
+  ASSERT_OK_AND_ASSIGN(auto fp32_prec, ParseGpuPrecision("fp32"));
+  EXPECT_EQ(fp32_prec, GpuOptions::Precision::kFp32);
+  EXPECT_THAT(ParseGpuPrecision("invalid"),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace
