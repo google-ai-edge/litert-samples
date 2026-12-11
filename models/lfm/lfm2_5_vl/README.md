@@ -11,7 +11,7 @@ The bundles need no change to LiteRT-LM. Stock LiteRT-LM copies `tokens * row wi
 
 ## Before you start
 
-Everything the [text recipe](../lfm2_5/README.md#before-you-start) lists: litert-torch with [#1505](https://github.com/google-ai-edge/litert-torch/pull/1505) and [#1510](https://github.com/google-ai-edge/litert-torch/pull/1510) for the NPU export, and for the compile stage the vendor's compiler and, for Tensor G6, the option file. The vision encoder needs neither litert-torch change; the decoder needs both.
+Everything the [text recipe](../lfm2_5/README.md#before-you-start) lists: litert-torch with [#1505](https://github.com/google-ai-edge/litert-torch/pull/1505) and [#1510](https://github.com/google-ai-edge/litert-torch/pull/1510) for the NPU export, and for the compile stage the vendor's compiler (`ai-edge-litert-sdk-qualcomm` 2.4.0 carries QAIRT 2.52.0.261104 and needs `libc++1` from `apt` on Ubuntu x86_64) and, for Tensor G6, the option file. The vision encoder needs neither litert-torch change; the decoder needs both.
 
 ## Environment
 
@@ -79,7 +79,7 @@ Check a bundle by its replies, not by its hash.
 
 ## Check a bundle on a phone
 
-As in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone), with `--vision_backend=npu` and the test images: `reference` writes `WORK/prompts/<name>.txt` for the three images, with `[image:test_images/<file>]` in front of the question, and for the text recipe's two prompts.
+As in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone) (for SM8850, take the phone's Hexagon v81 HTP libraries from the same QAIRT release that compiled the model, `2.52.0.261104` for `ai-edge-litert-sdk-qualcomm` 2.4.0), with `--vision_backend=npu` and the test images: `reference` writes `WORK/prompts/<name>.txt` for the three images, with `[image:test_images/<file>]` in front of the question, and for the text recipe's two prompts.
 
 ```bash
 adb shell mkdir -p /data/local/tmp/lfm2_5_vl

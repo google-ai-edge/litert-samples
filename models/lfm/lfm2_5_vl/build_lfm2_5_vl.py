@@ -188,7 +188,8 @@ def _compile_g6(src, out_dir, truncation, options_file):
   print(result.compilation_report(), flush=True)
   (compiled,) = result.models
   text._offloaded_or_exit(compiled.partition_stats, "Tensor G6")  # pylint: disable=protected-access
-  show(compiled.path)
+  text.check_compiled_model(Path(compiled.path))
+  return Path(compiled.path)
 
 
 def _compile_sm8850(src, out):
@@ -211,7 +212,8 @@ def _compile_sm8850(src, out):
         qualcomm_optimization_level="O3", qualcomm_log_level="off",
         qualcomm_enable_weight_sharing="true", qualcomm_vtcm_size=4)
   text._offloaded_or_exit(out_model.partition_stats, "SM8850")  # pylint: disable=protected-access
-  show(out)
+  text.check_compiled_model(out)
+  return out
 
 
 def compile_model(args):
@@ -221,40 +223,71 @@ def compile_model(args):
     raise SystemExit(f"{args.compiled_dir} exists; remove it to compile again")
   decoder = args.export_dir / "model_quantized.tflite"
   encoder = args.export_dir / "vision_encoder_quantized.tflite"
-  dec_dir = args.compiled_dir / "decoder"
-  enc_dir = args.compiled_dir / "vision_encoder"
-  dec_dir.mkdir(parents=True)
-  enc_dir.mkdir()
 
   if args.target == "tensor_g6":
     if text.sha256(args.options_file) != text.OPTIONS_SHA256:
       raise SystemExit(f"{args.options_file} is not {text.OPTIONS_FILE} of"
                        f" {text.OPTIONS_REPO} at {text.OPTIONS_REVISION}")
-    # The decoder in 16-bit floats, as the text recipe; the vision encoder
-    # with bfloat16 truncation.
-    if args.spec.split_compile:
-      text._compile_g6_per_signature(  # pylint: disable=protected-access
-          decoder, dec_dir / "model_compiled_Tensor_G6.tflite",
-          args.options_file)
-    else:
-      _compile_g6(decoder, dec_dir, "half", args.options_file)
-    _compile_g6(encoder, enc_dir, "bfloat16", args.options_file)
-    return
 
-  _compile_sm8850(decoder, dec_dir / "model_compiled_SM8850.tflite")
-  _compile_sm8850(encoder, enc_dir / "vision_encoder_compiled_SM8850.tflite")
+  args.compiled_dir.parent.mkdir(parents=True, exist_ok=True)
+  tmp_dir = Path(tempfile.mkdtemp(
+      prefix=f".{args.compiled_dir.name}.", dir=args.compiled_dir.parent))
+  try:
+    dec_dir = tmp_dir / "decoder"
+    enc_dir = tmp_dir / "vision_encoder"
+    dec_dir.mkdir()
+    enc_dir.mkdir()
+
+    if args.target == "tensor_g6":
+      # The decoder in 16-bit floats, as the text recipe; the vision encoder
+      # with bfloat16 truncation.
+      if args.spec.split_compile:
+        dec_out = dec_dir / "model_compiled_Tensor_G6.tflite"
+        text._compile_g6_per_signature(  # pylint: disable=protected-access
+            decoder, dec_out, args.options_file)
+        text.check_compiled_model(dec_out)
+      else:
+        _compile_g6(decoder, dec_dir, "half", args.options_file)
+      _compile_g6(encoder, enc_dir, "bfloat16", args.options_file)
+    else:
+      _compile_sm8850(decoder, dec_dir / "model_compiled_SM8850.tflite")
+      _compile_sm8850(encoder, enc_dir / "vision_encoder_compiled_SM8850.tflite")
+
+    tmp_dir.rename(args.compiled_dir)
+  except BaseException:
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    raise
+  show(
+      *sorted((args.compiled_dir / "decoder").glob("*.tflite")),
+      *sorted((args.compiled_dir / "vision_encoder").glob("*.tflite")),
+  )
 
 
 def bundle(args):
   if args.target == "cpu":
     raise SystemExit("--target=cpu writes its bundle in the export stage")
+  dec_files = sorted((args.compiled_dir / "decoder").glob("*.tflite"))
+  enc_files = sorted((args.compiled_dir / "vision_encoder").glob("*.tflite"))
+  if len(dec_files) != 1:
+    raise SystemExit(
+        f"{args.compiled_dir / 'decoder'}: expected 1 compiled .tflite, found"
+        f" {len(dec_files)}"
+    )
+  if len(enc_files) != 1:
+    raise SystemExit(
+        f"{args.compiled_dir / 'vision_encoder'}: expected 1 compiled .tflite,"
+        f" found {len(enc_files)}"
+    )
+  (decoder,) = dec_files
+  (encoder,) = enc_files
+  text.check_compiled_model(decoder)
+  text.check_compiled_model(encoder)
+
   from litert_lm_builder import litertlm_builder  # pylint: disable=g-import-not-at-top
   from litert_lm_builder import litertlm_peek  # pylint: disable=g-import-not-at-top
   from litert_lm_builder.runtime.proto import llm_metadata_pb2  # pylint: disable=g-import-not-at-top
 
   ex = args.export_dir
-  (decoder,) = sorted((args.compiled_dir / "decoder").glob("*.tflite"))
-  (encoder,) = sorted((args.compiled_dir / "vision_encoder").glob("*.tflite"))
   kind = llm_metadata_pb2.LlmMetadata
   models = [
       (decoder, kind.TF_LITE_PREFILL_DECODE),
