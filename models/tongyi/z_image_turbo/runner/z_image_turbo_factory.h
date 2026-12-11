@@ -23,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_resources.h"
@@ -34,6 +35,20 @@
 #include "runtime/executor/executor_settings_base.h"
 
 namespace litert::omni::text2image {
+
+// Effective per-subgraph GPU precisions for Z-Image-Turbo. By default
+// `text_encoder` runs in pure FP16 while `dit` and `vae` use FP32.
+struct ZImageTurboResolvedGpuPrecisions {
+  GpuOptions::Precision text_encoder = GpuOptions::Precision::kFp16;
+  GpuOptions::Precision dit = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision vae = GpuOptions::Precision::kFp32;
+};
+
+// Resolves effective per-subgraph GPU precisions with precedence:
+// per-subgraph override > model-wide `gpu_precision` > `force_fp32_on_gpu` >
+// per-subgraph default (`text_encoder` FP16, `dit`/`vae` FP32).
+ZImageTurboResolvedGpuPrecisions ResolveZImageTurboGpuPrecisionsForTesting(
+    const ZImageTurboModelConfig& config);
 
 // Creates shared `ModelResources` for Z-Image-Turbo, compiling all submodels
 // (`z_text_encoder`, `z_embc`, `z_refc`, `z_embx`, `z_refx`, `zc_main0`..`5`,

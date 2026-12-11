@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -23,6 +24,7 @@
 #include "models/tongyi/z_image_turbo/runner/z_image_turbo_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -45,6 +47,19 @@
 #include "runtime/proto/image_gen_model_type.pb.h"
 #include "runtime/proto/text2image_metadata.pb.h"
 #include "runtime/proto/text2image_session_config.pb.h"
+
+ABSL_FLAG(std::string, z_image_turbo_gpu_precision, "",
+          "Optional GPU precision override for all Z-Image-Turbo subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, z_image_turbo_text_encoder_gpu_precision, "",
+          "Optional GPU precision override for Z-Image-Turbo text_encoder "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, z_image_turbo_dit_gpu_precision, "",
+          "Optional GPU precision override for Z-Image-Turbo DiT subgraphs "
+          "(fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, z_image_turbo_vae_gpu_precision, "",
+          "Optional GPU precision override for Z-Image-Turbo vae_decoder "
+          "(fp16, fp16_32, fp32).");
 
 namespace litert::omni::text2image {
 namespace {
@@ -71,6 +86,22 @@ GetZImageTurboSessionFactory(
       (ResolveAndUnpackCustomMetadata<lm::proto::Text2ImageMetadata,
                                       lm::proto::ZImageTurbo>(metadata)));
   ZImageTurboModelConfig config;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_z_image_turbo_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.text_encoder_gpu_precision,
+      ParseGpuPrecision(
+          absl::GetFlag(FLAGS_z_image_turbo_text_encoder_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.dit_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_z_image_turbo_dit_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.vae_gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_z_image_turbo_vae_gpu_precision)));
   PopulateZImageTurboConfigFromProto(resolved.custom, config);
 
   auto shared_env = std::make_shared<Environment>(std::move(env));
