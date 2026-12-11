@@ -30,6 +30,7 @@ Three projects were recognized in the **Best Use of LiteRT** track for showcasin
 
 * **Team:** Frank Du
 * **Demo:** [Demo Video](https://www.youtube.com/shorts/5o3rZJnITXU) · [Event Showcase](https://youtu.be/fzYKXhpegh4)
+* **Apps:** [Android](https://play.google.com/store/apps/details?id=app.curilo.android), [iOS](https://apps.apple.com/us/app/curilo-wonder/id6829622580)
 * **Runtime:** LiteRT (`2.3.0`) + LiteRT-LM (`0.18.0`) (Android)
 * **Overview:** An on-device language education app that helps children learn English vocabulary through pictures, voice, and interactive conversation, running Gemma 4 (E2B/E4B) and local speech/vision pipelines entirely on the phone after setup.
 
