@@ -31,6 +31,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/litert_runner.h"
 #include "omni/base/model_resources.h"
@@ -116,7 +117,27 @@ absl::Status BuildDitRunnersAndIndices(
                       {"temb", &indices.final_stage.temb}});
 }
 
+OmniGen2ResolvedGpuPrecisions ResolveOmniGen2GpuPrecisions(
+    const OmniGen2ModelConfig& config) {
+  return {
+      .textenc = ResolveGpuPrecision(
+          config.textenc_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp16),
+      .dit = ResolveGpuPrecision(config.dit_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp32),
+      .vae = ResolveGpuPrecision(config.vae_gpu_precision, config.gpu_precision,
+                                 config.force_fp32_on_gpu,
+                                 GpuOptions::Precision::kFp32),
+  };
+}
+
 }  // namespace
+
+OmniGen2ResolvedGpuPrecisions ResolveOmniGen2GpuPrecisionsForTesting(
+    const OmniGen2ModelConfig& config) {
+  return ResolveOmniGen2GpuPrecisions(config);
+}
 
 absl::StatusOr<ModelResources> CreateOmniGen2Resources(
     const OmniGen2ModelConfig& config, absl::string_view model_path,
@@ -135,15 +156,18 @@ absl::StatusOr<ModelResources> CreateOmniGen2Resources(
   ModelResources resources(env);
   resources.SetLmModelResources(lm_resources);
 
+  const OmniGen2ResolvedGpuPrecisions precisions =
+      ResolveOmniGen2GpuPrecisions(config);
+
   const ModelOptions textenc_options = MakeModelOptions(
       model_path, cache_dir, config.textenc_backend.value_or(backend),
-      num_threads, /*force_fp32_on_gpu=*/true);
+      num_threads, /*force_fp32_on_gpu=*/false, precisions.textenc);
   const ModelOptions dit_options = MakeModelOptions(
       model_path, cache_dir, config.dit_backend.value_or(backend), num_threads,
-      /*force_fp32_on_gpu=*/true);
+      /*force_fp32_on_gpu=*/false, precisions.dit);
   const ModelOptions vae_options = MakeModelOptions(
       model_path, cache_dir, config.vae_backend.value_or(backend), num_threads,
-      /*force_fp32_on_gpu=*/true);
+      /*force_fp32_on_gpu=*/false, precisions.vae);
 
   ABSL_RETURN_IF_ERROR(CompileAndRegisterTfLiteSection(
       *env, lm_resources, textenc_options,

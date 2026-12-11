@@ -210,7 +210,7 @@ def build_omnigen2_masks(
     seq_len: int,
     img_tokens: int,
     active_cap_len: int | None = None,
-    neg_inf: float = -1e9,
+    neg_inf: float = -1e4,
 ) -> tuple[torch.Tensor, torch.Tensor]:
   """Builds 4D additive attention masks `(cap_mask, joint_mask)` for OmniGen2."""
   eff_cap_len = (

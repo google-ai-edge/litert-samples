@@ -369,8 +369,8 @@ TEST(OmniGen2MathTest, BuildOmniGen2PositionIdsRotaryEmbedAndMasks) {
       BuildOmniGen2RotaryPosEmbed(large_pos_ids, /*num_tokens=*/1, kAxesDims),
       StatusIs(absl::StatusCode::kInvalidArgument));
 
-  EXPECT_THAT(masks.first, ElementsAre(0.0f, 0.0f, 0.0f, 0.0f, -1e9f, -1e9f));
-  EXPECT_THAT(masks.second, ElementsAre(0.0f, 0.0f, 0.0f, 0.0f, -1e9f, -1e9f,
+  EXPECT_THAT(masks.first, ElementsAre(0.0f, 0.0f, 0.0f, 0.0f, -1e4f, -1e4f));
+  EXPECT_THAT(masks.second, ElementsAre(0.0f, 0.0f, 0.0f, 0.0f, -1e4f, -1e4f,
                                         0.0f, 0.0f, 0.0f, 0.0f));
 
   EXPECT_THAT(BuildOmniGen2CaptionPositionIds(4, 5),
