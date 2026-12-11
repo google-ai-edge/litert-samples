@@ -23,11 +23,14 @@ functions in the module of their class, which is this one.
 
 import json
 import os
+from pathlib import Path
 import sys
 import types
 from unittest import mock
 
 from absl.testing import absltest
+from ai_edge_litert import schema_py_generated as schema
+from ai_edge_litert.tools import flatbuffer_utils
 import torch
 import transformers
 from transformers import modeling_utils
@@ -44,6 +47,7 @@ from litert_torch.generative.export_hf.model_ext import metadata_builder
 from litert_torch.generative.export_hf.model_ext import testing as ext_testing
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_lfm3_1_7b_g6 as build_g6  # pylint: disable=g-import-not-at-top
 import lfm3_g6_extension as g6  # pylint: disable=g-import-not-at-top
 
 # The handwritten NPU components the extension turns on.
@@ -471,6 +475,224 @@ class Lfm3G6ExtensionTest(ext_testing.ModelExtensionTestMixin,
     for name in _NPU_SETTINGS:
       self.assertTrue(getattr(npu_metadata, name))
     self.assertFalse(npu_metadata.HasField('use_hw_ple_for_npu'))
+
+
+def _write_tflite_ops(path, signatures):
+  """Writes a minimal TFLite model with one subgraph per (key, ops) entry.
+
+  Each op in `ops` is (builtin_code, custom_code_or_none).
+  """
+  model = schema.ModelT()
+  model.version = 3
+  buf = schema.BufferT()
+  model.buffers = [buf]
+  model.operatorCodes = []
+  op_index = {}
+  model.subgraphs = []
+  model.signatureDefs = []
+  for sgi, (sig_key, ops_spec) in enumerate(signatures):
+    sg = schema.SubGraphT()
+    sg.tensors = []
+    sg.inputs = []
+    sg.outputs = []
+    sg.operators = []
+    for builtin_code, custom_code in ops_spec:
+      key = (builtin_code, custom_code)
+      if key not in op_index:
+        oc = schema.OperatorCodeT()
+        oc.builtinCode = builtin_code
+        oc.deprecatedBuiltinCode = min(builtin_code, 127)
+        oc.customCode = custom_code
+        op_index[key] = len(model.operatorCodes)
+        model.operatorCodes.append(oc)
+      op = schema.OperatorT()
+      op.opcodeIndex = op_index[key]
+      op.inputs = []
+      op.outputs = []
+      sg.operators.append(op)
+    model.subgraphs.append(sg)
+    if sig_key is not None:
+      sig = schema.SignatureDefT()
+      sig.signatureKey = sig_key
+      sig.subgraphIndex = sgi
+      sig.inputs = []
+      sig.outputs = []
+      model.signatureDefs.append(sig)
+  flatbuffer_utils.write_model(model, str(path))
+
+
+def _fake_aot_modules(aot_compile_fn):
+  aot_lib = types.SimpleNamespace(aot_compile=aot_compile_fn)
+  gt_target = types.SimpleNamespace(
+      SocModel=types.SimpleNamespace(TENSOR_G6='TENSOR_G6'),
+      Target=lambda soc: ('Target', soc),
+  )
+  return {
+      'ai_edge_litert.aot': types.SimpleNamespace(aot_compile=aot_lib),
+      'ai_edge_litert.aot.aot_compile': aot_lib,
+      'ai_edge_litert.aot.vendors': types.SimpleNamespace(
+          google_tensor=types.SimpleNamespace(target=gt_target)),
+      'ai_edge_litert.aot.vendors.google_tensor': types.SimpleNamespace(
+          target=gt_target),
+      'ai_edge_litert.aot.vendors.google_tensor.target': gt_target,
+  }
+
+
+def _fake_compile_result(path, offloaded, total):
+  stat = types.SimpleNamespace(
+      num_ops_offloaded=offloaded, num_total_ops=total)
+  model = types.SimpleNamespace(
+      path=str(path),
+      partition_stats=types.SimpleNamespace(subgraph_stats=[stat]),
+  )
+  return types.SimpleNamespace(
+      models=[model], compilation_report=lambda: 'fake report')
+
+
+class BuildLfm3G6Test(absltest.TestCase):
+
+  def _make_work(self):
+    work = Path(self.create_tempdir().full_path)
+    export_dir = work / 'export'
+    export_dir.mkdir()
+    (export_dir / 'model_quantized.tflite').write_bytes(b'src')
+    options_file = work / build_g6.OPTIONS_FILE
+    options_file.write_bytes(b'opts')
+    return types.SimpleNamespace(
+        work=work, export_dir=export_dir, options_file=options_file)
+
+  def test_check_compiled_model_accepts_single_dispatch_per_signature(self):
+    path = Path(self.create_tempdir().full_path) / 'ok.tflite'
+    _write_tflite_ops(path, [
+        ('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+        ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+    ])
+    build_g6.check_compiled_model(path)
+
+  def test_check_compiled_model_refuses_empty_partial_and_non_dispatch(self):
+    root = Path(self.create_tempdir().full_path)
+    empty = root / 'empty.tflite'
+    empty.write_bytes(b'')
+    with self.assertRaisesRegex(SystemExit, 'empty'):
+      build_g6.check_compiled_model(empty)
+
+    partial = root / 'partial.tflite'
+    _write_tflite_ops(partial, [
+        ('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+        ('decode', [
+            (schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP'),
+            (schema.BuiltinOperator.ADD, None),
+        ]),
+    ])
+    with self.assertRaisesRegex(SystemExit, 'DISPATCH_OP'):
+      build_g6.check_compiled_model(partial)
+
+    cpu_only = root / 'cpu.tflite'
+    _write_tflite_ops(cpu_only, [
+        ('prefill_128', [(schema.BuiltinOperator.ADD, None)]),
+    ])
+    with self.assertRaisesRegex(SystemExit, 'DISPATCH_OP'):
+      build_g6.check_compiled_model(cpu_only)
+
+  def test_write_bundle_refuses_empty_or_partial_compiled_model(self):
+    root = Path(self.create_tempdir().full_path)
+    empty = root / 'empty.tflite'
+    empty.write_bytes(b'')
+    partial = root / 'partial.tflite'
+    _write_tflite_ops(partial, [
+        ('prefill_128', [
+            (schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP'),
+            (schema.BuiltinOperator.ADD, None),
+        ]),
+    ])
+    helper = root / 'embedder.tflite'
+    helper.write_bytes(b'embedder')
+
+    kind = types.SimpleNamespace(
+        TF_LITE_PREFILL_DECODE=1,
+        TF_LITE_VISION_ENCODER=2,
+        TF_LITE_AUDIO_ENCODER_HW=3,
+        TF_LITE_EMBEDDER=4,
+    )
+    fake_builder_cls = mock.MagicMock()
+    fake_mods = {
+        'litert_lm_builder': types.SimpleNamespace(
+            litertlm_builder=types.SimpleNamespace(
+                LitertLmFileBuilder=fake_builder_cls),
+            litertlm_peek=types.SimpleNamespace(),
+            runtime=types.SimpleNamespace(
+                proto=types.SimpleNamespace(
+                    llm_metadata_pb2=types.SimpleNamespace(LlmMetadata=kind))),
+        ),
+        'litert_lm_builder.runtime': types.SimpleNamespace(),
+        'litert_lm_builder.runtime.proto': types.SimpleNamespace(
+            llm_metadata_pb2=types.SimpleNamespace(LlmMetadata=kind)),
+        'litert_lm_builder.runtime.proto.llm_metadata_pb2': types.SimpleNamespace(
+            LlmMetadata=kind),
+    }
+    with mock.patch.dict(sys.modules, fake_mods):
+      for bad in (empty, partial):
+        with self.assertRaises(SystemExit):
+          build_g6.write_bundle(
+              root / 'out.litertlm',
+              root,
+              [(bad, kind.TF_LITE_PREFILL_DECODE),
+               (helper, kind.TF_LITE_EMBEDDER)],
+          )
+    fake_builder_cls.assert_not_called()
+    self.assertFalse((root / 'out.litertlm').exists())
+
+  def test_compile_model_cleans_up_temp_dir_on_partial_or_empty(self):
+    for mode in ('partial_stats', 'empty_file', 'crash'):
+      args = self._make_work()
+
+      def fake_compile(src, output_dir, **kwargs):
+        del src, kwargs
+        out_path = Path(output_dir) / 'compiled.tflite'
+        if mode == 'crash':
+          out_path.write_bytes(b'')
+          raise RuntimeError('plugin failed')
+        if mode == 'empty_file':
+          out_path.write_bytes(b'')
+          return _fake_compile_result(out_path, 10, 10)
+        _write_tflite_ops(out_path, [
+            ('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+        ])
+        return _fake_compile_result(out_path, 9, 10)
+
+      with (
+          mock.patch.object(build_g6, 'sha256', return_value=build_g6.OPTIONS_SHA256),
+          mock.patch.dict(sys.modules, _fake_aot_modules(fake_compile)),
+      ):
+        expected = RuntimeError if mode == 'crash' else SystemExit
+        with self.assertRaises(expected):
+          build_g6.compile_model(args)
+
+      self.assertFalse((args.work / 'compiled').exists(), mode)
+      leftovers = [p for p in args.work.iterdir() if p.name.startswith('.compiled.')]
+      self.assertEqual(leftovers, [], mode)
+
+  def test_compile_model_renames_on_success(self):
+    args = self._make_work()
+
+    def fake_compile(src, output_dir, **kwargs):
+      del src, kwargs
+      out_path = Path(output_dir) / 'compiled.tflite'
+      _write_tflite_ops(out_path, [
+          ('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+          ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+      ])
+      return _fake_compile_result(out_path, 10, 10)
+
+    with (
+        mock.patch.object(build_g6, 'sha256', return_value=build_g6.OPTIONS_SHA256),
+        mock.patch.dict(sys.modules, _fake_aot_modules(fake_compile)),
+    ):
+      build_g6.compile_model(args)
+
+    self.assertTrue((args.work / 'compiled' / 'compiled.tflite').is_file())
+    leftovers = [p for p in args.work.iterdir() if p.name.startswith('.compiled.')]
+    self.assertEqual(leftovers, [])
 
 
 if __name__ == '__main__':

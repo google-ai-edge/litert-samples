@@ -23,7 +23,11 @@ template are the only download).
 """
 
 import os
+from pathlib import Path
+import sys
 import tempfile
+import types
+from unittest import mock
 
 from absl.testing import absltest
 from ai_edge_litert import schema_py_generated as schema
@@ -35,7 +39,10 @@ import litert_torch
 from litert_torch.generative.export_hf.core import exportable_module_config
 from litert_torch.generative.export_hf.model_ext import extension
 from litert_torch.generative.export_hf.model_ext import testing as ext_testing
+import build_lfm3_1_7b_g6 as build_text
+import build_lfm3_vl_2b_g6 as build_vl
 import lfm3_g6_extension
+import lfm3_g6_extension_test as g6_test
 import lfm3_vl_extension
 import lfm3_vl_extension_test as vl_test
 import lfm3_vl_g6_extension
@@ -108,6 +115,133 @@ class Lfm3VlG6ExtensionTest(ext_testing.ModelExtensionTestMixin,
       self.assertIsInstance(language_model.layers[0].conv,
                             lfm3_g6_extension.Lfm3LiteRTShortConv)
     self.assertIs(language_model.embedding_norm, norm)
+
+
+class BuildLfm3VlG6Test(absltest.TestCase):
+
+  def _make_work(self):
+    work = Path(self.create_tempdir().full_path)
+    export_dir = work / 'export'
+    export_dir.mkdir()
+    (export_dir / 'model_quantized.tflite').write_bytes(b'dec')
+    (export_dir / 'vision_encoder_quantized.tflite').write_bytes(b'vis')
+    options_file = work / build_text.OPTIONS_FILE
+    options_file.write_bytes(b'opts')
+    return types.SimpleNamespace(
+        work=work, export_dir=export_dir, options_file=options_file)
+
+  def test_partial_vision_compile_leaves_no_output_dirs(self):
+    args = self._make_work()
+
+    def fake_compile(src, output_dir, **kwargs):
+      del kwargs
+      out_path = Path(output_dir) / (Path(src).stem + '_compiled.tflite')
+      if 'vision_encoder' in src:
+        g6_test._write_tflite_ops(out_path, [  # pylint: disable=protected-access
+            ('vision_encoder', [
+                (schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP'),
+                (schema.BuiltinOperator.ADD, None),
+            ]),
+        ])
+        return g6_test._fake_compile_result(out_path, 9, 10)  # pylint: disable=protected-access
+      g6_test._write_tflite_ops(out_path, [  # pylint: disable=protected-access
+          ('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+          ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+      ])
+      return g6_test._fake_compile_result(out_path, 10, 10)  # pylint: disable=protected-access
+
+    with (
+        mock.patch.object(
+            build_text, 'sha256', return_value=build_text.OPTIONS_SHA256),
+        mock.patch.dict(
+            sys.modules, g6_test._fake_aot_modules(fake_compile)),  # pylint: disable=protected-access
+    ):
+      with self.assertRaisesRegex(SystemExit, 'vision encoder'):
+        build_vl.compile_model(args)
+
+    self.assertFalse((args.work / 'compiled').exists())
+    self.assertFalse((args.work / 'compiled_vision_encoder').exists())
+    leftovers = [p for p in args.work.iterdir() if p.name.startswith('.compiled')]
+    self.assertEqual(leftovers, [])
+
+  def test_compile_model_renames_both_on_success(self):
+    args = self._make_work()
+
+    def fake_compile(src, output_dir, **kwargs):
+      del kwargs
+      out_path = Path(output_dir) / (Path(src).stem + '_compiled.tflite')
+      sigs = (
+          [('vision_encoder', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])]
+          if 'vision_encoder' in src
+          else [('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+                ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])]
+      )
+      g6_test._write_tflite_ops(out_path, sigs)  # pylint: disable=protected-access
+      return g6_test._fake_compile_result(out_path, 10, 10)  # pylint: disable=protected-access
+
+    with (
+        mock.patch.object(
+            build_text, 'sha256', return_value=build_text.OPTIONS_SHA256),
+        mock.patch.dict(
+            sys.modules, g6_test._fake_aot_modules(fake_compile)),  # pylint: disable=protected-access
+    ):
+      build_vl.compile_model(args)
+
+    self.assertTrue(
+        (args.work / 'compiled' / 'model_quantized_compiled.tflite').is_file())
+    self.assertTrue(
+        (args.work / 'compiled_vision_encoder'
+         / 'vision_encoder_quantized_compiled.tflite').is_file())
+
+  def test_bundle_refuses_partial_vision_encoder(self):
+    args = self._make_work()
+    (args.work / 'compiled').mkdir()
+    (args.work / 'compiled_vision_encoder').mkdir()
+    g6_test._write_tflite_ops(  # pylint: disable=protected-access
+        args.work / 'compiled' / 'dec.tflite',
+        [('prefill_128', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')]),
+         ('decode', [(schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP')])],
+    )
+    g6_test._write_tflite_ops(  # pylint: disable=protected-access
+        args.work / 'compiled_vision_encoder' / 'vis.tflite',
+        [('vision_encoder', [
+            (schema.BuiltinOperator.CUSTOM, 'DISPATCH_OP'),
+            (schema.BuiltinOperator.ADD, None),
+        ])],
+    )
+    for name in ('embedder_direct.tflite', 'vision_adapter_fp16.tflite',
+                 'auxiliary.tflite'):
+      (args.export_dir / name).write_bytes(b'ok')
+
+    kind = types.SimpleNamespace(
+        TF_LITE_PREFILL_DECODE=1,
+        TF_LITE_VISION_ENCODER=2,
+        TF_LITE_AUDIO_ENCODER_HW=3,
+        TF_LITE_EMBEDDER=4,
+        TF_LITE_VISION_ADAPTER=5,
+        TF_LITE_AUX=6,
+    )
+    fake_builder_cls = mock.MagicMock()
+    fake_mods = {
+        'litert_lm_builder': types.SimpleNamespace(
+            litertlm_builder=types.SimpleNamespace(
+                LitertLmFileBuilder=fake_builder_cls),
+            litertlm_peek=types.SimpleNamespace(),
+            runtime=types.SimpleNamespace(
+                proto=types.SimpleNamespace(
+                    llm_metadata_pb2=types.SimpleNamespace(LlmMetadata=kind))),
+        ),
+        'litert_lm_builder.runtime': types.SimpleNamespace(),
+        'litert_lm_builder.runtime.proto': types.SimpleNamespace(
+            llm_metadata_pb2=types.SimpleNamespace(LlmMetadata=kind)),
+        'litert_lm_builder.runtime.proto.llm_metadata_pb2': types.SimpleNamespace(
+            LlmMetadata=kind),
+    }
+    with mock.patch.dict(sys.modules, fake_mods):
+      with self.assertRaisesRegex(SystemExit, 'DISPATCH_OP'):
+        build_vl.bundle(args)
+    fake_builder_cls.assert_not_called()
+    self.assertFalse((args.work / build_vl.BUNDLE).exists())
 
 
 if __name__ == '__main__':
