@@ -38,6 +38,65 @@ from models.nemotron.nemotron_parse_2.export import nemotron_parse_2 as nemotron
 from models.nemotron.nemotron_parse_2.export import test_fixtures
 from models.nemotron.nemotron_parse_2.runner import nemotron_parse_2_pb2
 from ai_edge_litert import compiled_model
+from ai_edge_litert import schema_py_generated as schema_fb
+
+_BINARY_ELEMENTWISE_OPS = frozenset({
+    schema_fb.BuiltinOperator.ADD,
+    schema_fb.BuiltinOperator.SUB,
+    schema_fb.BuiltinOperator.MUL,
+    schema_fb.BuiltinOperator.DIV,
+})
+
+
+def _assert_no_binary_const_rank_mismatch(tflite_path: str) -> None:
+  """Asserts no binary op with 1 const input has rank mismatch or 2D const."""
+  with open(tflite_path, 'rb') as f:
+    model = schema_fb.Model.GetRootAsModel(f.read(), 0)
+  opcodes = [
+      max(
+          (oc := model.OperatorCodes(i)).BuiltinCode(),
+          oc.DeprecatedBuiltinCode(),
+      )
+      for i in range(model.OperatorCodesLength())
+  ]
+  for sg_idx in range(model.SubgraphsLength()):
+    sg = model.Subgraphs(sg_idx)
+    for op_idx in range(sg.OperatorsLength()):
+      op = sg.Operators(op_idx)
+      code = opcodes[op.OpcodeIndex()]
+      if code not in _BINARY_ELEMENTWISE_OPS or op.InputsLength() != 2:
+        continue
+      in0_idx, in1_idx = op.Inputs(0), op.Inputs(1)
+      if in0_idx < 0 or in1_idx < 0 or op.OutputsLength() < 1:
+        continue
+      t0, t1 = sg.Tensors(in0_idx), sg.Tensors(in1_idx)
+      out_t = sg.Tensors(op.Outputs(0))
+
+      def _is_const(t) -> bool:
+        b = t.Buffer()
+        return (
+            0 < b < model.BuffersLength() and model.Buffers(b).DataLength() > 0
+        )
+
+      c0, c1 = _is_const(t0), _is_const(t1)
+      if c0 == c1:
+        continue
+      const_t, rt_t = (t0, t1) if c0 else (t1, t0)
+      rt_shape = [rt_t.Shape(k) for k in range(rt_t.ShapeLength())]
+      const_shape = [const_t.Shape(k) for k in range(const_t.ShapeLength())]
+      out_shape = [out_t.Shape(k) for k in range(out_t.ShapeLength())]
+      if len(rt_shape) != len(out_shape):
+        raise AssertionError(
+            f'Binary op code={code} in subgraph[{sg_idx}] op[{op_idx}] of'
+            f' {tflite_path} has runtime input shape {rt_shape} != output'
+            f' rank {out_shape} with constant input {const_shape}.'
+        )
+      if len(const_shape) == 2 and const_shape[0] > 1:
+        raise AssertionError(
+            f'Binary op code={code} in subgraph[{sg_idx}] op[{op_idx}] of'
+            f' {tflite_path} has 2D non-unit constant shape {const_shape}'
+            f' with runtime input {rt_shape}.'
+        )
 
 
 def _run_independent_reference_vision(
@@ -318,6 +377,40 @@ class NemotronParse2ExportTest(absltest.TestCase):
         got_logits.numpy(), ref_logits.numpy(), atol=1e-4, rtol=1e-4
     )
 
+  def test_rank4_qkv_chunk_and_patchify_bit_exact(self):
+    """Verifies rank-<=4 QKV split and patchify match 5D/6D expressions."""
+    torch.manual_seed(23)
+    n_tokens, num_heads, head_dim = 17, 4, 8
+    qkv_flat = torch.randn(1, n_tokens, 3 * num_heads * head_dim)
+    q_ref, k_ref, v_ref = (
+        qkv_flat.reshape(1, n_tokens, 3, num_heads, head_dim)
+        .permute(2, 0, 3, 1, 4)
+        .unbind(0)
+    )
+    q_got, k_got, v_got = qkv_flat.chunk(3, dim=-1)
+    q_got = q_got.reshape(1, n_tokens, num_heads, head_dim).transpose(1, 2)
+    k_got = k_got.reshape(1, n_tokens, num_heads, head_dim).transpose(1, 2)
+    v_got = v_got.reshape(1, n_tokens, num_heads, head_dim).transpose(1, 2)
+    self.assertTrue(torch.equal(q_got, q_ref))
+    self.assertTrue(torch.equal(k_got, k_ref))
+    self.assertTrue(torch.equal(v_got, v_ref))
+
+    gh, gw, p = 5, 8, 4
+    pixel_values = torch.randn(1, 3, gh * p, gw * p)
+    patches_ref = (
+        pixel_values.reshape(1, 3, gh, p, gw, p)
+        .permute(0, 2, 4, 1, 3, 5)
+        .reshape(1, gh * gw, 3 * p * p)
+    )
+    patches_got = (
+        pixel_values.reshape(3, gh, p, gw * p)
+        .permute(1, 0, 2, 3)
+        .reshape(gh, 3 * p, gw, p)
+        .permute(0, 2, 1, 3)
+        .reshape(1, gh * gw, 3 * p * p)
+    )
+    self.assertTrue(torch.equal(patches_got, patches_ref))
+
   def test_verify_checkpoint_keys_single_sharded_and_errors(self):
     """Checks single-file, sharded, missing-key, and extra-key verification."""
     arch = test_fixtures.make_tiny_arch()
@@ -428,6 +521,18 @@ class NemotronParse2ExportTest(absltest.TestCase):
     )
     exporter = nemotron_lib.NemotronParse2(ckpt_dir, export_config=sub_cfg)
     artifacts = exporter.export(sub_cfg)
+    self.assertCountEqual(
+        artifacts.keys(),
+        [
+            'vision_encoder',
+            'vision_encoder_stage1',
+            'cross_kv_projector',
+            'llm_backbone',
+        ],
+    )
+    for path in artifacts.values():
+      omni_testing.assert_gpu_compatible_tflite(path, max_rank=4)
+      _assert_no_binary_const_rank_mismatch(path)
     meta = exporter.get_any2any_metadata(sub_cfg)
     unpacked = nemotron_parse_2_pb2.NemotronParse2()
     self.assertTrue(meta.any2any_model_type.custom_model.Unpack(unpacked))

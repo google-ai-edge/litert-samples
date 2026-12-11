@@ -22,6 +22,7 @@
 #include "models/nemotron/nemotron_parse_2/runner/nemotron_parse_2.pb.h"
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
+#include "litert/cc/options/litert_gpu_options.h"
 
 namespace litert::omni::any2any::nemotron_parse_2 {
 
@@ -138,7 +139,13 @@ struct NemotronParse2ModelConfig {
   bool generate_audio = false;
   bool generate_image = false;
 
+  // If true, forces FP32 precision on GPU unless overridden per subgraph.
   bool force_fp32_on_gpu = false;
+  // Optional GPU precision overrides (model-wide and per subgraph).
+  std::optional<GpuOptions::Precision> gpu_precision;
+  std::optional<GpuOptions::Precision> vision_gpu_precision;
+  std::optional<GpuOptions::Precision> projector_gpu_precision;
+  std::optional<GpuOptions::Precision> decoder_gpu_precision;
 };
 
 // Copies all explicitly populated fields from `proto` onto `config`.

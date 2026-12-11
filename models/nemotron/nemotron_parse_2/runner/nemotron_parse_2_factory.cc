@@ -32,6 +32,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_compiled_model.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/model_utils.h"
@@ -68,7 +69,28 @@ void AppendStatefulDecoderExternalTensorPatterns(
   }
 }
 
+NemotronParse2ResolvedGpuPrecisions ResolveNemotronParse2GpuPrecisions(
+    const NemotronParse2ModelConfig& config) {
+  return {
+      .vision = ResolveGpuPrecision(
+          config.vision_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+      .projector = ResolveGpuPrecision(
+          config.projector_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+      .decoder = ResolveGpuPrecision(
+          config.decoder_gpu_precision, config.gpu_precision,
+          config.force_fp32_on_gpu, GpuOptions::Precision::kFp32),
+  };
+}
+
 }  // namespace
+
+NemotronParse2ResolvedGpuPrecisions
+ResolveNemotronParse2GpuPrecisionsForTesting(
+    const NemotronParse2ModelConfig& config) {
+  return ResolveNemotronParse2GpuPrecisions(config);
+}
 
 absl::StatusOr<ModelResources> CreateNemotronParse2Resources(
     const NemotronParse2ModelConfig& config, absl::string_view model_path,
@@ -94,11 +116,18 @@ absl::StatusOr<ModelResources> CreateNemotronParse2Resources(
   ModelResources resources(env);
   resources.SetLmModelResources(lm_resources);
 
-  const ModelOptions vision_options = MakeModelOptions(
-      model_path, cache_dir, backend, num_threads, config.force_fp32_on_gpu);
+  const NemotronParse2ResolvedGpuPrecisions precisions =
+      ResolveNemotronParse2GpuPrecisions(config);
 
-  ModelOptions projector_options = vision_options;
-  ModelOptions decoder_options = vision_options;
+  const ModelOptions vision_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.vision);
+  ModelOptions projector_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.projector);
+  ModelOptions decoder_options = MakeModelOptions(
+      model_path, cache_dir, backend, num_threads,
+      /*force_fp32_on_gpu=*/false, precisions.decoder);
   if (backend == lm::Backend::GPU) {
     AppendCrossKvExternalTensorPatterns(
         config.decoder_num_layers, projector_options.external_tensor_patterns);
