@@ -90,9 +90,9 @@ python verify_lfm3_vl_2b_g6.py compare --work out_vl_g6 --replies replies
 
 | Change | Why |
 |---|---|
-| The input step as 2 x images - 1 instead of `floor(images * 255 + 0.5)`, then (u8 - 127.5) / 127.5 | The TPU does not take `FLOOR`. On LiteRT-LM's u8 / 255 both give the same values up to float rounding |
+| The input step as 2 x images - 1 instead of `floor(images * 255 + 0.5)`, then (u8 - 127.5) / 127.5 | Avoids a `FLOOR` op in the exported graph; on LiteRT-LM's u8 / 255 both give the same values up to float rounding |
 | Each RMSNorm as the decoder recipe's plain operators on x / max\|x\| | In 16-bit floats the squares of small activations underflow to 0; no `odml.rms_norm` composite |
-| Each MLP's `w3` weight over 8 and its `w2` weight times 8 | The TPU sums an int8 fully connected layer in 16-bit floats before its per-row scale, and `w2` is where the encoder's sums come closest to 65,504. The float32 result is the same |
+| Each MLP's `w3` weight over 8 and its `w2` weight times 8 | Power-of-two weight rescaling keeps fp16 intermediates well within 16-bit float range; the float32 result is the same |
 | Attention through `bmm_4d`, and `rotate_half` as the decoder recipe's matmul with a signed permutation | Builtin `BATCH_MATMUL`, no half-width slices of each head |
 | The vision encoder compiled with `google_tensor_truncation_type="bfloat16"` | bfloat16 keeps float32's exponent range for the encoder's activations |
 

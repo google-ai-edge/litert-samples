@@ -32,14 +32,12 @@ AOT compilation:
 
   * the input step as 2 * images - 1, which equals that recipe's
     (floor(images * 255 + 0.5) - 127.5) / 127.5 on the runtime's u8 / 255 up
-    to float rounding, without `FLOOR`, which the TPU does not take;
+    to float rounding, avoiding a `FLOOR` op in the exported graph;
   * every RMSNorm as the G6 decoder recipe's `PlainRMSNorm` on x / max|x|
     (no `odml.rms_norm` composite, no 16-bit float underflow on the squares
     of small activations);
-  * each MLP's `w3` weight over 8 and `w2` weight times 8 (exact in float32):
-    the TPU sums an int8 fully connected layer in 16-bit floats before its
-    per-row scale, and `w2` is where the encoder's sums come closest to
-    65,504;
+  * each MLP's `w3` weight over 8 and `w2` weight times 8 (exact in float32),
+    keeping fp16 intermediates in `w2` well within 16-bit float range;
   * attention through `bmm_4d` and `rotate_half` as the G6 decoder recipe's
     signed-permutation matmul (builtin `BATCH_MATMUL`, no half-width slices).
 """
