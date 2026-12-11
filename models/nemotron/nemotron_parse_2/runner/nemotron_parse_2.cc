@@ -24,6 +24,7 @@
 #include "models/nemotron/nemotron_parse_2/runner/nemotron_parse_2_model_config.h"
 #include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/flags/flag.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
@@ -45,6 +46,19 @@
 #include "runtime/proto/any2any_metadata.pb.h"
 #include "runtime/proto/any2any_model_type.pb.h"
 #include "runtime/proto/any2any_session_config.pb.h"
+
+ABSL_FLAG(std::string, nemotron_parse_2_gpu_precision, "",
+          "Optional GPU precision override for all Nemotron-Parse-2.0 "
+          "subgraphs (fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, nemotron_parse_2_vision_gpu_precision, "",
+          "Optional GPU precision override for Nemotron-Parse-2.0 "
+          "vision_encoder subgraphs (fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, nemotron_parse_2_projector_gpu_precision, "",
+          "Optional GPU precision override for Nemotron-Parse-2.0 "
+          "cross_kv_projector (fp16, fp16_32, fp32).");
+ABSL_FLAG(std::string, nemotron_parse_2_decoder_gpu_precision, "",
+          "Optional GPU precision override for Nemotron-Parse-2.0 decoder "
+          "(fp16, fp16_32, fp32).");
 
 namespace litert::omni::any2any::nemotron_parse_2 {
 namespace {
@@ -111,7 +125,24 @@ GetNemotronParse2SessionFactory(
     resolved_meta.metadata.add_supported_languages("en-US");
   }
   NemotronParse2ModelConfig config;
-  config.force_fp32_on_gpu = settings.force_fp32_on_gpu;
+  ABSL_ASSIGN_OR_RETURN(
+      config.gpu_precision,
+      ParseGpuPrecision(absl::GetFlag(FLAGS_nemotron_parse_2_gpu_precision)));
+  if (!config.gpu_precision.has_value()) {
+    config.gpu_precision = EffectiveGpuPrecision(settings);
+  }
+  ABSL_ASSIGN_OR_RETURN(
+      config.vision_gpu_precision,
+      ParseGpuPrecision(
+          absl::GetFlag(FLAGS_nemotron_parse_2_vision_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.projector_gpu_precision,
+      ParseGpuPrecision(
+          absl::GetFlag(FLAGS_nemotron_parse_2_projector_gpu_precision)));
+  ABSL_ASSIGN_OR_RETURN(
+      config.decoder_gpu_precision,
+      ParseGpuPrecision(
+          absl::GetFlag(FLAGS_nemotron_parse_2_decoder_gpu_precision)));
   PopulateNemotronParse2ConfigFromProto(resolved_meta.custom, config);
   if (session_config != nullptr) {
     lm::proto::Any2AnySessionConfig init_session_cfg;

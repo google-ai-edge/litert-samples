@@ -65,7 +65,7 @@ DEFAULT_PROMPT = (
 
 _VIT_LAYER_NORM_EPS = 1e-6
 _DECODER_LAYER_NORM_EPS = 1e-5
-_CAUSAL_MASK_VALUE = -3.0e4
+_CAUSAL_MASK_VALUE = -1e4
 
 # RadioWithNeck horizontal compression factor (`conv2` kernel/stride = (1, 4)).
 _NECK_WIDTH_COMPRESSION = 4
@@ -263,22 +263,26 @@ class _ChunkedViTBlock(nn.Module):
       self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor
   ) -> torch.Tensor:
     n_tokens = q.shape[2]
-    k_t = k.transpose(-2, -1)
+    half_scale = math.sqrt(self.scale)
+    q_scaled = q * half_scale
+    k_t = (k * half_scale).transpose(-2, -1)
     if n_tokens <= self.query_block_size:
-      scores = torch.matmul(q, k_t) * self.scale
+      scores = torch.matmul(q_scaled, k_t)
       return torch.matmul(F.softmax(scores, dim=-1), v)
     chunks: list[torch.Tensor] = []
     for start in range(0, n_tokens, self.query_block_size):
       end = min(start + self.query_block_size, n_tokens)
-      scores = torch.matmul(q[:, :, start:end, :], k_t) * self.scale
+      scores = torch.matmul(q_scaled[:, :, start:end, :], k_t)
       chunks.append(torch.matmul(F.softmax(scores, dim=-1), v))
     return torch.cat(chunks, dim=2)
 
   def forward(self, x: torch.Tensor) -> torch.Tensor:
     n_tokens = x.shape[1]
     h = self.norm1(x)
-    qkv = self.qkv(h).reshape(1, n_tokens, 3, self.num_heads, self.head_dim)
-    q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)
+    q, k, v = self.qkv(h).chunk(3, dim=-1)
+    q = q.reshape(1, n_tokens, self.num_heads, self.head_dim).transpose(1, 2)
+    k = k.reshape(1, n_tokens, self.num_heads, self.head_dim).transpose(1, 2)
+    v = v.reshape(1, n_tokens, self.num_heads, self.head_dim).transpose(1, 2)
     attn_out = self._chunked_sdpa(q, k, v)
     attn_out = attn_out.transpose(1, 2).reshape(1, n_tokens, self.embed_dim)
     x = x + self.proj(attn_out)
@@ -320,12 +324,10 @@ class _RadioNeck(nn.Module):
     if self.summary_idxs == tuple(range(len(self.summary_idxs))):
       summary = vit_hidden_states[:, : len(self.summary_idxs), :].reshape(1, -1)
     else:
-      idx = torch.tensor(
-          self.summary_idxs,
-          dtype=torch.long,
-          device=vit_hidden_states.device,
-      )
-      summary = vit_hidden_states.index_select(1, idx).reshape(1, -1)
+      summary = torch.cat(
+          [vit_hidden_states[:, i : i + 1, :] for i in self.summary_idxs],
+          dim=1,
+      ).reshape(1, -1)
 
     features = vit_hidden_states[:, self.num_skip_tokens :, :]
     out = self.layer_norm1(self.conv1_proj(features))
@@ -379,11 +381,19 @@ class NemotronParse2VisionShard0(nn.Module):
     gh = self.config.grid_height
     gw = self.config.grid_width
     patches = (
-        pixel_values.reshape(1, 3, gh, p, gw, p)
-        .permute(0, 2, 4, 1, 3, 5)
+        pixel_values.reshape(3, gh, p, gw * p)
+        .permute(1, 0, 2, 3)
+        .reshape(gh, 3 * p, gw, p)
+        .permute(0, 2, 1, 3)
         .reshape(1, gh * gw, 3 * p * p)
     )
-    x = self.embedder(patches) + self.folded_pos_embed
+    d = self.config.vision_embed_dim
+    # Keep both operands 4D `[1, gh, gw, d]` around the positional-embedding
+    # add so TFLite's `FULLY_CONNECTED(keep_num_dims=false)` cannot collapse
+    # the runtime input to 2D `[gh*gw, d]` against a 3D `[1, gh*gw, d]` const.
+    x = self.embedder(patches).reshape(1, gh, gw, d)
+    x = x + self.folded_pos_embed.reshape(1, gh, gw, d)
+    x = x.reshape(1, gh * gw, d)
     cls_tok = self.cls_token.unsqueeze(0)
     x = torch.cat([cls_tok, x], dim=1)
     for block in self.blocks:
@@ -534,9 +544,7 @@ class _MBartDecoderStepLayer(nn.Module):
         .reshape(1, 1, self.num_heads, self.head_dim)
         .transpose(1, 2)
     )
-    cross_attn = layers.sdpa_rank4(
-        cross_q, cross_k, cross_v, scale=self.scale
-    )
+    cross_attn = layers.sdpa_rank4(cross_q, cross_k, cross_v, scale=self.scale)
     cross_attn = cross_attn.transpose(1, 2).reshape(1, 1, -1)
     hidden_states = residual + self.encoder_attn_out_proj(cross_attn)
 

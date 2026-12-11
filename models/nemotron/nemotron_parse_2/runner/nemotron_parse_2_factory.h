@@ -23,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
 #include "omni/base/stage.h"
@@ -31,6 +32,21 @@
 #include "runtime/executor/executor_settings_base.h"
 
 namespace litert::omni::any2any::nemotron_parse_2 {
+
+// Effective per-subgraph GPU precisions for Nemotron-Parse-2.0. All three GPU
+// subgraphs default to FP32 for OCR numerical fidelity.
+struct NemotronParse2ResolvedGpuPrecisions {
+  GpuOptions::Precision vision = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision projector = GpuOptions::Precision::kFp32;
+  GpuOptions::Precision decoder = GpuOptions::Precision::kFp32;
+};
+
+// Resolves effective per-subgraph GPU precisions with precedence:
+// per-subgraph override > model-wide `gpu_precision` > `force_fp32_on_gpu` >
+// per-subgraph default (FP32 for all Nemotron-Parse-2.0 GPU subgraphs).
+NemotronParse2ResolvedGpuPrecisions
+ResolveNemotronParse2GpuPrecisionsForTesting(
+    const NemotronParse2ModelConfig& config);
 
 // Creates shared `ModelResources` for `nvidia/NVIDIA-Nemotron-Parse-2.0`,
 // compiling `tf_lite_vision_encoder`, optional

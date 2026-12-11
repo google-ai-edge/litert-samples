@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -30,6 +31,7 @@
 #include "absl/strings/string_view.h"
 #include "litert/cc/litert_environment.h"
 #include "litert/cc/litert_expected.h"
+#include "litert/cc/options/litert_gpu_options.h"
 #include "omni/any2any/any2any_session.h"
 #include "omni/base/io_types.h"
 #include "omni/base/model_resources.h"
@@ -303,6 +305,40 @@ TEST(NemotronParse2SessionTest,
   EXPECT_THAT(
       OmniRegistry::Get().CreateSessionFactory("nemotron-parse-2.0", settings),
       StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST(NemotronParse2ModelConfigTest, DefaultsAndParsesGpuPrecision) {
+  NemotronParse2ModelConfig config;
+  EXPECT_FALSE(config.force_fp32_on_gpu);
+  EXPECT_EQ(config.gpu_precision, std::nullopt);
+  EXPECT_EQ(config.vision_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.projector_gpu_precision, std::nullopt);
+  EXPECT_EQ(config.decoder_gpu_precision, std::nullopt);
+
+  const NemotronParse2ResolvedGpuPrecisions defaults =
+      ResolveNemotronParse2GpuPrecisionsForTesting(config);
+  EXPECT_EQ(defaults.vision, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(defaults.projector, GpuOptions::Precision::kFp32);
+  EXPECT_EQ(defaults.decoder, GpuOptions::Precision::kFp32);
+
+  config.gpu_precision = GpuOptions::Precision::kFp16;
+  config.decoder_gpu_precision = GpuOptions::Precision::kFp16WithFp32Accum;
+  const NemotronParse2ResolvedGpuPrecisions overridden =
+      ResolveNemotronParse2GpuPrecisionsForTesting(config);
+  EXPECT_EQ(overridden.vision, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(overridden.projector, GpuOptions::Precision::kFp16);
+  EXPECT_EQ(overridden.decoder, GpuOptions::Precision::kFp16WithFp32Accum);
+
+  ASSERT_OK_AND_ASSIGN(auto empty_prec, ParseGpuPrecision(""));
+  EXPECT_EQ(empty_prec, std::nullopt);
+  ASSERT_OK_AND_ASSIGN(auto fp16_prec, ParseGpuPrecision("fp16"));
+  EXPECT_EQ(fp16_prec, GpuOptions::Precision::kFp16);
+  ASSERT_OK_AND_ASSIGN(auto accum_prec, ParseGpuPrecision("fp16_32"));
+  EXPECT_EQ(accum_prec, GpuOptions::Precision::kFp16WithFp32Accum);
+  ASSERT_OK_AND_ASSIGN(auto fp32_prec, ParseGpuPrecision("fp32"));
+  EXPECT_EQ(fp32_prec, GpuOptions::Precision::kFp32);
+  EXPECT_THAT(ParseGpuPrecision("bad"),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace
