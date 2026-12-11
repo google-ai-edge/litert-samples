@@ -9,7 +9,7 @@ These are not language models, so LiteRT-LM does not run them: an app runs the t
 
 ## Before you start
 
-Everything the [text recipe](../lfm2_5/README.md#before-you-start) lists for the compile stage: for Tensor G6 the Tensor SDK and the option file, for SM8850 Qualcomm's compiler. The encoder graphs call neither litert-torch change the text recipe needs; this recipe was run in the text recipe's environment.
+Everything the [text recipe](../lfm2_5/README.md#before-you-start) lists for the compile stage: for Tensor G6 the Tensor SDK and the option file, for SM8850 Qualcomm's compiler (`ai-edge-litert-sdk-qualcomm` 2.4.0 carries QAIRT 2.52.0.261104 and needs `libc++1` from `apt` on Ubuntu x86_64). The encoder graphs call neither litert-torch change the text recipe needs; this recipe was run in the text recipe's environment.
 
 ## Environment
 
@@ -52,7 +52,7 @@ For SM8850 run `compile` with `--target qualcomm_sm8850` and the Python of the Q
 | `lfm2_5_encoder_350m_prompt_router` | [LiquidAI/LFM2.5-Encoder-350M-Prompt-Router](https://huggingface.co/LiquidAI/LFM2.5-Encoder-350M-Prompt-Router) | `35ca4a04` | `prompt_router` | 4 |
 | `lfm2_5_encoder_350m_spellchecker` | [LiquidAI/LFM2.5-Encoder-350M-Spellchecker](https://huggingface.co/LiquidAI/LFM2.5-Encoder-350M-Spellchecker) | `4e2f724c` | `spellchecker` | 8 |
 
-For `lfm2_5_encoder_230m` the export stage gives these files in the environment above:
+For `lfm2_5_encoder_230m` the export stage gives these files in the environment above (on macOS arm64; Linux x86_64 gives the same byte counts and parity numbers):
 
 | File | Bytes | sha256 |
 |---|---:|---|
@@ -79,7 +79,7 @@ The pools hold each rule's, route's or the text's tokens weighted 1 / count, bui
 
 These steps were run on a Pixel 11 Pro (Tensor G6) and a Galaxy S26 Ultra (SM8850) for four checkpoints ([Checked](#checked)).
 
-`reference` runs the export on the host's CPU for the task's test inputs and writes the core's inputs as `.raw` files with an input list for LiteRT's `run_model`, and the outputs to compare with. Push `run_model` and `libLiteRt.so` of LiteRT 2.4.0 ([`android_arm64`](https://storage.googleapis.com/litert/binaries/2.4.0/android_arm64/run_model)), the SoC's dispatch library (as in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone)) and the compiled model (for SM8850 `compiled_qualcomm_sm8850/model_compiled_SM8850.tflite`):
+`reference` runs the export on the host's CPU for the task's test inputs and writes the core's inputs as `.raw` files with an input list for LiteRT's `run_model`, and the outputs to compare with. Push `run_model` and `libLiteRt.so` of LiteRT 2.4.0 ([`android_arm64`](https://storage.googleapis.com/litert/binaries/2.4.0/android_arm64/run_model)), the SoC's dispatch library (as in the [text recipe](../lfm2_5/README.md#check-a-bundle-on-a-phone); for SM8850, take the Hexagon v81 HTP libraries from the same QAIRT release that compiled the model, `2.52.0.261104` for `ai-edge-litert-sdk-qualcomm` 2.4.0) and the compiled model (for SM8850 `compiled_qualcomm_sm8850/model_compiled_SM8850.tflite`):
 
 ```bash
 python verify_lfm2_5_encoders.py reference --slug lfm2_5_encoder_230m --work out_230m  # out_230m/device_inputs/, reference.npz
