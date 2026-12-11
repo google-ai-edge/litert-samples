@@ -428,9 +428,9 @@ http_archive(
 
 # LiteRT-LM (provides @litert_lm//omni and runtime helpers for Omni models)
 # Pinned GitHub archive includes Git LFS prebuilt shared libraries directly.
-LITERT_LM_COMMIT = "c49e76caa40c35f094e2d21a422f0910e25826a8"
+LITERT_LM_COMMIT = "113d2d508d1eed1a8f5e25741802302c62a0d7b2"
 
-LITERT_LM_SHA256 = "5ba9498fda4834eeef25bbfa251b3ae09a0e4156289d634184a436862db032d8"
+LITERT_LM_SHA256 = "c6b1e9771bf1e683d0ffc9a548da36826449522270b03938976c95dcf66ce7b2"
 
 http_archive(
     name = "litert_lm",
@@ -528,9 +528,9 @@ load("@litert_archive//third_party/google_tensor:workspace.bzl", "google_tensor"
 google_tensor()
 
 # ML Drift ----------------------------------------------------------------------------------
-ML_DRIFT_COMMIT = "e9229fa80c4a99f1855721aec8282f7f4ce86fe4"
+ML_DRIFT_COMMIT = "7b3f399c9c61a19241cf4eb9ffbba67195bb73ea"
 
-ML_DRIFT_SHA256 = "d485e49eb785ce5c0ee2589e3f5aa1a133c5bb9caa0ca88d8a266e96791eac69"
+ML_DRIFT_SHA256 = "c8bf85c35db4dfecea79ccc7b94176a80a99884948c7aafc5b919ba1af16bd49"
 
 http_archive(
     name = "ml_drift",
