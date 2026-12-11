@@ -113,30 +113,20 @@ def embedder(args):
 
 
 def compile_model(args):
-  from ai_edge_litert.aot import aot_compile as aot_lib  # pylint: disable=g-import-not-at-top
-  from ai_edge_litert.aot.vendors.google_tensor import target as gt_target  # pylint: disable=g-import-not-at-top
-
-  out = args.work / "compiled_vision_encoder"
-  if out.exists():
-    raise SystemExit(f"{out} exists; remove it to compile again")
-  text.compile_model(args)
-  result = aot_lib.aot_compile(
-      str(args.export_dir / "vision_encoder_quantized.tflite"),
-      output_dir=out,
-      target=[gt_target.Target(gt_target.SocModel.TENSOR_G6)],
-      keep_going=False,
-      # bfloat16 keeps float32's exponent range for the encoder's activations.
-      google_tensor_truncation_type="bfloat16",
-      google_tensor_extra_options_path=str(args.options_file),
-  )
-  print(result.compilation_report(), flush=True)
-  (compiled,) = result.models
-  partial = [s for s in compiled.partition_stats.subgraph_stats
-             if s.num_ops_offloaded != s.num_total_ops]
-  if partial:
-    raise SystemExit(f"not every op of the vision encoder runs on the TPU:"
-                     f" {partial}")
-  text.show(compiled.path)
+  text.compile_all(args.work, [
+      text.decoder_compile_job(args),
+      (
+          args.export_dir / "vision_encoder_quantized.tflite",
+          args.work / "compiled_vision_encoder",
+          "the vision encoder",
+          {
+              # bfloat16 keeps float32's exponent range for the encoder's
+              # activations.
+              "google_tensor_truncation_type": "bfloat16",
+              "google_tensor_extra_options_path": str(args.options_file),
+          },
+      ),
+  ])
 
 
 def bundle(args):
