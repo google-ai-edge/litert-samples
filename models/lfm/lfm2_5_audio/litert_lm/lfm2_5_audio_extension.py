@@ -481,9 +481,8 @@ class AudioAdapter(nn.Module):
     return self.linear_2(F.gelu(self.linear_1(self.layer_norm(features))))
 
 
-# The NPU sums an int8 fully connected layer in 16-bit floats before its
-# per-row scale. Powers of two moved between a layer and the RELU or
-# activation in front keep the float32 result the same: conv6 over 16 and
+# Power-of-two weight rescaling keeps fp16 intermediates well within 16-bit
+# float range while leaving the float32 result unchanged: conv6 over 16 and
 # pre_encode.out times 16, each FFN's linear2 times 4 and its input over 4.
 _SUB_OUT_SCALE = 16.0
 _FFN_OUT_SCALE = 4.0
