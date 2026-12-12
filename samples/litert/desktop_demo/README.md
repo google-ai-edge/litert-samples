@@ -1,16 +1,18 @@
 # Gemma 4 12B and 26B on the CPU, GPU and NPU of a desktop
 
 A Flutter desktop app in four acts about desktop-grade on-device language models, Gemma 4 12B and 26B A4B, on a
-computer's CPU, GPU and NPU. It runs on macOS on Apple silicon (the CPU and the GPU, through Metal), on Windows x64
-(the CPU and the GPU, through DirectX 12, and the NPU of an Intel Core Ultra Series 3 laptop, Panther Lake, where
-each act shows one side of the NPU) and on Linux x64 and arm64 (the CPU and the GPU, through Vulkan). Everything
-runs on the machine; once the model files are there, the app needs no network.
+computer's CPU, GPU and NPU. It runs on macOS on Apple silicon (the CPU and the GPU, through Metal, and on macOS 27
+the Neural Engine, through Apple Core AI), on Windows x64 (the CPU and the GPU, through DirectX 12, and the NPU of an
+Intel Core Ultra Series 3 laptop, Panther Lake, where each act shows one side of the NPU) and on Linux x64 and arm64
+(the CPU and the GPU, through Vulkan). On Windows x64 and Linux x64 an NVIDIA RTX GPU can take the NPU's lane too,
+through NVIDIA TensorRT for RTX (off by default, [below](#nvidia-rtx)). Everything runs on the machine; once the
+model files are there, the app needs no network.
 
 - **Act 1 — Inference.** The same prompt to Gemma 4 12B on the CPU, the GPU and the NPU, one lane each: decode
   speed in numbers the back of the room can read, time to first token, the answer streaming in, and what the CPU,
   GPU and NPU were doing meanwhile (load or watts). The runs are measured one at a time, then **replayed as a
-  race**, side by side at their real speed. On Panther Lake the NPU decodes the 12B about as fast as the GPU (13.1
-  vs 14.2 tok/s), answers first (0.46 s to the first token), and leaves the GPU free; that it also draws a fraction
+  race**, side by side at their real speed. On Panther Lake the NPU decodes the 12B about as fast as the GPU,
+  answers first, and leaves the GPU free; that it also draws a fraction
   of the power is the claim still to be measured (watts need Memory Integrity off). All three engines stay loaded
   in one process, so switching is instant.
 - **Act 2 — Long context.** A 45-minute meeting transcript (about 7,000 tokens) goes into the 12B's context on the
@@ -36,7 +38,7 @@ runs on the machine; once the model files are there, the app needs no network.
 | ![Act 1 on Panther Lake: Gemma 4 12B on the CPU, the GPU and the NPU, replayed as a race](docs/screenshots/act1-race.jpg) | ![Act 3 on Panther Lake with the 12B commentating on the GPU: the frame over its budget, the model at half its speed](docs/screenshots/act3-runner.jpg) |
 
 Both screenshots are from the Panther Lake laptop. In the second the commentator runs on the GPU, next to the
-scene, and both lose; on the NPU neither does (see [What it measured](#what-it-measured)).
+scene, and both lose; on the NPU neither does (see [what it measured on Windows](windows/README.md)).
 
 Most of the app was developed on a Mac. It is built on
 [`flutter_edge_ai`](https://pub.dev/packages/flutter_edge_ai) and its LiteRT-LM engine
@@ -55,19 +57,49 @@ The app ships no model: you download the `.litertlm` files and point the app at 
 | 4, on the NPU | Gemma 4 26B A4B compiled for the Panther Lake NPU, `gemma4-26B-A4B-it-Intel_PTL_NPU.litertlm` from [litert-community/gemma-4-26B-A4B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-26B-A4B-it-litert-lm) (32K context, NPU only), listed in `ACT4_MODELS`. Any Gemma 4 model with native tool calling works there; the 12B NPU build was measured too | 13.3 GB | — | NPU | — |
 | 4, on the GPU | Gemma 4 26B A4B for the GPU, `gemma-4-26B-A4B-it-gpu.litertlm` from the same repository, on LiteRT-LM's GPU artisan engine (below) | 16.4 GB | GPU (Metal) | GPU (DirectX 12) | GPU (Vulkan) |
 | 2, the short-window model | Gemma 4 E2B, the mobile model, with a 4K window (`ACT2_CONTRAST_MODEL_PATH`): `gemma-4-E2B-it_intel_PTL.litertlm` on the NPU, `gemma-4-E2B-it.litertlm` on a CPU or a GPU, from [litert-community/gemma-4-E2B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) | 2.5–3.0 GB | GPU | NPU | CPU, GPU |
+| 1, 2 and 3, on the Neural Engine | Gemma 4 E2B compiled for Apple Core AI, from the same repository: `gemma-4-E2B-it_coreai_4k.litertlm` (4K context; Acts 1 and 3, and Act 2's short-window model) and `gemma-4-E2B-it_coreai_4k_32k.litertlm` (up to 32K; Act 2) | 3.2 GB each | NPU (macOS 27) | — | — |
 
-- **NPU** is Intel's NPU, through LiteRT-LM's Intel dispatch library and the OpenVINO runtime that
-  `flutter_edge_ai_litertlm` bundles on Windows. macOS has no NPU row: LiteRT-LM does not use the Apple Neural
-  Engine, and the app does not offer it. Linux has no NPU row either.
+- **NPU** is Intel's NPU on Windows, through LiteRT-LM's Intel dispatch library and the OpenVINO runtime that
+  `flutter_edge_ai_litertlm` bundles there, and the Apple Neural Engine on macOS 27, through LiteRT's Apple Core AI
+  dispatch, which every Apple silicon build bundles. Core AI is experimental in `litertlm_dart`, and Gemma 4 E2B is
+  the one model on Hugging Face compiled for it, so on a Mac the NPU lane runs E2B, and so do the other lanes for a
+  race of one model. The app turns on multi-token prediction for a Core AI file that carries its drafter. Before
+  macOS 27 the app offers no NPU lane. On Linux the NPU lane is an NVIDIA RTX GPU or nothing.
 - **Windows on Arm and Intel Macs** are not supported: LiteRT-LM has no build for them.
 - **The standard files are not NPU models.** The NPU refuses them, so the NPU row needs an NPU build
   (`NPU_MODEL_PATH`). An NPU build has a fixed context (32K for Intel's 12B and 26B) and runs only on the NPU.
   Without one there is no NPU lane.
+- **The first load of a Core AI file specializes it for the Mac's chip**, which Core AI then caches: the first load
+  takes up to minutes, later ones seconds ([macOS](macos/README.md)).
 - **The 26B's GPU file runs on LiteRT-LM's GPU artisan engine**, which is not in LiteRT-LM's open source.
   `gpu_artisan: true` in `pubspec.yaml` makes `litertlm_dart`, the runtime under `flutter_edge_ai_litertlm`, bundle
   Google's prebuilt LiteRT-LM library from the LiteRT-LM release and load such files through it, on the GPU only.
 - The app never moves a model to another processor on its own. A backend that fails to load is a failed row, not a
   silent fall back to the CPU.
+
+### NVIDIA RTX
+
+On Windows x64 and Linux x64, LiteRT-LM drives an NVIDIA RTX GPU as an NPU, through NVIDIA TensorRT for RTX. It
+takes the standard file: point `NPU_MODEL_PATH` (and, for Acts 2 and 4, `ACT2_MODEL_PATH` with `ACT2_BACKEND` at
+`npu`, or an `ACT4_MODELS` entry with `"backend": "npu"`) at `gemma-4-12B-it.litertlm`, and the lane labels say
+RTX. It is off by default: it adds about 390 MB of libraries, LiteRT's NVIDIA dispatch from the LiteRT-LM release
+and NVIDIA's TensorRT for RTX and CUDA runtimes, which the build downloads from NVIDIA's PyPI packages under NVIDIA's
+licences, the [TensorRT for RTX SLA](https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html)
+and the [CUDA EULA](https://docs.nvidia.com/cuda/eula/index.html). Turning it on accepts them. In `pubspec.yaml`, add
+one line next to `gpu_artisan`:
+
+```yaml
+hooks:
+  user_defines:
+    litertlm_dart:
+      gpu_artisan: true
+      nvidia_npu: true   # NVIDIA RTX
+```
+
+- The GPU must be an RTX 30, 40 or 50, an L4 or an L40 (compute capability 8.6 to 8.9, or 12.x; not a T4, A100 or
+  H100), with an NVIDIA driver for CUDA 12.9 or newer (575.57 on Linux, 576.57 on Windows).
+- The first load compiles the model for the GPU, which takes minutes for the 12B. The compiled engines are kept in
+  the app's support folder, and later loads reuse them.
 
 ## Requirements
 
@@ -77,10 +109,10 @@ The app ships no model: you download the `.litertlm` files and point the app at 
 | macOS | macOS 14 or newer on Apple silicon, Xcode, CocoaPods, and Rust ([rustup](https://rustup.rs)): `flutter_scene_rapier` has no prebuilt library for the x86_64 half of the universal app and builds it with `cargo` |
 | Linux | x64 or arm64, Ubuntu 22.04 or newer, the packages below; for the GPU a Vulkan driver (NVIDIA's own for an NVIDIA GPU, `mesa-vulkan-drivers` for a Mesa GPU) |
 | Windows | Windows 11, Visual Studio 2022 with "Desktop development with C++", Developer Mode on (Flutter plugins need symlinks), the Visual C++ Redistributable on machines that run the build |
-| NPU | Intel Core Ultra Series 3 (Panther Lake) with the Intel NPU driver |
+| NPU | Intel Core Ultra Series 3 (Panther Lake) with the Intel NPU driver; or macOS 27 on Apple silicon (the Neural Engine); or an NVIDIA RTX GPU ([above](#nvidia-rtx)) |
 | Memory | measured on a 64 GB Panther Lake laptop, with the 12B loaded on all three processors at once; Act 2's 12B also ran on a 24 GB Mac. Act 4's 26B on the GPU peaked at an 11.3 GB memory footprint on a 64 GB Mac mini (32K window) and at a 20.2 GB working set on Panther Lake (16K window). Loading an NPU build writes its weights to `%TEMP%` first (about 13 GB for the 26B) |
-| Disk | the models (above), and the GPU caches LiteRT-LM writes on a model's first GPU load, up to the model's own size again (the 12B's are 6 GB) |
-| Network | the first build downloads the LiteRT-LM native libraries and Google's prebuilt LiteRT-LM (GitHub releases, SHA-256 checked) |
+| Disk | the models (above), and the GPU caches LiteRT-LM writes on a model's first GPU load, up to the model's own size again (the 12B's are 6 GB). Core AI keeps about 1 GB or more per model in `~/Library/Caches/coreai-cache`; RTX keeps its compiled engines in the app's support folder |
+| Network | the first build downloads the LiteRT-LM native libraries and Google's prebuilt LiteRT-LM (GitHub releases, SHA-256 checked); with `nvidia_npu`, NVIDIA's runtimes from PyPI (`files.pythonhosted.org`) |
 | Optional | `ffmpeg` on the PATH (or `FFMPEG=…`) for recording Act 3 to video; [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) for watts on Windows |
 
 ## Set up
@@ -98,7 +130,11 @@ sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev lib
 
 The example is for a Panther Lake laptop. On a Mac or Linux, leave `NPU_MODEL_PATH` empty, set `ACT2_BACKEND` to
 `gpu` with `ACT2_MODEL_PATH` at `gemma-4-12B-it.litertlm`, `ACT2_MAX_TOKENS` at 16384 and `ACT2_CONTRAST_MODEL_PATH`
-at `gemma-4-E2B-it.litertlm`, and list the 26B's GPU file in `ACT4_MODELS` with `"backend": "gpu"`.
+at `gemma-4-E2B-it.litertlm`, and list the 26B's GPU file in `ACT4_MODELS` with `"backend": "gpu"`. On macOS 27, for
+the Neural Engine, set `MODEL_PATH` to `gemma-4-E2B-it.litertlm` and `NPU_MODEL_PATH` to
+`gemma-4-E2B-it_coreai_4k.litertlm`, and for Act 2 set `ACT2_BACKEND` to `npu` with `ACT2_MODEL_PATH` at
+`gemma-4-E2B-it_coreai_4k_32k.litertlm`, `ACT2_MAX_TOKENS` at 32768 and `ACT2_CONTRAST_MODEL_PATH` at
+`gemma-4-E2B-it_coreai_4k.litertlm`.
 
 Download the models from the links above (no login needed), for example with the Hugging Face CLI:
 
@@ -109,6 +145,7 @@ hf download litert-community/gemma-4-26B-A4B-it-litert-lm gemma4-26B-A4B-it-Inte
 hf download litert-community/gemma-4-26B-A4B-it-litert-lm gemma-4-26B-A4B-it-gpu.litertlm --local-dir ~/models   # Act 4 on a GPU
 hf download litert-community/gemma-4-E2B-it-litert-lm gemma-4-E2B-it_intel_PTL.litertlm --local-dir ~/models   # Act 2's mobile model
 hf download litert-community/gemma-4-E2B-it-litert-lm gemma-4-E2B-it.litertlm --local-dir ~/models   # the same, on a CPU or a GPU
+hf download litert-community/gemma-4-E2B-it-litert-lm gemma-4-E2B-it_coreai_4k.litertlm gemma-4-E2B-it_coreai_4k_32k.litertlm --local-dir ~/models   # the Neural Engine
 ```
 
 `config.json` is gitignored. Every setting has a default except `MODEL_PATH` (and, with Act 2 on the NPU,
@@ -230,52 +267,8 @@ including frames from runs the eyes drove themselves. The model card on Hugging 
 
 ## What it measured
 
-Intel Core Ultra X7 358H (Panther Lake, Arc B390, 64 GB), Windows 11, `flutter_edge_ai_litertlm` 1.20.1, profile
-builds in the desktop session.
-
-**Act 1**, Gemma 4 12B, all three engines loaded in one process (`MAX_TOKENS=4096`), the default prompt (70 tokens
-in, about 190 out), second sweep:
-
-| Backend | Load | Time to first token | Decode |
-|---|---|---|---|
-| CPU | 12.1 s | 2.7 s | 8.7 tok/s |
-| GPU (DirectX 12) | 10.0 s | 0.83 s | 14.2 tok/s |
-| NPU (Intel's build) | 16.0 s | 0.46 s | 13.1 tok/s |
-
-**Act 2**, the 7.3K-token transcript and "What cost centre code did finance assign, who said it, and at what
-timestamp?":
-
-| Engine | Window | Transcript in | First token of the answer | Answer |
-|---|---|---|---|---|
-| 12B, NPU | 32K | 19.3 s | 0.44 s | correct, with the cited line, 13.3 tok/s |
-| 12B, GPU | 16K | 27.8 s | 0.98 s | correct, with the cited line, 13.1 tok/s |
-| E2B, NPU (the mobile model) | 4K | refused: `7267 >= 4096` | — | — |
-
-On a Mac (M4 Pro, 24 GB) the 12B on Metal at a 16K window takes the transcript in 33.8 s and answers correctly.
-
-**Act 3**, the 12B commentating (1280×720, calibrated to a 60 fps budget: 896 m draw distance, vegetation ×5.5,
-render scale 2.5, about 50K instances). The commentator's solo speed with the scene at its lightest is 10.6 tok/s
-on the GPU and 10.7 on the NPU:
-
-| Commentator | Scene | Commentator speed | First token |
-|---|---|---|---|
-| off | 54.8 fps | — | — |
-| GPU | 51.9 fps | **4.9 tok/s, 46 % of its solo speed** | 7.9 s |
-| NPU | 55.5 fps | 12.0 tok/s, all of it | 1.5 s |
-
-On the GPU the scene and the model share the iGPU, and both lose: the frame rate drops and the model runs at half
-speed. On the NPU the scene keeps its frame rate and the model its speed.
-
-**Act 4**, the bundled meeting, thinking on. The GPU rows ran on `flutter_edge_ai_litertlm` 1.23.0, the Mac one on
-a Mac mini (M5 Pro, 64 GB, macOS 27), the Linux one on a cloud machine with an NVIDIA A100 (40 GB, Ubuntu):
-
-| Model | Processor | Follow-ups done | Rules kept | Calls | Run | Decode |
-|---|---|---|---|---|---|---|
-| 26B A4B (Intel's build) | Panther Lake NPU | 13 of 13 | 4 of 4 | 14 | 5.7 min (load 20 s) | 17 tok/s |
-| 12B (Intel's build) | Panther Lake NPU | 9 of 9 | 4 of 4 | 12 | 6.7 min (load 15 s) | 13 tok/s |
-| 26B A4B (GPU file) | Panther Lake GPU (Arc B390), 16K window | 9 of 9 | 4 of 4 | 10 | 3.2 min (load 38 s) | 22 tok/s |
-| 26B A4B (GPU file) | M5 Pro GPU (Metal), 32K window | 8 of 8 | 4 of 4 | 9 | 1.7 min (load 13 s) | 46 tok/s |
-| 26B A4B (GPU file) | NVIDIA A100 (Vulkan), 32K window | 12 of 12 | 4 of 4 | 13 | 2.6 min (load 41 s) | 35 tok/s |
+Each platform's numbers are next to its runner: [Windows](windows/README.md) (the Panther Lake laptop, all four
+acts), [macOS](macos/README.md) (the Neural Engine, Act 2 and Act 4) and [Linux](linux/README.md) (Act 4 on the GPU).
 
 ## Configuration
 
@@ -299,7 +292,7 @@ exit code 2 in a headless run.
 | `ACT2_CONTRAST_MODEL_PATH`, `ACT2_CONTRAST_MAX_TOKENS` | —, 4096 | the engine that must not fit the transcript: the mobile model, E2B. Unset or the same file as the Act 2 model, the act says so instead of comparing |
 | `ACT2_TRANSCRIPT` | the bundled meeting | a `[mm:ss] Speaker: text` file |
 | `ACT2_QUESTION`, `ACT2_MAX_OUTPUT_TOKENS` | —, 300 | ask unattended |
-| `NPU_MODEL_PATH` | — | the NPU build for Acts 1 and 3 (Act 2 and Act 4 name their own); without it there is no NPU lane. `ACT3_NPU_MODEL_PATH` still works |
+| `NPU_MODEL_PATH` | — | the NPU build for Acts 1 and 3 (Act 2 and Act 4 name their own), or for [NVIDIA RTX](#nvidia-rtx) the standard file; without it there is no NPU lane. `ACT3_NPU_MODEL_PATH` still works |
 | `ACT3_TARGET_FPS` | 60 | frame budget; 0 = the display's refresh rate |
 | `ACT3_CALIBRATE`, `ACT3_BASELINE` | true, true | the load ladder and the solo-speed pass |
 | `ACT3_VIEW_CHUNKS`, `ACT3_PROP_DENSITY`, `ACT3_RENDER_SCALE`, `ACT3_SHADOWS`, `ACT3_POST` | 7, 1.0, 1.0, true, true | load dials (the calibrator sets the first three) |
@@ -369,7 +362,8 @@ repository. Gemma 4 12B, 26B A4B and E2B, EmbeddingGemma 2, and the LiteRT-LM co
 ([Gemma 4 licence](https://ai.google.dev/gemma/docs/gemma_4_license)); the fine-tuned eyes carry the licence on their
 model card. The Hugging Face repositories are not gated. The LiteRT-LM runtime and Google's prebuilt
 LiteRT-LM for the 26B's GPU file (both Apache-2.0) and, on Windows, Intel's OpenVINO NPU runtime are downloaded by
-`litertlm_dart` at build time.
+`litertlm_dart` at build time. With `nvidia_npu`, so are NVIDIA's TensorRT for RTX and CUDA runtimes, under NVIDIA's
+licences ([NVIDIA RTX](#nvidia-rtx)).
 
 ## Tests
 
@@ -390,8 +384,9 @@ loop. Anything that needs a model or a GPU is checked in headless runs (above).
 
 ## Known limitations
 
-- **The NPU is Windows on Intel Core Ultra only**, and the NPU lane needs an NPU build of the model
-  (`NPU_MODEL_PATH`). Intel's builds of the 12B and the 26B are for Panther Lake.
+- **The NPU lane needs an NPU build of the model** (`NPU_MODEL_PATH`), except on an NVIDIA RTX GPU. Intel's builds
+  of the 12B and the 26B are for Panther Lake; for Apple Core AI, Gemma 4 E2B. Act 4 was not run on the Neural
+  Engine.
 - **Act 3 needs a desktop session.** Over ssh nothing renders on Windows (session 0); on Linux the scene needs a
   display, and on a virtual one (Xvfb) it is drawn by the CPU at a frame or two a second.
 - `DEMO_WINDOW`, `DEMO_ON_TOP` and `DEMO_NO_FOCUS` are macOS only; on Windows and Linux the window opens at 1280×720.

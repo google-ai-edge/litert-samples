@@ -83,7 +83,7 @@ class BenchmarkRun {
   final String responsePreview;
   final String? error;
 
-  /// Why a backend was skipped (e.g. "needs an NPU build (NPU_MODEL_PATH)").
+  /// Why a backend was skipped (e.g. "needs NPU_MODEL_PATH").
   final String? reason;
 
   /// Power / utilisation averaged over the measured generation (null = no sidecar).

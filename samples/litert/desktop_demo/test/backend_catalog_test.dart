@@ -30,18 +30,40 @@ void main() {
   test('the NPU needs an NPU build', () {
     final none = const BackendCatalog(macOS: false).status(PreferredBackend.npu);
     expect(none.isAvailable, isFalse);
-    expect(none.reason, 'needs an NPU build (NPU_MODEL_PATH)');
+    expect(none.reason, 'needs NPU_MODEL_PATH');
 
     final built = const BackendCatalog(npuBuild: true, macOS: false).status(PreferredBackend.npu);
     expect(built.isAvailable, isTrue);
     expect(built.reason, isNull);
   });
 
-  test('macOS never offers the NPU, with a build or without', () {
+  test('macOS before 27 never offers the NPU, with a build or without', () {
     for (final npuBuild in [false, true]) {
-      final s = BackendCatalog(npuBuild: npuBuild, macOS: true).status(PreferredBackend.npu);
+      final s = BackendCatalog(npuBuild: npuBuild, macOS: true, macOSMajor: 26).status(PreferredBackend.npu);
       expect(s.isAvailable, isFalse);
-      expect(s.reason, 'LiteRT-LM has no Neural Engine path on macOS');
+      expect(s.reason, 'the Neural Engine needs macOS 27 (Apple Core AI)');
     }
+  });
+
+  test('macOS 27 offers the Neural Engine with an NPU build only', () {
+    final none = const BackendCatalog(macOS: true, macOSMajor: 27).status(PreferredBackend.npu);
+    expect(none.isAvailable, isFalse);
+    expect(none.reason, 'needs NPU_MODEL_PATH');
+
+    final built = const BackendCatalog(npuBuild: true, macOS: true, macOSMajor: 27).status(PreferredBackend.npu);
+    expect(built.isAvailable, isTrue);
+  });
+
+  test('the macOS major version is read from the OS version string', () {
+    expect(hostMacOSMajor('Version 27.0.1 (Build 26A434)'), 27);
+    expect(hostMacOSMajor('Version 15.6 (Build 24G84)'), 15);
+    expect(hostMacOSMajor('"Windows 10 Pro" 10.0 (Build 26200)'), 0);
+  });
+
+  test('the NPU lane is named RTX for a standard file on Linux x64 or Windows x64 only', () {
+    expect(npuLaneLabel(compiledForNpu: false, rtxHost: true), 'RTX');
+    expect(npuLaneLabel(compiledForNpu: true, rtxHost: true), 'NPU');
+    expect(npuLaneLabel(compiledForNpu: true, rtxHost: false), 'NPU');
+    expect(npuLaneLabel(compiledForNpu: false, rtxHost: false), 'NPU');
   });
 }

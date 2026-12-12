@@ -40,7 +40,7 @@ class BenchmarkRunner {
 
   /// Emits a [BenchmarkRun] for every state change of every backend. The
   /// last emission per backend is its final result.
-  /// [modelPathFor] picks each backend's file: the NPU wants an NPU build.
+  /// [modelPathFor] picks each backend's file: the NPU lane takes NPU_MODEL_PATH.
   Stream<BenchmarkRun> runComparison({
     required String Function(PreferredBackend backend) modelPathFor,
     required int maxTokens,

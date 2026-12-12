@@ -68,8 +68,8 @@ class DemoConfig {
 
   /// [runtime] is the parsed `DEMO_CONFIG` object and the error reading it
   /// produced, if any. Separate from [DemoConfig.fromEnvironment] for tests.
-  /// [macOS] stands in for the host check in tests (see [BackendCatalog]).
-  factory DemoConfig.fromOverrides((Map<String, Object?>, String?) runtime, {bool? macOS}) {
+  /// [macOS] and [macOSMajor] stand in for the host check in tests (see [BackendCatalog]).
+  factory DemoConfig.fromOverrides((Map<String, Object?>, String?) runtime, {bool? macOS, int? macOSMajor}) {
     final k = _Keys(runtime);
 
     final modelPath = k.str('MODEL_PATH', const String.fromEnvironment('MODEL_PATH'));
@@ -96,17 +96,17 @@ class DemoConfig {
       autorunQuestion: k.str('ACT2_QUESTION', const String.fromEnvironment('ACT2_QUESTION')),
       maxOutputTokens: k.integer('ACT2_MAX_OUTPUT_TOKENS', const int.fromEnvironment('ACT2_MAX_OUTPUT_TOKENS', defaultValue: 300)),
     );
-    // An NPU build has one fixed window, so the long-context model and the
-    // small contrast model cannot both default to NPU_MODEL_PATH.
+    // The long-context model and the small contrast model cannot both default
+    // to NPU_MODEL_PATH: an NPU build has one fixed window.
     if (act2.backend == PreferredBackend.npu && act2.modelPathOr('').isEmpty) {
-      k.errors.add('ACT2_MODEL_PATH: required when ACT2_BACKEND is npu (an NPU build of the long-context model)');
+      k.errors.add('ACT2_MODEL_PATH: required when ACT2_BACKEND is npu (an NPU build of the long-context model, or the standard file on an RTX PC)');
     }
 
     // ACT3_NPU_MODEL_PATH is the older name, from when only Act 3 had it.
     var npuModel = k.str('NPU_MODEL_PATH', const String.fromEnvironment('NPU_MODEL_PATH'));
     if (npuModel.isEmpty) npuModel = k.str('ACT3_NPU_MODEL_PATH', const String.fromEnvironment('ACT3_NPU_MODEL_PATH'));
     if (npuModel.isNotEmpty && !File(npuModel).existsSync()) k.errors.add('NPU_MODEL_PATH: no file at $npuModel');
-    final catalog = BackendCatalog(npuBuild: npuModel.isNotEmpty, macOS: macOS);
+    final catalog = BackendCatalog(npuBuild: npuModel.isNotEmpty, macOS: macOS, macOSMajor: macOSMajor);
     final backends = <PreferredBackend>[
       if (backendsSet.trim().isEmpty) ...[
         PreferredBackend.cpu,
@@ -151,9 +151,9 @@ class DemoConfig {
           k.fail('ACT3_TIME_OF_DAY', dayStart, 'expected ${DayPhase.values.map((p) => p.name).join('|')}', DayPhase.day),
     );
 
-    // Like ACT2_MODEL_PATH for Act 2: an NPU lane needs an NPU build.
+    // Like ACT2_MODEL_PATH for Act 2: an NPU lane needs its own file.
     if (npuModel.isEmpty && (backends.contains(PreferredBackend.npu) || act3.narratorPlan.any((p) => p.$1 == 'npu'))) {
-      k.errors.add('NPU_MODEL_PATH: required when BACKENDS or ACT3_NARRATOR_PLAN names npu (an NPU build)');
+      k.errors.add('NPU_MODEL_PATH: required when BACKENDS or ACT3_NARRATOR_PLAN names npu (an NPU build, or the standard file on an RTX PC)');
     }
 
     final act4 = Act4Spec._parse(k);
@@ -214,9 +214,10 @@ class DemoConfig {
   /// Empty when unset: the scene still runs, every model row says so.
   final String modelPath;
 
-  /// The model for the NPU in Acts 1 and 3 (`NPU_MODEL_PATH`): an
-  /// NPU-compiled build. The standard file does not load on the NPU, so
-  /// without this there is no NPU lane.
+  /// The model for the NPU in Acts 1 and 3 (`NPU_MODEL_PATH`): a build
+  /// compiled for the NPU (Intel, Apple Core AI), or on an NVIDIA RTX PC the
+  /// standard file, which TensorRT for RTX compiles at its first load.
+  /// Without it there is no NPU lane.
   final String? npuModelPath;
 
   String modelPathFor(PreferredBackend b) =>
@@ -314,7 +315,7 @@ class DemoConfig {
 }
 
 /// Act 2's long-context engine: its own file, backend and window; on the NPU
-/// an NPU build (`ACT2_MODEL_PATH`).
+/// `ACT2_MODEL_PATH` (an NPU build, or the standard file on an RTX PC).
 class Act2Spec {
   const Act2Spec({
     required String modelPath,
@@ -460,8 +461,8 @@ class Act3Spec {
   /// run has nothing for the narrator to talk about.
   final double pilotMissRate;
 
-  /// NPU-compiled bundle for the narrator's NPU row (Intel's Panther Lake
-  /// build of Gemma 4 12B). Null = no NPU lane in Act 3.
+  /// The narrator's file on the NPU (`NPU_MODEL_PATH`): an NPU build, or the
+  /// standard file on an RTX PC. Null = no NPU lane in Act 3.
   final String? npuModelPath;
 
   final int bodyCount;

@@ -133,7 +133,7 @@ void main() {
     }
     expect(pool.askedFor.keys, [PreferredBackend.cpu]);
     expect(last[PreferredBackend.npu]!.status, BenchmarkRunStatus.unavailable);
-    expect(last[PreferredBackend.npu]!.reason, 'needs an NPU build (NPU_MODEL_PATH)');
+    expect(last[PreferredBackend.npu]!.reason, 'needs NPU_MODEL_PATH');
     expect(last[PreferredBackend.cpu]!.status, BenchmarkRunStatus.ok);
   });
 

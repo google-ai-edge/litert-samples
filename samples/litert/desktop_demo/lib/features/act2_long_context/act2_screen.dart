@@ -64,7 +64,7 @@ class _Act2ScreenState extends State<Act2Screen> {
       final ctl = LongContextController(
         pool: widget.pool,
         spec: widget.config.act2,
-        // On the NPU the contrast engine needs the NPU build too.
+        // On the NPU the contrast engine needs its own NPU file too.
         fallbackModelPath: widget.config.modelPathFor(widget.config.act2.backend),
         transcript: t,
       );

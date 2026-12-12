@@ -38,15 +38,25 @@ class BackendStatus {
 }
 
 class BackendCatalog {
-  /// [npuBuild]: `NPU_MODEL_PATH` is set. A standard file does not load on an NPU.
-  const BackendCatalog({this.npuBuild = false, this.macOS});
+  /// [npuBuild]: `NPU_MODEL_PATH` is set: a file compiled for an NPU, or on
+  /// Linux x64 and Windows x64 the standard file for an NVIDIA RTX GPU, which
+  /// LiteRT-LM drives as an NPU (TensorRT for RTX, `nvidia_npu` in pubspec.yaml).
+  const BackendCatalog({this.npuBuild = false, this.macOS, this.macOSMajor});
 
   final bool npuBuild;
 
   /// Stands in for the host check in tests; null asks the host.
   final bool? macOS;
 
+  /// The macOS major version; stands in for the host in tests, null asks it.
+  final int? macOSMajor;
+
+  /// The Neural Engine runs through Apple Core AI, which starts at macOS 27.
+  static const coreAiMinMacOS = 27;
+
   bool get _onMacOS => macOS ?? Platform.isMacOS;
+
+  int get _macOSMajor => macOSMajor ?? hostMacOSMajor(Platform.operatingSystemVersion);
 
   BackendStatus status(PreferredBackend backend) {
     switch (backend) {
@@ -57,18 +67,18 @@ class BackendCatalog {
           availability: BackendAvailability.available,
         );
       case PreferredBackend.npu:
-        if (_onMacOS) {
+        if (_onMacOS && _macOSMajor < coreAiMinMacOS) {
           return BackendStatus(
             backend: backend,
             availability: BackendAvailability.unavailable,
-            reason: 'LiteRT-LM has no Neural Engine path on macOS',
+            reason: 'the Neural Engine needs macOS $coreAiMinMacOS (Apple Core AI)',
           );
         }
         if (!npuBuild) {
           return BackendStatus(
             backend: backend,
             availability: BackendAvailability.unavailable,
-            reason: 'needs an NPU build (NPU_MODEL_PATH)',
+            reason: 'needs NPU_MODEL_PATH',
           );
         }
         return BackendStatus(backend: backend, availability: BackendAvailability.available);
@@ -76,9 +86,25 @@ class BackendCatalog {
   }
 }
 
+/// The major version in `Platform.operatingSystemVersion` on macOS
+/// ("Version 27.0.1 (Build 26A434)"); 0 when it cannot be read.
+int hostMacOSMajor(String osVersion) =>
+    int.tryParse(RegExp(r'Version (\d+)').firstMatch(osVersion)?.group(1) ?? '') ?? 0;
+
+/// What the NPU lane runs on, set once at start from the configured NPU files
+/// ([npuLaneLabel]): the lane labels name the device, not LiteRT-LM's backend.
+String npuLabel = 'NPU';
+
+/// 'RTX' for a standard file on the NPU lane of Linux x64 or Windows x64
+/// ([rtxHost]): only NVIDIA TensorRT for RTX compiles such a file there (the
+/// app loads with no fallback, so it runs there or fails). 'NPU' for a file
+/// compiled for an NPU (Intel, Apple).
+String npuLaneLabel({required bool compiledForNpu, required bool rtxHost}) =>
+    !compiledForNpu && rtxHost ? 'RTX' : 'NPU';
+
 String backendLabel(PreferredBackend? b) => switch (b) {
       PreferredBackend.cpu => 'CPU',
       PreferredBackend.gpu => 'GPU',
-      PreferredBackend.npu => 'NPU',
+      PreferredBackend.npu => npuLabel,
       null => '—',
     };

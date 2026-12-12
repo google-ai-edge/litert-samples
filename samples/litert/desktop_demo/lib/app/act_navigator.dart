@@ -14,6 +14,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../core/engines/backend_catalog.dart';
 import '../core/engines/engine_pool.dart';
 import '../core/power/power_source.dart';
 import '../features/act1_inference/act1_screen.dart';
@@ -33,10 +34,10 @@ class ActNavigator extends StatelessWidget {
   final EnginePool pool;
   final PowerSource power;
 
-  static const acts = [
-    (n: 1, title: 'Inference', subtitle: 'Same model, same prompt: CPU · GPU · NPU'),
+  static final acts = [
+    (n: 1, title: 'Inference', subtitle: 'Same model, same prompt: CPU · GPU · $npuLabel'),
     (n: 2, title: 'Long context', subtitle: 'A 45-minute meeting in one piece'),
-    (n: 3, title: "The NPU's own argument", subtitle: 'Heavy 3D on the GPU, live commentary on the NPU'),
+    (n: 3, title: "The NPU's own argument", subtitle: 'Heavy 3D on the GPU, live commentary on the $npuLabel'),
     (n: 4, title: 'Meeting agent', subtitle: 'Gemma 4 does the follow-up of a meeting with tools'),
   ];
 
