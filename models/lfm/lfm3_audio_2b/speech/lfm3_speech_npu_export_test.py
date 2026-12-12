@@ -52,6 +52,8 @@ class Lfm3SpeechNpuExportTest(unittest.TestCase):
     ):
       self.assertIn(required, defs)
     self.assertNotIn("Lfm25AudioVocoderNpu", defs)
+    self.assertIn("qualcomm_vtcm_size=0", src)
+    self.assertNotIn("qualcomm_vtcm_size=4", src)
 
   @unittest.skipIf(sp is None, "torch/safetensors not installed in test env")
   def test_speech_compile_sources_prefixes(self):

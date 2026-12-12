@@ -1,6 +1,6 @@
 # LFM3 Speech Output NPU Subgraphs
 
-Exports the standalone speech output subgraphs shared by [LiquidAI/LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) and [LiquidAI/LFM3-Omni-2B](https://huggingface.co/LiquidAI/LFM3-Omni-2B) into static-shape, fp16-safe `.tflite` graphs using pure builtin LiteRT ops (no `odml.rms_norm` composites, `BOOL`/`SELECT_V2`, `TRANSPOSE_CONV`, or `-1e9` masks), ready for CPU (`dynamic_wi8_afp32`), Google Tensor G6 (`bfloat16`), and Qualcomm SM8850 (`O3`, `vtcm_size=4`):
+Exports the standalone speech output subgraphs shared by [LiquidAI/LFM3-Audio-2B](https://huggingface.co/LiquidAI/LFM3-Audio-2B) and [LiquidAI/LFM3-Omni-2B](https://huggingface.co/LiquidAI/LFM3-Omni-2B) into static-shape, fp16-safe `.tflite` graphs using pure builtin LiteRT ops (no `odml.rms_norm` composites, `BOOL`/`SELECT_V2`, `TRANSPOSE_CONV`, or `-1e9` masks), ready for CPU (`dynamic_wi8_afp32`), Google Tensor G6 (`bfloat16`), and Qualcomm SM8850 (`O3`, `vtcm_size=0`, auto-max VTCM / 8 MB on SM8850):
 
 - `<prefix>_frame_embed_fp32.tflite`: `codes [1, 12] -> embeds [1, 1, 2048]`
 - `<prefix>_depth_proj_{fp32,quantized,int8}.tflite`: `hidden [1, 2048] -> depth_in [1, 12, 1024]`
