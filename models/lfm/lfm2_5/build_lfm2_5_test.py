@@ -192,7 +192,7 @@ class CompiledModelValidationTest(absltest.TestCase):
 
 class CompileAndBundleTest(absltest.TestCase):
 
-  def _make_sm8850_mocks(self, apply_fn):
+  def _make_sm8850_mocks(self, apply_fn, seen_kwargs=None):
     sdk_mod = types.ModuleType("ai_edge_litert_sdk_qualcomm")
     sdk_mod.path_to_sdk_libs = lambda: "/fake/qairt"
 
@@ -218,7 +218,9 @@ class CompileAndBundleTest(absltest.TestCase):
       def __init__(self, **_kwargs):
         pass
 
-      def __call__(self, input_model, output_model, **_kwargs):
+      def __call__(self, input_model, output_model, **kwargs):
+        if seen_kwargs is not None:
+          seen_kwargs.append(kwargs)
         apply_fn(input_model, output_model)
 
     apply_mod = types.ModuleType("ai_edge_litert.aot.core.apply_plugin")
@@ -266,13 +268,16 @@ class CompileAndBundleTest(absltest.TestCase):
       def succeeding_apply(_inp, out_model):
         _valid_dispatch_model(out_model.path)
 
-      mocks_ok = self._make_sm8850_mocks(succeeding_apply)
+      seen_kwargs = []
+      mocks_ok = self._make_sm8850_mocks(succeeding_apply, seen_kwargs)
       with mock.patch.dict(sys.modules, mocks_ok), mock.patch.object(
           build_lfm2_5, "_fuse_fc_dequantize",
           side_effect=lambda src, dst: dst.write_bytes(b"fused"),
       ):
         build_lfm2_5.compile_model(args)
 
+      self.assertLen(seen_kwargs, 1)
+      self.assertEqual(seen_kwargs[0]["qualcomm_vtcm_size"], 0)
       self.assertTrue((compiled_dir / "model_compiled_SM8850.tflite").is_file())
       self.assertEqual(list(work.glob(".compiled_qualcomm_sm8850.*")), [])
 
