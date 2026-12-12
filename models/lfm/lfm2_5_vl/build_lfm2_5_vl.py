@@ -210,7 +210,7 @@ def _compile_sm8850(src, out):
         soc_model="SM8850", libs=str(plugin.parent),
         sdk_libs_path=str(sdk.path_to_sdk_libs()),
         qualcomm_optimization_level="O3", qualcomm_log_level="off",
-        qualcomm_enable_weight_sharing="true", qualcomm_vtcm_size=4)
+        qualcomm_enable_weight_sharing="true", qualcomm_vtcm_size=0)
   text._offloaded_or_exit(out_model.partition_stats, "SM8850")  # pylint: disable=protected-access
   text.check_compiled_model(out)
   return out
