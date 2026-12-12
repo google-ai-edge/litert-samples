@@ -134,6 +134,60 @@ class BuildLfm3Audio2bSm8850Test(unittest.TestCase):
           ],
       )
 
+  def test_compile_sm8850_uses_auto_max_vtcm(self):
+    seen = []
+
+    class FakeModel:
+
+      def __init__(self, path):
+        self.path = Path(path)
+        self.partition_stats = types.SimpleNamespace(subgraph_stats=[])
+
+      @classmethod
+      def create_from_path(cls, path):
+        return cls(path)
+
+    class FakeApplyPlugin:
+
+      def __init__(self, **_kwargs):
+        pass
+
+      def __call__(self, **kwargs):
+        seen.append(kwargs)
+
+    sdk_mod = types.ModuleType("ai_edge_litert_sdk_qualcomm")
+    sdk_mod.path_to_sdk_libs = lambda: "/fake/qairt"
+    aot_types_mod = types.ModuleType("ai_edge_litert.aot.core.aot_types")
+    aot_types_mod.Model = FakeModel
+    common_mod = types.ModuleType("ai_edge_litert.aot.core.common")
+    common_mod.get_resource = lambda rel: Path("/fake") / rel
+    apply_mod = types.ModuleType("ai_edge_litert.aot.core.apply_plugin")
+    apply_mod.ApplyPlugin = FakeApplyPlugin
+
+    fake_modules = {
+        "ai_edge_litert": types.ModuleType("ai_edge_litert"),
+        "ai_edge_litert_sdk_qualcomm": sdk_mod,
+        "ai_edge_litert.aot": types.ModuleType("ai_edge_litert.aot"),
+        "ai_edge_litert.aot.core": types.ModuleType("ai_edge_litert.aot.core"),
+        "ai_edge_litert.aot.core.aot_types": aot_types_mod,
+        "ai_edge_litert.aot.core.common": common_mod,
+        "ai_edge_litert.aot.core.apply_plugin": apply_mod,
+    }
+    with tempfile.TemporaryDirectory() as td:
+      src = Path(td) / "in.tflite"
+      out = Path(td) / "out.tflite"
+      src.write_bytes(b"src")
+      with (
+          mock.patch.dict(sys.modules, fake_modules),
+          mock.patch.object(mod.lfm2_5, "_fuse_fc_dequantize"),
+          mock.patch.object(mod.lfm2_5, "_offloaded_or_exit"),
+          mock.patch.object(mod.lfm2_5, "check_compiled_model"),
+      ):
+        mod._compile_sm8850(src, out, fuse_fc=True)  # pylint: disable=protected-access
+
+    self.assertEqual(len(seen), 1)
+    self.assertEqual(seen[0]["qualcomm_vtcm_size"], 0)
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -28,7 +28,7 @@ or `-1e9` masks):
   - `codec_window_f32.npy`: `[1280]` float32 Hann synthesis window (hop=320)
 
 Also provides `compile_speech_graphs` for AOT compilation to Google Tensor G6
-(`bfloat16`) or Qualcomm SM8850 (`O3`, `vtcm_size=4`).
+(`bfloat16`) or Qualcomm SM8850 (`O3`, `vtcm_size=0`, auto-max VTCM / 8 MB on SM8850).
 """
 
 from collections.abc import Mapping
@@ -763,7 +763,7 @@ def compile_speech_graphs(
             qualcomm_optimization_level='O3',
             qualcomm_log_level='off',
             qualcomm_enable_weight_sharing='true',
-            qualcomm_vtcm_size=4,
+            qualcomm_vtcm_size=0,
         )
       lfm2_5._offloaded_or_exit(out_model.partition_stats, 'SM8850')  # pylint: disable=protected-access
       outputs.append(dst)

@@ -128,7 +128,7 @@ def _compile_sm8850(src: Path, out: Path, fuse_fc: bool) -> None:
         qualcomm_optimization_level="O3",
         qualcomm_log_level="off",
         qualcomm_enable_weight_sharing="true",
-        qualcomm_vtcm_size=4,
+        qualcomm_vtcm_size=0,
     )
   lfm2_5._offloaded_or_exit(out_model.partition_stats, "SM8850")  # pylint: disable=protected-access
   lfm2_5.check_compiled_model(out)
