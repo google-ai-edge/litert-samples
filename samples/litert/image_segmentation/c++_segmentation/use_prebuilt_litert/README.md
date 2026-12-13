@@ -38,12 +38,14 @@ wget -O litert.aar \
 unzip litert.aar "jni/arm64-v8a/libLiteRt.so" -d extracted/
 ```
 
-> **Tip**: The AAR also contains `libLiteRtOpenClAccelerator.so` (GPU accelerator).
-> Extract it the same way if you need GPU support:
+> **Tip**: For GPU support, also extract the GPU accelerator `.so` from the AAR
+> (`libLiteRtClGlAccelerator.so` in LiteRT 2.1.4+, or `libLiteRtOpenClAccelerator.so`
+> in earlier versions such as 2.1.1; in 2.4+ it is published in the `litert-gpu` AAR):
 > ```bash
-> unzip litert.aar "jni/arm64-v8a/libLiteRtOpenClAccelerator.so" -d extracted/
+> unzip litert.aar "jni/arm64-v8a/libLiteRt*Accelerator.so" -d extracted/
 > ```
-> Place it alongside `libLiteRt.so` in `litert_cc_sdk/`.
+> Pass it via `--gpu_accel_so=...` to `build_prebuilt.sh`, or place it alongside
+> `libLiteRt.so` in `litert_cc_sdk/`.
 
 ### Step 2 — Run `build_prebuilt.sh`
 
@@ -75,14 +77,14 @@ The script pushes the binary, libraries, shaders, and model to the device,
 runs inference, and pulls `output_segmented.png` back automatically.
 
 ```bash
-# CPU
-./deploy_and_run_on_android.sh --accelerator=cpu --phone=s25 build/
+# CPU (works on any arm64-v8a Android device; --phone is not required)
+./deploy_and_run_on_android.sh --accelerator=cpu build/
 
-# GPU (OpenCL)
-./deploy_and_run_on_android.sh --accelerator=gpu --phone=s25 build/
+# GPU (works on any arm64-v8a Android device, e.g. Pixel 8, S24, S25)
+./deploy_and_run_on_android.sh --accelerator=gpu build/
 
 # GPU with zero-copy GL buffers
-./deploy_and_run_on_android.sh --accelerator=gpu --use_gl_buffers --phone=s25 build/
+./deploy_and_run_on_android.sh --accelerator=gpu --use_gl_buffers build/
 
 # NPU (Qualcomm S25 / SM8750, AOT compiled model)
 ./deploy_and_run_on_android.sh \
@@ -125,7 +127,7 @@ runs inference, and pulls `output_segmented.png` back automatically.
     build/
 ```
 
-**`--phone` values**: `s24` (Snapdragon 8 Gen 3), `s25` (Snapdragon 8 Elite), `s26` (Exynos2600), `pixel10` (Google Tensor G5), `dim9400` (MediaTek Dimensity 9400)
+**`--phone` values (only required for `--accelerator=npu`)**: `s24` (Snapdragon 8 Gen 3), `s25` (Snapdragon 8 Elite), `s26` (Exynos2600), `pixel10` (Google Tensor G5), `dim9400` (MediaTek Dimensity 9400)
 
 The Qualcomm NPU requires:
 - `libLiteRtDispatch_Qualcomm.so` from the [LiteRT NPU runtime libraries](https://github.com/google-ai-edge/LiteRT/releases/tag/v2.1.1) zip
