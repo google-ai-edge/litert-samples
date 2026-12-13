@@ -159,9 +159,9 @@ flutter:
 
 # The Qualcomm NPU is opt-in: the build hook (litertlm_dart's, under whose name
 # the key lives) bundles the QNN runtime (Android, Linux arm64) only with this.
-# Apple Core AI NPU (macOS arm64) follows the same opt-in CodeAsset pattern.
+# Apple Core AI (macOS arm64) needs no opt-in: litertlm_dart 0.21 bundles its
+# dispatch in every macOS arm64 build.
 hooks:
   user_defines:
     litertlm_dart:
       qualcomm_npu: true
-      apple_coreai_npu: true

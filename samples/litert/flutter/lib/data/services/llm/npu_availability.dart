@@ -103,7 +103,8 @@ NpuAvailability npuAvailabilityFor(
 
 /// The NPU vendor this build runs on each ABI: litertlm_dart's
 /// `NpuStack.abis`, narrowed to the stacks the app bundles (Qualcomm by its
-/// opt-in, Intel in every Windows x64 build, Apple Core AI on macOS arm64).
+/// opt-in, Intel in every Windows x64 build, Apple Core AI in every macOS
+/// arm64 build).
 const kAppNpuStacks = {
   'android_arm64': 'Qualcomm',
   'linux_arm64': 'Qualcomm',
@@ -425,10 +426,10 @@ final class PlatformNpuProbes implements NpuProbes {
     ];
     return candidates.any((path) => File(path).existsSync())
         ? null
-        : 'LiteRtDispatch_AppleCoreAI is not in $frameworksDir. Enable '
-              'hooks.user_defines.litertlm_dart.apple_coreai_npu: true in '
-              'pubspec.yaml and rebuild to run Apple Neural Engine models on '
-              'macOS';
+        : 'LiteRtDispatch_AppleCoreAI is not in $frameworksDir. Every macOS '
+              'arm64 build with litertlm_dart 0.21 or later bundles the '
+              'Apple Core AI dispatch there; rebuild the app to run Apple '
+              'Neural Engine models on macOS';
   }
 }
 
