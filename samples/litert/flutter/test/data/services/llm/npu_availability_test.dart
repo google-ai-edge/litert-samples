@@ -123,10 +123,34 @@ void main() {
     });
   });
 
-  test('macOS, iOS, Linux x64 and Windows arm64 ship no NPU stack; no probe '
+  group('macOS (arm64): Apple Core AI dispatch', () {
+    test('available when libLiteRtDispatch_AppleCoreAI.dylib is bundled', () {
+      final npu = npuAvailabilityFor('macos_arm64', const _Probes());
+      expect(npu, isA<NpuAvailable>());
+      expect(
+        npuBuildRefusal(
+          const LiteRtLmNpuTarget(vendor: 'Apple', soc: 'APPLE_SILICON'),
+          'macos_arm64',
+        ),
+        isNull,
+      );
+    });
+
+    test('unavailable when the Apple Core AI dispatch dylib is missing', () {
+      final npu = npuAvailabilityFor(
+        'macos_arm64',
+        const _Probes(macosDispatch: 'libLiteRtDispatch_AppleCoreAI.dylib missing'),
+      );
+      expect(
+        (npu as NpuUnavailable).reason,
+        'libLiteRtDispatch_AppleCoreAI.dylib missing',
+      );
+    });
+  });
+
+  test('iOS, Linux x64 and Windows arm64 ship no NPU stack; no probe '
       'runs', () {
     for (final abi in [
-      'macos_arm64',
       'ios_arm64',
       'linux_x64',
       'windows_arm64',
@@ -410,11 +434,12 @@ void main() {
 
 /// Every probe answering as given; null passes.
 final class _Probes implements NpuProbes {
-  const _Probes({this.fastRpc, this.linux, this.dispatch});
+  const _Probes({this.fastRpc, this.linux, this.dispatch, this.macosDispatch});
 
   final String? fastRpc;
   final String? linux;
   final String? dispatch;
+  final String? macosDispatch;
 
   @override
   String? androidFastRpc() => fastRpc;
@@ -424,6 +449,9 @@ final class _Probes implements NpuProbes {
 
   @override
   String? windowsIntelDispatch() => dispatch;
+
+  @override
+  String? macosAppleDispatch() => macosDispatch;
 }
 
 /// A host on which no probe may run.
@@ -438,6 +466,9 @@ final class _NoProbe implements NpuProbes {
 
   @override
   String? windowsIntelDispatch() => fail('no Windows dispatch check');
+
+  @override
+  String? macosAppleDispatch() => fail('no macOS dispatch check');
 }
 
 /// PowerShell answering [out] (null: not installed, or killed at the

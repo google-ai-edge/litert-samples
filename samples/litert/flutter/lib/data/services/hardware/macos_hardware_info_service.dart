@@ -82,7 +82,7 @@ HardwareProfile macProfileFrom(Sysctl sysctl, {int? availableBytes}) {
         ),
     ],
     npuHints: [
-      if (appleSilicon) const NpuHint('Apple Neural Engine (not used)'),
+      if (appleSilicon) const NpuHint('Apple Neural Engine (Core AI)'),
     ],
     notes: [
       ...notes,

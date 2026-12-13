@@ -94,16 +94,21 @@ NpuAvailability npuAvailabilityFor(
       final listing => intelNpuFrom(listing),
     },
   },
+  'macos_arm64' => switch (probes.macosAppleDispatch()) {
+    null => NpuAvailable(soc: soc ?? 'Apple Silicon'),
+    final missing => NpuUnavailable(missing, soc: soc),
+  },
   _ => NpuUnavailable('no NPU dispatch stack ships for $abi', soc: soc),
 };
 
 /// The NPU vendor this build runs on each ABI: litertlm_dart's
 /// `NpuStack.abis`, narrowed to the stacks the app bundles (Qualcomm by its
-/// opt-in, Intel in every Windows x64 build).
+/// opt-in, Intel in every Windows x64 build, Apple Core AI on macOS arm64).
 const kAppNpuStacks = {
   'android_arm64': 'Qualcomm',
   'linux_arm64': 'Qualcomm',
   'windows_x64': 'Intel',
+  'macos_arm64': 'Apple',
 };
 
 /// Why this build cannot run a file compiled for the [target] NPU on [abi],
@@ -120,6 +125,8 @@ String? npuBuildRefusal(LiteRtLmNpuTarget target, String abi) {
       ? 'Qualcomm'
       : target.isIntel
       ? 'Intel'
+      : target.vendor.toLowerCase() == 'apple'
+      ? 'Apple'
       : null;
   if (vendor == null) {
     return switch (target.vendor.toLowerCase()) {
@@ -166,6 +173,10 @@ abstract interface class NpuProbes {
   /// Windows x64: null when the Intel dispatch is beside the executable, else
   /// why not, in the plugin's words (`checkIntelNpuStack`).
   String? windowsIntelDispatch();
+
+  /// macOS arm64: null when `libLiteRtDispatch_AppleCoreAI.dylib` is in
+  /// `../Frameworks/` beside the executable, else why not.
+  String? macosAppleDispatch();
 }
 
 /// What Windows lists of the present compute accelerators (the class it files
@@ -397,6 +408,27 @@ final class PlatformNpuProbes implements NpuProbes {
               'Windows x64 build with litertlm_dart puts the Intel '
               'NPU stack there; ship all the DLLs the build put next to the '
               'executable with the app';
+  }
+
+  @override
+  String? macosAppleDispatch() {
+    final frameworksDir = p.normalize(
+      p.join(p.dirname(Platform.resolvedExecutable), '..', 'Frameworks'),
+    );
+    final candidates = [
+      p.join(
+        frameworksDir,
+        'LiteRtDispatch_AppleCoreAI.framework',
+        'LiteRtDispatch_AppleCoreAI',
+      ),
+      p.join(frameworksDir, 'libLiteRtDispatch_AppleCoreAI.dylib'),
+    ];
+    return candidates.any((path) => File(path).existsSync())
+        ? null
+        : 'LiteRtDispatch_AppleCoreAI is not in $frameworksDir. Enable '
+              'hooks.user_defines.litertlm_dart.apple_coreai_npu: true in '
+              'pubspec.yaml and rebuild to run Apple Neural Engine models on '
+              'macOS';
   }
 }
 
