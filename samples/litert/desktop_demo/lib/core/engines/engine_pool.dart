@@ -18,7 +18,8 @@ import 'engine_slot.dart';
 
 /// `resident`: every backend stays loaded, switching is instant. Each engine
 /// is its own `FlutterEdgeAi.openModel` model ([LiteRtLmEngineSlot]);
-/// validated on macOS (CPU + GPU) and Windows on Panther Lake (CPU + GPU + NPU).
+/// several at once ran on macOS (CPU, GPU and Neural Engine), Windows on Panther
+/// Lake (CPU, GPU and NPU) and an NVIDIA L4 (CPU, GPU and RTX).
 ///
 /// `sequential`: one engine at a time; switching costs a reload (2–10 s cold).
 enum EnginePolicy { resident, sequential }

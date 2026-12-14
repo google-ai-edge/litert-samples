@@ -245,7 +245,7 @@ class _Act1ScreenState extends State<Act1Screen> with SingleTickerProviderStateM
       key: _captureKey,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Act 1 — Inference: CPU · GPU · NPU'),
+          title: Text('Act 1 — Inference: CPU · GPU · $npuLabel'),
           actions: [
             SegmentedButton<PowerMode>(
               segments: const [

@@ -27,7 +27,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_edge_ai: ^2.8.0
-  flutter_edge_ai_litertlm: ^1.23.0
+  flutter_edge_ai_litertlm: 1.24.0-dev.20261211
   scrollable_positioned_list: ^0.3.8
   # Act 4: open a meeting transcript (the system file dialog).
   file_selector: ^1.0.3

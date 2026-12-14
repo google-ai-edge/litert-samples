@@ -56,8 +56,8 @@ Future<void> _run() async {
   };
   final steps = report['steps'] as List<Map<String, Object?>>;
   final models = <String, InferenceModel>{};
-  // The NPU needs its own compiled bundle (NPU_MODEL_PATH); a generic one
-  // does not load there without a fallback.
+  // The NPU lane's file (NPU_MODEL_PATH): an NPU build, or the standard
+  // file for TensorRT for RTX.
   String modelFor(String backend) => backend == 'npu' ? config.npuModelPath ?? config.modelPath : config.modelPath;
   Future<InferenceModel> open(String backend) async {
     final installed = await FlutterEdgeAi.installModel(modelType: ModelType.gemma4, fileType: ModelFileType.litertlm)

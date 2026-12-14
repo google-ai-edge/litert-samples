@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
+import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart' show readLiteRtLmBundleInfo;
 
 /// One conversation on a loaded engine. Created per prompt, closed after.
 abstract class EngineTurn {
@@ -97,10 +98,12 @@ class LiteRtLmEngineSlot implements EngineSlot {
   Future<void> _load(String modelPath, int maxTokens) async {
     if (_model != null) return;
     final sw = Stopwatch()..start();
+    final mtp = backend == PreferredBackend.npu && await _mtpFor(modelPath);
     _model = await FlutterEdgeAi.openModel(
       await _register(modelPath),
       maxTokens: maxTokens,
       preferredBackend: backend,
+      enableSpeculativeDecoding: mtp ? true : null,
     );
     sw.stop();
     _loadTime = sw.elapsed;
@@ -169,6 +172,18 @@ class LiteRtLmEngineSlot implements EngineSlot {
   }
 }
 
+/// Whether the NPU file at [path] gets multi-token prediction ([usesMtp]). The
+/// read only decides that: a file it cannot read loads as before, and the load
+/// reports what is wrong with it.
+Future<bool> _mtpFor(String path) async {
+  try {
+    final info = await readLiteRtLmBundleInfo(path);
+    return usesMtp(hasMtpDrafter: info.hasMtpDrafter, npuVendor: info.npuTarget?.vendor);
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Registers [path] in place without making it the active model; `openModel`
 /// takes the spec it returns. Cheap: nothing is copied or hashed, and the same
 /// path again is skipped. Done before every load, because the plugin names a
@@ -202,3 +217,9 @@ class _SessionTurn implements EngineTurn {
   @override
   Future<void> close() => _session.close();
 }
+
+/// Multi-token prediction for a file compiled for Apple Core AI that carries
+/// its drafter. Other files keep LiteRT-LM's default (off). The vendor is the
+/// compiler's stamp, whose case LiteRT-LM ignores.
+bool usesMtp({required bool hasMtpDrafter, String? npuVendor}) =>
+    hasMtpDrafter && npuVendor?.toLowerCase() == 'apple';

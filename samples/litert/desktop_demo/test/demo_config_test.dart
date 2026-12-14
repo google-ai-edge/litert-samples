@@ -170,8 +170,10 @@ void main() {
       expect(built.act3.npuModelPath, npu);
       // The older name still turns the lane on.
       expect(parse({'ACT3_NPU_MODEL_PATH': npu}).backends.last, PreferredBackend.npu);
-      // macOS has no NPU lane, even with a build configured.
-      expect(DemoConfig.fromOverrides(({'NPU_MODEL_PATH': npu}, null), macOS: true).backends, cpuGpu);
+      // macOS before 27 has no NPU lane, even with a build configured; 27 has the Neural Engine.
+      expect(DemoConfig.fromOverrides(({'NPU_MODEL_PATH': npu}, null), macOS: true, macOSMajor: 26).backends, cpuGpu);
+      expect(DemoConfig.fromOverrides(({'NPU_MODEL_PATH': npu}, null), macOS: true, macOSMajor: 27).backends,
+          [...cpuGpu, PreferredBackend.npu]);
       // A blank value counts as unset.
       expect(parse({'BACKENDS': '  '}).backends, cpuGpu);
     });
