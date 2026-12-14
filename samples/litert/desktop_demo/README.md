@@ -1,7 +1,8 @@
 # Gemma 4 12B and 26B on the CPU, GPU and NPU of a desktop
 
 A Flutter desktop app in four acts about desktop-grade on-device language models, Gemma 4 12B and 26B A4B, on a
-computer's CPU, GPU and NPU. It runs on macOS on Apple silicon (the CPU and the GPU, through Metal), on Windows x64
+computer's CPU, GPU and NPU. It runs on macOS on Apple silicon (the CPU, the GPU through Metal, and on macOS 27 the Neural Engine through
+Core AI), on Windows x64
 (the CPU and the GPU, through DirectX 12, and the NPU of an Intel Core Ultra Series 3 laptop, Panther Lake, where
 each act shows one side of the NPU) and on Linux x64 and arm64 (the CPU and the GPU, through Vulkan). Everything
 runs on the machine; once the model files are there, the app needs no network.
@@ -52,13 +53,21 @@ The app ships no model: you download the `.litertlm` files and point the app at 
 |---|---|---|---|---|---|
 | 1, 2 and 3 | Gemma 4 12B, `gemma-4-12B-it.litertlm` from [litert-community/gemma-4-12B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-12B-it-litert-lm) (Gemma 4: Apache-2.0) | 6.9 GB | CPU, GPU (Metal) | CPU, GPU (DirectX 12) | CPU, GPU (Vulkan) |
 | 1, 2 and 3, on the NPU | Gemma 4 12B compiled for the Panther Lake NPU, `gemma4-12B-it-Intel_PTL_NPU.litertlm` from the same repository (`NPU_MODEL_PATH`; 32K context) | 7.7 GB | — | NPU | — |
+| 1 and 3, on the Neural Engine | Gemma 4 E2B compiled for Apple's Neural Engine (Core AI), [`gemma-4-E2B-it_coreai_4k.litertlm`](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/main/gemma-4-E2B-it_coreai_4k.litertlm) (4K context) or [`gemma-4-E2B-it_coreai_4k_32k.litertlm`](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/main/gemma-4-E2B-it_coreai_4k_32k.litertlm) (context buckets from 4K to 32K), from litert-community/gemma-4-E2B-it-litert-lm (`NPU_MODEL_PATH`). The 12B and 26B have no Neural Engine build | 3.2 GB | NPU (macOS 27) | — | — |
 | 4, on the NPU | Gemma 4 26B A4B compiled for the Panther Lake NPU, `gemma4-26B-A4B-it-Intel_PTL_NPU.litertlm` from [litert-community/gemma-4-26B-A4B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-26B-A4B-it-litert-lm) (32K context, NPU only), listed in `ACT4_MODELS`. Any Gemma 4 model with native tool calling works there; the 12B NPU build was measured too | 13.3 GB | — | NPU | — |
 | 4, on the GPU | Gemma 4 26B A4B for the GPU, `gemma-4-26B-A4B-it-gpu.litertlm` from the same repository, on LiteRT-LM's GPU artisan engine (below) | 16.4 GB | GPU (Metal) | GPU (DirectX 12) | GPU (Vulkan) |
 | 2, the short-window model | Gemma 4 E2B, the mobile model, with a 4K window (`ACT2_CONTRAST_MODEL_PATH`): `gemma-4-E2B-it_intel_PTL.litertlm` on the NPU, `gemma-4-E2B-it.litertlm` on a CPU or a GPU, from [litert-community/gemma-4-E2B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) | 2.5–3.0 GB | GPU | NPU | CPU, GPU |
 
-- **NPU** is Intel's NPU, through LiteRT-LM's Intel dispatch library and the OpenVINO runtime that
-  `flutter_edge_ai_litertlm` bundles on Windows. macOS has no NPU row: LiteRT-LM does not use the Apple Neural
-  Engine, and the app does not offer it. Linux has no NPU row either.
+- **NPU** on Windows is Intel's NPU, through LiteRT-LM's Intel dispatch library and the OpenVINO runtime that
+  `flutter_edge_ai_litertlm` bundles on Windows. On macOS it is the Apple Neural Engine, through LiteRT-LM's Apple
+  Core AI dispatch library (macOS 27 on Apple silicon). Only Gemma 4 E2B has a Neural Engine build, so on a Mac the
+  NPU lane runs E2B; point `MODEL_PATH` at `gemma-4-E2B-it.litertlm` to compare it with E2B on the GPU. Linux
+  has no NPU row.
+- **The first Neural Engine load is slow, once.** The first time the app loads a Core AI file, Core AI specializes
+  it for this Mac's Neural Engine: a one-off step of a few minutes (about 2–3 min for the 4K–32K file on an M4 Pro),
+  during which the NPU lane shows as loading. The result is cached per app, so later loads take seconds. Load it once
+  before a demo. A new app build or a macOS update can trigger it again, and macOS discards the cache when the disk
+  runs low, so keep at least 20 GB free.
 - **Windows on Arm and Intel Macs** are not supported: LiteRT-LM has no build for them.
 - **The standard files are not NPU models.** The NPU refuses them, so the NPU row needs an NPU build
   (`NPU_MODEL_PATH`). An NPU build has a fixed context (32K for Intel's 12B and 26B) and runs only on the NPU.

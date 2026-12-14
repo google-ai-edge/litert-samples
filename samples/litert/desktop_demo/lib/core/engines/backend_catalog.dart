@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import 'dart:io';
-
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 
 enum BackendAvailability { available, unavailable }
@@ -46,8 +44,6 @@ class BackendCatalog {
   /// Stands in for the host check in tests; null asks the host.
   final bool? macOS;
 
-  bool get _onMacOS => macOS ?? Platform.isMacOS;
-
   BackendStatus status(PreferredBackend backend) {
     switch (backend) {
       case PreferredBackend.cpu:
@@ -57,13 +53,8 @@ class BackendCatalog {
           availability: BackendAvailability.available,
         );
       case PreferredBackend.npu:
-        if (_onMacOS) {
-          return BackendStatus(
-            backend: backend,
-            availability: BackendAvailability.unavailable,
-            reason: 'LiteRT-LM has no Neural Engine path on macOS',
-          );
-        }
+        // macOS: the Apple Neural Engine through Core AI (litertlm_dart 0.21,
+        // macOS 27 on Apple silicon), with a Core AI build in NPU_MODEL_PATH.
         if (!npuBuild) {
           return BackendStatus(
             backend: backend,

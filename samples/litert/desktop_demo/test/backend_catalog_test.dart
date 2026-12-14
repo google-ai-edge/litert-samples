@@ -27,21 +27,15 @@ void main() {
     }
   });
 
-  test('the NPU needs an NPU build', () {
-    final none = const BackendCatalog(macOS: false).status(PreferredBackend.npu);
-    expect(none.isAvailable, isFalse);
-    expect(none.reason, 'needs an NPU build (NPU_MODEL_PATH)');
+  test('the NPU needs an NPU build, on macOS (Neural Engine) as elsewhere', () {
+    for (final macOS in [false, true]) {
+      final none = BackendCatalog(macOS: macOS).status(PreferredBackend.npu);
+      expect(none.isAvailable, isFalse);
+      expect(none.reason, 'needs an NPU build (NPU_MODEL_PATH)');
 
-    final built = const BackendCatalog(npuBuild: true, macOS: false).status(PreferredBackend.npu);
-    expect(built.isAvailable, isTrue);
-    expect(built.reason, isNull);
-  });
-
-  test('macOS never offers the NPU, with a build or without', () {
-    for (final npuBuild in [false, true]) {
-      final s = BackendCatalog(npuBuild: npuBuild, macOS: true).status(PreferredBackend.npu);
-      expect(s.isAvailable, isFalse);
-      expect(s.reason, 'LiteRT-LM has no Neural Engine path on macOS');
+      final built = BackendCatalog(npuBuild: true, macOS: macOS).status(PreferredBackend.npu);
+      expect(built.isAvailable, isTrue);
+      expect(built.reason, isNull);
     }
   });
 }
