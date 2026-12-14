@@ -303,10 +303,10 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_litertlm
-      sha256: "4dddf70a61737fccef20c5a33e7b32ce48318579a13ea44ef0c36f13e0cbd5e1"
+      sha256: "2e971656c7aed32ad8621fcc1c3598b511d323224c0eba5d6d526652fbee103d"
       url: "https://pub.dev"
     source: hosted
-    version: "1.23.1"
+    version: "1.24.0-dev.20261205"
   flutter_edge_ai_rag:
     dependency: "direct main"
     description:
@@ -319,10 +319,10 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_speech
-      sha256: e1fe065161f16afe8fcffdb19a8427c4a10082d3851a694d2c41f18f3e40bd22
+      sha256: "79bb9bb8f0f1b850272f7dcdb1024465017be22a8d10e4fa89554e298f443d92"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.1"
+    version: "0.8.0-dev.20261205"
   flutter_edge_ai_sqlite:
     dependency: "direct main"
     description:
@@ -675,10 +675,10 @@ packages:
     dependency: transitive
     description:
       name: litertlm_dart
-      sha256: "1f4317e12b0fff63d00c15564990bccd1b18ed8a4fab64fda83b351e4753c320"
+      sha256: b00b87cb31e8241d8f452b37eb80e083cc2293db1b4a2d1282874af7ac91dabc
       url: "https://pub.dev"
     source: hosted
-    version: "0.20.1+1"
+    version: "0.21.0-dev.20261205.1"
   logging:
     dependency: transitive
     description:
