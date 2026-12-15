@@ -20,9 +20,10 @@
 # Usage:
 #   ./deploy_and_run_on_android.sh \
 #       --accelerator=[gpu|npu|cpu] \
-#       --phone=[s24|s25|s26|pixel10|dim9400] \
+#       [--phone=[s24|s25|s26|pixel10|dim9400]] \
 #       [--use_gl_buffers] \
 #       [--jit] \
+#       [--gpu_accel_so=<path>] \
 #       [--host_npu_lib=<path>] \
 #       [--host_npu_dispatch_lib=<path>] \
 #       [--host_npu_compiler_lib=<path>] \
@@ -35,10 +36,12 @@ PHONE="s25"
 BINARY_BUILD_PATH=""
 
 usage() {
-    echo "Usage: $0 --accelerator=[gpu|npu|cpu] --phone=[s24|s25|pixel10|dim9400] <cmake_build_dir>"
-    echo "  --accelerator : Specify the accelerator to use (gpu, npu, or cpu)."
-    echo "  --phone       : Specify the phone model (s24/s25 for Qualcomm, s26 for Samsung, pixel10 for Google Tensor, dim9400 for MediaTek)."
-    echo "  --jit         : Use JIT compilation (true). Defaults to false (Qualcomm AOT)."
+    echo "Usage: $0 --accelerator=[gpu|npu|cpu] [--phone=[s24|s25|s26|pixel10|dim9400]] <cmake_build_dir>"
+    echo "  --accelerator  : Specify the accelerator to use (gpu, npu, or cpu)."
+    echo "  --phone        : Specify the phone model for NPU (s24/s25 for Qualcomm, s26 for Samsung, pixel10 for Google Tensor, dim9400 for MediaTek)."
+    echo "                   Not required for cpu or gpu (works on any arm64-v8a Android device)."
+    echo "  --gpu_accel_so : Optional path to a GPU accelerator .so (e.g. libLiteRtClGlAccelerator.so)."
+    echo "  --jit          : Use JIT compilation (true). Defaults to false (Qualcomm AOT)."
     echo "  <cmake_build_dir> : Path to cmake build output directory (e.g. build/)."
     exit 1
 }
@@ -48,76 +51,115 @@ if [ "$#" -eq 0 ]; then
     usage
 fi
 
-TEMP=$(getopt -o '' --long accelerator:,phone:,use_gl_buffers,jit,host_npu_lib:,host_npu_dispatch_lib:,host_npu_compiler_lib: -- "$@")
-if [ $? -ne 0 ]; then
-    echo "Error parsing options." >&2
-    usage
-fi
-
-eval set -- "$TEMP"
-unset TEMP
-
 USE_GL_BUFFERS=false
 USE_JIT=false
+GPU_ACCEL_SO=""
 HOST_NPU_LIB=""
 HOST_NPU_DISPATCH_LIB=""
 HOST_NPU_COMPILER_LIB=""
 HOST_NPU_COMPILER_LIB_SET=false
+POSITIONAL_ARGS=()
 
-while true; do
+# Portable option parser (works on both Linux and macOS without GNU getopt).
+while [[ $# -gt 0 ]]; do
     case "$1" in
-        '--accelerator')
+        --accelerator=*)
+            ACCELERATOR="${1#*=}"
+            shift
+            ;;
+        --accelerator)
+            [[ $# -lt 2 ]] && { echo "Error: --accelerator requires a value." >&2; usage; }
             ACCELERATOR="$2"
-            if [[ "$ACCELERATOR" != "gpu" && "$ACCELERATOR" != "npu" && "$ACCELERATOR" != "cpu" ]]; then
-                echo "Error: Invalid value for --accelerator. Must be 'gpu', 'npu', or 'cpu'." >&2
-                usage
-            fi
             shift 2
             ;;
-        '--phone')
+        --phone=*)
+            PHONE="${1#*=}"
+            shift
+            ;;
+        --phone)
+            [[ $# -lt 2 ]] && { echo "Error: --phone requires a value." >&2; usage; }
             PHONE="$2"
             shift 2
             ;;
-        '--use_gl_buffers')
+        --use_gl_buffers)
             USE_GL_BUFFERS=true
             shift
             ;;
-        '--jit')
+        --jit)
             USE_JIT=true
             shift
             ;;
-        '--host_npu_lib')
+        --gpu_accel_so=*)
+            GPU_ACCEL_SO="${1#*=}"
+            shift
+            ;;
+        --gpu_accel_so)
+            [[ $# -lt 2 ]] && { echo "Error: --gpu_accel_so requires a value." >&2; usage; }
+            GPU_ACCEL_SO="$2"
+            shift 2
+            ;;
+        --host_npu_lib=*)
+            HOST_NPU_LIB="${1#*=}"
+            shift
+            ;;
+        --host_npu_lib)
+            [[ $# -lt 2 ]] && { echo "Error: --host_npu_lib requires a value." >&2; usage; }
             HOST_NPU_LIB="$2"
             shift 2
             ;;
-        '--host_npu_dispatch_lib')
+        --host_npu_dispatch_lib=*)
+            HOST_NPU_DISPATCH_LIB="${1#*=}"
+            shift
+            ;;
+        --host_npu_dispatch_lib)
+            [[ $# -lt 2 ]] && { echo "Error: --host_npu_dispatch_lib requires a value." >&2; usage; }
             HOST_NPU_DISPATCH_LIB="$2"
             shift 2
             ;;
-        '--host_npu_compiler_lib')
+        --host_npu_compiler_lib=*)
+            HOST_NPU_COMPILER_LIB="${1#*=}"
+            HOST_NPU_COMPILER_LIB_SET=true
+            shift
+            ;;
+        --host_npu_compiler_lib)
+            [[ $# -lt 2 ]] && { echo "Error: --host_npu_compiler_lib requires a value." >&2; usage; }
             HOST_NPU_COMPILER_LIB="$2"
             HOST_NPU_COMPILER_LIB_SET=true
             shift 2
             ;;
-        '--')
+        -h|--help)
+            usage
+            ;;
+        --)
             shift
+            POSITIONAL_ARGS+=("$@")
             break
             ;;
+        -*)
+            echo "Error: Unknown option '$1'." >&2
+            usage
+            ;;
         *)
-            break
+            POSITIONAL_ARGS+=("$1")
+            shift
             ;;
     esac
 done
 
+if [[ "$ACCELERATOR" != "gpu" && "$ACCELERATOR" != "npu" && "$ACCELERATOR" != "cpu" ]]; then
+    echo "Error: Invalid value for --accelerator. Must be 'gpu', 'npu', or 'cpu'." >&2
+    usage
+fi
+
 echo "Selected Accelerator: $ACCELERATOR"
 echo "Use GL Buffers: $USE_GL_BUFFERS"
 
-if [ "$#" -ne 1 ]; then
+if [ "${#POSITIONAL_ARGS[@]}" -ne 1 ]; then
     echo "Error: Incorrect number of arguments or invalid option."
     usage
 fi
 
-BINARY_BUILD_PATH="$1"
+BINARY_BUILD_PATH="${POSITIONAL_ARGS[0]}"
 
 # --- Configuration ---
 # Resolve to the use_prebuilt_litert source directory (script lives there).
@@ -157,9 +199,15 @@ DEVICE_TEST_IMAGE_DIR="${DEVICE_BASE_DIR}/test_images"
 DEVICE_MODEL_DIR="${DEVICE_BASE_DIR}/models"
 DEVICE_NPU_LIBRARY_DIR="${DEVICE_BASE_DIR}/npu"
 
-# GPU accelerator .so: check build dir first, then fall back to SDK dir.
+# GPU accelerator .so search directories (build dir first, then SDK dir).
 HOST_GPU_LIBRARY_DIR="${BINARY_BUILD_PATH}"
-SDK_GPU_ACCEL="${SCRIPT_DIR}/litert_cc_sdk/libLiteRtOpenClAccelerator.so"
+GPU_ACCEL_CANDIDATES=(
+    "libLiteRtGpuAccelerator.so"
+    "libLiteRtClGlAccelerator.so"
+    "libLiteRtOpenClAccelerator.so"
+    "libLiteRtWebGpuAccelerator.so"
+    "libLiteRtVulkanAccelerator.so"
+)
 
 # Set NPU library paths (Qualcomm).
 if [[ -z "$HOST_NPU_LIB" ]]; then
@@ -301,19 +349,30 @@ adb push --sync "${C_LIBRARY_LOCATION}/libLiteRt.so" "${DEVICE_BASE_DIR}/"
 echo "Pushed libLiteRt.so."
 
 # Push GPU accelerator (optional)
-LD_LIBRARY_PATH="${LD_LIBRARY_PATH}:${DEVICE_BASE_DIR}/"
 if [[ "$ACCELERATOR" == "gpu" ]]; then
     GPU_ACCEL_FILE=""
-    if [[ -f "${HOST_GPU_LIBRARY_DIR}/libLiteRtOpenClAccelerator.so" ]]; then
-        GPU_ACCEL_FILE="${HOST_GPU_LIBRARY_DIR}/libLiteRtOpenClAccelerator.so"
-    elif [[ -f "${SDK_GPU_ACCEL}" ]]; then
-        GPU_ACCEL_FILE="${SDK_GPU_ACCEL}"
+    if [[ -n "$GPU_ACCEL_SO" ]]; then
+        if [[ ! -f "$GPU_ACCEL_SO" ]]; then
+            echo "Error: GPU accelerator library not found at: ${GPU_ACCEL_SO}" >&2
+            exit 1
+        fi
+        GPU_ACCEL_FILE="${GPU_ACCEL_SO}"
+    else
+        for gpu_lib in "${GPU_ACCEL_CANDIDATES[@]}"; do
+            if [[ -f "${HOST_GPU_LIBRARY_DIR}/${gpu_lib}" ]]; then
+                GPU_ACCEL_FILE="${HOST_GPU_LIBRARY_DIR}/${gpu_lib}"
+                break
+            elif [[ -f "${C_LIBRARY_LOCATION}/${gpu_lib}" ]]; then
+                GPU_ACCEL_FILE="${C_LIBRARY_LOCATION}/${gpu_lib}"
+                break
+            fi
+        done
     fi
     if [[ -n "$GPU_ACCEL_FILE" ]]; then
         adb push --sync "${GPU_ACCEL_FILE}" "${DEVICE_BASE_DIR}/"
-        echo "Pushed GPU accelerator library."
+        echo "Pushed GPU accelerator library ($(basename "${GPU_ACCEL_FILE}"))."
     else
-        echo "Warning: libLiteRtOpenClAccelerator.so not found. GPU acceleration will use fallback."
+        echo "Warning: No LiteRT GPU accelerator library found (checked ${GPU_ACCEL_CANDIDATES[*]} in ${HOST_GPU_LIBRARY_DIR} and ${C_LIBRARY_LOCATION}). GPU acceleration will fall back to CPU."
     fi
 fi
 

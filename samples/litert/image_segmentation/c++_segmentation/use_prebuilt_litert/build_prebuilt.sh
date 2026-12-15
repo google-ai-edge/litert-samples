@@ -19,10 +19,10 @@
 #
 # Usage:
 #   bash build_prebuilt.sh \
-#       --litert_version=2.1.1 \
+#       --litert_version=2.1.4 \
 #       --ndk_path=/path/to/android-ndk \
 #       --litert_so=/path/to/libLiteRt.so \
-#       [--gpu_accel_so=/path/to/libLiteRtOpenClAccelerator.so] \
+#       [--gpu_accel_so=/path/to/libLiteRtClGlAccelerator.so] \
 #       [--build_dir=build] \
 #       [--sdk_dir=litert_cc_sdk]
 
@@ -41,13 +41,26 @@ ANDROID_PLATFORM="android-26"
 # ── Argument parsing ──────────────────────────────────────────────────────────
 usage() {
   echo "Usage: $0 \\"
-  echo "    --litert_version=<version>   e.g. 2.1.2"
+  echo "    --litert_version=<version>   e.g. 2.1.4 (or v2.1.4)"
   echo "    --ndk_path=<path>            Path to Android NDK root"
   echo "    --litert_so=<path>           Path to libLiteRt.so from Maven .aar"
-  echo "    [--gpu_accel_so=<path>]      Path to libLiteRtClGlAccelerator.so (optional)"
+  echo "    [--gpu_accel_so=<path>]      Path to GPU accelerator .so, e.g. libLiteRtClGlAccelerator.so (optional)"
   echo "    [--build_dir=<dir>]          CMake build output dir (default: build)"
   echo "    [--sdk_dir=<dir>]            Where to extract the SDK zip (default: litert_cc_sdk)"
   exit 1
+}
+
+download_file() {
+  local url="$1"
+  local dest="$2"
+  if command -v wget >/dev/null 2>&1; then
+    wget -q --show-progress -O "${dest}" "${url}"
+  elif command -v curl >/dev/null 2>&1; then
+    curl -fSL --progress-bar -o "${dest}" "${url}"
+  else
+    echo "Error: Neither 'wget' nor 'curl' is installed. Please install one of them." >&2
+    exit 1
+  fi
 }
 
 for arg in "$@"; do
@@ -75,17 +88,29 @@ if [[ ! -f "$LITERT_SO" ]]; then
   echo "Error: libLiteRt.so not found at: $LITERT_SO"
   exit 1
 fi
+if [[ -n "$GPU_ACCEL_SO" && ! -f "$GPU_ACCEL_SO" ]]; then
+  echo "Error: GPU accelerator library not found at: $GPU_ACCEL_SO"
+  exit 1
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+if [[ "$SDK_DIR" != /* ]]; then
+  SDK_DIR="${SCRIPT_DIR}/${SDK_DIR}"
+fi
+if [[ "$BUILD_DIR" != /* ]]; then
+  BUILD_DIR="${SCRIPT_DIR}/${BUILD_DIR}"
+fi
+
 # ── Step 1: Download and extract the LiteRT C++ SDK ──────────────────────────
-SDK_ZIP="litert_cc_sdk_${LITERT_VERSION}.zip"
-SDK_URL="https://github.com/google-ai-edge/LiteRT/releases/download/${LITERT_VERSION}/litert_cc_sdk.zip"
+SDK_TAG="v${LITERT_VERSION#v}"
+SDK_ZIP="litert_cc_sdk_${SDK_TAG}.zip"
+SDK_URL="https://github.com/google-ai-edge/LiteRT/releases/download/${SDK_TAG}/litert_cc_sdk.zip"
 
 if [[ ! -f "${SDK_DIR}/CMakeLists.txt" ]]; then
-  echo "==> Downloading LiteRT C++ SDK v${LITERT_VERSION}..."
+  echo "==> Downloading LiteRT C++ SDK ${SDK_TAG}..."
   mkdir -p "${SDK_DIR}"
-  wget -q --show-progress -O "${SDK_DIR}/${SDK_ZIP}" "${SDK_URL}"
+  download_file "${SDK_URL}" "${SDK_DIR}/${SDK_ZIP}"
   echo "==> Extracting SDK..."
   # The zip contains a single 'litert_cc_sdk/' subfolder; extract its contents
   # directly into SDK_DIR so we get a flat layout (no double nesting).
@@ -97,16 +122,26 @@ else
   echo "==> SDK already present at ${SDK_DIR}/ — skipping download."
 fi
 
-# ── Step 2: Copy libLiteRt.so into the SDK directory ─────────────────────────
+# ── Step 2: Copy libLiteRt.so (and optional GPU accelerator) into SDK dir ────
 DEST_SO="${SDK_DIR}/libLiteRt.so"
-SRC_SO_ABS="$(realpath "${LITERT_SO}" 2>/dev/null || echo "${LITERT_SO}")"
-DEST_SO_ABS="$(realpath "${SCRIPT_DIR}/${DEST_SO}" 2>/dev/null || echo "${SCRIPT_DIR}/${DEST_SO}")"
-if [[ "${SRC_SO_ABS}" != "${DEST_SO_ABS}" ]]; then
+if [[ ! "${LITERT_SO}" -ef "${DEST_SO}" ]]; then
   echo "==> Copying libLiteRt.so into SDK..."
-  cp -f "${LITERT_SO}" "${SCRIPT_DIR}/${DEST_SO}"
+  cp -f "${LITERT_SO}" "${DEST_SO}"
   echo "    Done: ${DEST_SO}"
 else
   echo "==> libLiteRt.so is already in the SDK directory — skipping copy."
+fi
+
+if [[ -n "$GPU_ACCEL_SO" ]]; then
+  GPU_ACCEL_NAME="$(basename "${GPU_ACCEL_SO}")"
+  DEST_GPU_SO="${SDK_DIR}/${GPU_ACCEL_NAME}"
+  if [[ ! "${GPU_ACCEL_SO}" -ef "${DEST_GPU_SO}" ]]; then
+    echo "==> Copying ${GPU_ACCEL_NAME} into SDK..."
+    cp -f "${GPU_ACCEL_SO}" "${DEST_GPU_SO}"
+    echo "    Done: ${DEST_GPU_SO}"
+  else
+    echo "==> ${GPU_ACCEL_NAME} is already in the SDK directory — skipping copy."
+  fi
 fi
 
 # ── Step 3: Download STB headers (header-only) ───────────────────────────────
@@ -116,9 +151,9 @@ STB_BASE_URL="https://raw.githubusercontent.com/nothings/stb/master"
 if [[ ! -f "${STB_DIR}/stb_image.h" ]]; then
   echo "==> Downloading STB headers..."
   mkdir -p "${STB_DIR}"
-  wget -q -O "${STB_DIR}/stb_image.h"        "${STB_BASE_URL}/stb_image.h"
-  wget -q -O "${STB_DIR}/stb_image_write.h"  "${STB_BASE_URL}/stb_image_write.h"
-  wget -q -O "${STB_DIR}/stb_image_resize.h" "${STB_BASE_URL}/stb_image_resize.h"
+  download_file "${STB_BASE_URL}/stb_image.h"        "${STB_DIR}/stb_image.h"
+  download_file "${STB_BASE_URL}/stb_image_write.h"  "${STB_DIR}/stb_image_write.h"
+  download_file "${STB_BASE_URL}/stb_image_resize.h" "${STB_DIR}/stb_image_resize.h"
   echo "    STB headers downloaded to ${STB_DIR}/"
 else
   echo "==> STB headers already present — skipping download."
@@ -135,13 +170,23 @@ SDK_ABS="$(cd "${SDK_DIR}" && pwd)"
 
 echo "==> Configuring CMake..."
 # Auto-detect GPU accelerator if present in the SDK dir and not explicitly set.
-if [[ -z "$GPU_ACCEL_SO" && -f "${SDK_ABS}/libLiteRtOpenClAccelerator.so" ]]; then
-  GPU_ACCEL_SO="${SDK_ABS}/libLiteRtOpenClAccelerator.so"
-  echo "==> Auto-detected GPU accelerator: ${GPU_ACCEL_SO}"
+if [[ -z "$GPU_ACCEL_SO" ]]; then
+  for gpu_lib in \
+    libLiteRtGpuAccelerator.so \
+    libLiteRtClGlAccelerator.so \
+    libLiteRtOpenClAccelerator.so \
+    libLiteRtWebGpuAccelerator.so \
+    libLiteRtVulkanAccelerator.so; do
+    if [[ -f "${SDK_ABS}/${gpu_lib}" ]]; then
+      GPU_ACCEL_SO="${SDK_ABS}/${gpu_lib}"
+      echo "==> Auto-detected GPU accelerator: ${GPU_ACCEL_SO}"
+      break
+    fi
+  done
 fi
 
 cmake -S "${SCRIPT_DIR}" \
-      -B "${SCRIPT_DIR}/${BUILD_DIR}" \
+      -B "${BUILD_DIR}" \
       -DCMAKE_TOOLCHAIN_FILE="${TOOLCHAIN}" \
       -DANDROID_ABI="${ANDROID_ABI}" \
       -DANDROID_PLATFORM="${ANDROID_PLATFORM}" \
@@ -149,10 +194,11 @@ cmake -S "${SCRIPT_DIR}" \
       -DLITERT_CC_SDK_DIR="${SDK_ABS}"
 
 echo "==> Building..."
-cmake --build "${SCRIPT_DIR}/${BUILD_DIR}" --parallel "$(nproc)"
+NUM_JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+cmake --build "${BUILD_DIR}" --parallel "${NUM_JOBS}"
 
 echo ""
-echo "Build complete. Binaries are in: ${SCRIPT_DIR}/${BUILD_DIR}/"
-ls -lh "${SCRIPT_DIR}/${BUILD_DIR}/cpp_segmentation_cpu" \
-       "${SCRIPT_DIR}/${BUILD_DIR}/cpp_segmentation_gpu" \
-       "${SCRIPT_DIR}/${BUILD_DIR}/cpp_segmentation_npu" 2>/dev/null || true
+echo "Build complete. Binaries are in: ${BUILD_DIR}/"
+ls -lh "${BUILD_DIR}/cpp_segmentation_cpu" \
+       "${BUILD_DIR}/cpp_segmentation_gpu" \
+       "${BUILD_DIR}/cpp_segmentation_npu" 2>/dev/null || true
