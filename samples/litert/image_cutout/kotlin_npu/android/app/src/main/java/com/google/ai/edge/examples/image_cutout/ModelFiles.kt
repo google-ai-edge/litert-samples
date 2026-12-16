@@ -55,6 +55,13 @@ object ModelFiles {
       "f93bf881dccd203a1e55d8fa43cf51798739a5aa5fe441ad7cb3b53808579a6f",
       "language model (int8 weights)",
     )
+  val DECODER_INT8_SM8650 =
+    Spec(
+      "wevisone_decoder_b_int8_decode_fixed_SM8650.tflite",
+      1_738_349_424L,
+      "c83d10925959007e24ba0fc8ebb74b3f0dc6330e1dd959fead7f5b8cf08c04e0",
+      "language model (int8 weights, SM8650 AOT)",
+    )
   val MASK_DECODER =
     Spec(
       "wevisone_mask_decoder_gs16.tflite",

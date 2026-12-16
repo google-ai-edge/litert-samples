@@ -593,6 +593,7 @@ class MainActivity : ComponentActivity() {
      */
     val FORMS =
       listOf(
+        DecoderForm.NPU_INT8_SM8650,
         DecoderForm.GPU_INT8_FP32,
         DecoderForm.NPU_INT8_FP32,
         DecoderForm.GPU_FP16_ACC32,
@@ -600,6 +601,6 @@ class MainActivity : ComponentActivity() {
         DecoderForm.CPU_FP32,
         DecoderForm.GPU_FP32,
       )
-    val DEFAULT_FORM = DecoderForm.GPU_INT8_FP32
+    val DEFAULT_FORM = DecoderForm.NPU_INT8_SM8650
   }
 }

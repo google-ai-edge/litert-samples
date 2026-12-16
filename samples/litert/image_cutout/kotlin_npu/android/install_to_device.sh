@@ -20,9 +20,11 @@
 #
 # The directory holds the files below side by side: the cutout/ folder of
 # litert-community/WeVisOne-VL-2B on Hugging Face, which the README's hf download command puts at
-# ~/Downloads/WeVisOne-VL-2B-LiteRT/cutout (the default). FORM selects the language model file:
-# "int8" (wevisone_decoder_b_int8.tflite, the app's default GPU form, default), "fp16"
-# (wevisone_decoder_b_fp16.tflite, the GPU fp16 and CPU forms) or "both". EXAMPLES=0 skips the
+# ~/Downloads/WeVisOne-VL-2B-LiteRT/cutout (the default). FORM selects the language model file(s):
+# "int8" (wevisone_decoder_b_int8.tflite, GPU default), "int8-sm8650"
+# (wevisone_decoder_b_int8_decode_fixed_SM8650.tflite, precompiled SM8650 AOT NPU decoder),
+# "int8+sm8650" (both int8 GPU and SM8650 AOT NPU decoders), "fp16"
+# (wevisone_decoder_b_fp16.tflite, GPU fp16 and CPU forms), "both" (fp16 + int8), or "all". EXAMPLES=0 skips the
 # NASA example photos (downloaded from images.nasa.gov with their SHA-256 checked; public domain,
 # credit NASA). Every file is checked by size before anything is copied and by SHA-256 on the phone
 # after the copy; the app checks the SHA-256 again at its first run.
@@ -47,14 +49,18 @@ COMMON=(
 )
 FP16="wevisone_decoder_b_fp16.tflite 3458517312 56dc97e27115ab8be102c8e8eb543895735a0eb2d15367fd7a44a736b3ee9864"
 INT8="wevisone_decoder_b_int8.tflite 1785462176 f93bf881dccd203a1e55d8fa43cf51798739a5aa5fe441ad7cb3b53808579a6f"
+INT8_SM8650="wevisone_decoder_b_int8_decode_fixed_SM8650.tflite 1738349424 c83d10925959007e24ba0fc8ebb74b3f0dc6330e1dd959fead7f5b8cf08c04e0"
 
 FILES=("${COMMON[@]}")
-case "${FORM:-int8}" in
+case "${FORM:-int8-sm8650}" in
     fp16) FILES+=("$FP16") ;;
     int8) FILES+=("$INT8") ;;
+    int8-sm8650) FILES+=("$INT8_SM8650") ;;
+    int8+sm8650) FILES+=("$INT8" "$INT8_SM8650") ;;
     both) FILES+=("$FP16" "$INT8") ;;
+    all) FILES+=("$FP16" "$INT8" "$INT8_SM8650") ;;
     *)
-        printf 'FORM is %s; use fp16, int8 or both\n' "$FORM" >&2
+        printf 'FORM is %s; use int8-sm8650, int8, int8+sm8650, fp16, both, or all\n' "$FORM" >&2
         exit 2
         ;;
 esac

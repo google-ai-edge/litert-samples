@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-QUALCOMM_SDK_VERSION="${QUALCOMM_SDK_VERSION:-2.50.0.260828}"
+QUALCOMM_SDK_VERSION="${QUALCOMM_SDK_VERSION:-2.52.0.261104}"
 QNN_ZIP_URL="https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/${QUALCOMM_SDK_VERSION}/v${QUALCOMM_SDK_VERSION}.zip"
 DEST_DIR="${1:-$(pwd)/qnn_libs}"
 

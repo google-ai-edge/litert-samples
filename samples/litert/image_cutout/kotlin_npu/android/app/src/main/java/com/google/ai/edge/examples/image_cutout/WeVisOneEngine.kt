@@ -48,6 +48,19 @@ enum class DecoderForm(
   /** int8 weights (dynamic-range, per channel), GPU fp32. */
   GPU_INT8_FP32("gpu-int8-fp32", "GPU (int8 weights, fp32)", 3_400, ModelFiles.DECODER_INT8),
 
+  /**
+   * int8 weights, precompiled AOT for Qualcomm SM8650 (Hexagon v75) with decode-only KV-cache
+   * SelectV2 rewrite (works around Qualcomm compiler plugin DynamicUpdateSlice bugs and DSP PD0
+   * limits).
+   */
+  NPU_INT8_SM8650(
+    "npu-int8-sm8650",
+    "NPU (int8, SM8650 AOT)",
+    3_400,
+    ModelFiles.DECODER_INT8_SM8650,
+    usesNpu = true,
+  ),
+
   /** int8 weights (dynamic-range, per channel), NPU (Qualcomm HTP). */
   NPU_INT8_FP32(
     "npu-int8-fp32",
@@ -380,6 +393,10 @@ class WeVisOneEngine(
     vision?.let {
       return it
     }
+    if (form.usesNpu) {
+      closeDecoder(memory)
+      closeMask(memory)
+    }
     ensureRoom("vision encoder", VISION_NEED_MB, closeFirst = listOf("mask", "decoder"), memory)
     val t = System.nanoTime()
     val fp32 = CompiledModel.GpuOptions.Precision.FP32
@@ -410,8 +427,9 @@ class WeVisOneEngine(
   private fun gpuOrCpu(
     spec: ModelFiles.Spec,
     precision: CompiledModel.GpuOptions.Precision,
+    tryNpu: Boolean = true,
   ): CompiledModel {
-    if (form.usesNpu && Accelerator.NPU in env.getAvailableAccelerators()) {
+    if (tryNpu && form.usesNpu && Accelerator.NPU in env.getAvailableAccelerators()) {
       try {
         return CompiledModel.create(file(spec), npuOptions(), env).also {
           backends[spec.what] = "npu"
@@ -442,7 +460,13 @@ class WeVisOneEngine(
     decoder?.let {
       return it
     }
-    // the vision graphs are not used again in this run: they go first
+    // the vision graphs are not used again in this run: they go first.
+    // On NPU, always close vision/mask before loading the decoder so Hexagon DSP PD0 (~3.5 GiB VA)
+    // is completely free, even when Android host MemAvailable looks ample.
+    if (form.usesNpu) {
+      closeVision(memory)
+      closeMask(memory)
+    }
     ensureRoom("language model", form.needMb, closeFirst = listOf("vision", "mask"), memory)
     val t = System.nanoTime()
     val options =
@@ -464,13 +488,14 @@ class WeVisOneEngine(
         DecoderForm.GPU_INT8_FP32,
         DecoderForm.GPU_FP32 ->
           gpuOptions(CompiledModel.GpuOptions.Precision.FP32, form.file, share = true)
+        DecoderForm.NPU_INT8_SM8650 -> npuOptions(allowCpuFallback = false)
         DecoderForm.NPU_INT8_FP32,
-        DecoderForm.NPU_FP16 -> npuOptions()
+        DecoderForm.NPU_FP16 -> npuOptions(allowCpuFallback = true)
       }
     val model = CompiledModel.create(file(form.file), options, env)
     val d =
       try {
-        Decoder(model)
+        Decoder(model, decodeOnly = form == DecoderForm.NPU_INT8_SM8650)
       } catch (e: Throwable) {
         model.close()
         throw e
@@ -486,7 +511,10 @@ class WeVisOneEngine(
     }
     ensureRoom("mask decoder", MASK_NEED_MB, closeFirst = listOf("vision", "decoder"), memory)
     val t = System.nanoTime()
-    val m = gpuOrCpu(ModelFiles.MASK_DECODER, CompiledModel.GpuOptions.Precision.FP16)
+    // Use GPU FP32 (not FP16): vision_encoder taps reach ~2924, so GroupNorm x^2 overflows FP16
+    // to NaN on Adreno 750 (S24 Ultra) with LiteRT 2.4.2.
+    val m =
+      gpuOrCpu(ModelFiles.MASK_DECODER, CompiledModel.GpuOptions.Precision.FP32, tryNpu = false)
     memory.add(
       reading("mask decoder built", "build_ms" to ms(t), "backends" to LinkedHashMap(backends))
     )
@@ -573,14 +601,26 @@ class WeVisOneEngine(
         )
     }
 
-  /** NPU only (Qualcomm HTP in high-performance mode). */
-  private fun npuOptions() =
-    CompiledModel.Options(Accelerator.NPU).apply {
-      qualcommOptions =
-        CompiledModel.QualcommOptions(
-          htpPerformanceMode = CompiledModel.QualcommOptions.HtpPerformanceMode.HIGH_PERFORMANCE
-        )
-    }
+  /**
+   * Qualcomm HTP in high-performance mode. When [allowCpuFallback] is true, adds [Accelerator.CPU]
+   * so hybrid models with unsupported ops (e.g. multi-token DynamicUpdateSlice) run those ops on
+   * CPU alongside the NPU partitions.
+   */
+  private fun npuOptions(allowCpuFallback: Boolean = false) =
+    (if (allowCpuFallback) {
+        CompiledModel.Options(Accelerator.NPU, Accelerator.CPU)
+      } else {
+        CompiledModel.Options(Accelerator.NPU)
+      })
+      .apply {
+        qualcommOptions =
+          CompiledModel.QualcommOptions(
+            htpPerformanceMode = CompiledModel.QualcommOptions.HtpPerformanceMode.HIGH_PERFORMANCE
+          )
+        if (allowCpuFallback) {
+          cpuOptions = CompiledModel.CpuOptions(numThreads = cpuThreads)
+        }
+      }
 
   private fun file(spec: ModelFiles.Spec): String = File(modelDir, spec.name).absolutePath
 
@@ -629,10 +669,14 @@ class WeVisOneEngine(
    * The language model with persistent buffers: per-signature inputs and outputs, two KV sets that
    * swap roles.
    */
-  private inner class Decoder(private val model: CompiledModel) : Closeable {
+  private inner class Decoder(
+    private val model: CompiledModel,
+    private val decodeOnly: Boolean = false,
+  ) : Closeable {
     private val kvNames =
       (0 until LAYERS).map { "kv_cache_k_$it" } + (0 until LAYERS).map { "kv_cache_v_$it" }
-    private val signatures = PREFILL_LENGTHS.map { "prefill_$it" } + "decode"
+    private val signatures =
+      if (decodeOnly) listOf("decode") else PREFILL_LENGTHS.map { "prefill_$it" } + "decode"
     private val buffers = ArrayList<TensorBuffer>()
     private val inputs = signatures.associateWith { sig ->
       listOf("embeddings", "input_pos", "mask").associateWith {
@@ -673,6 +717,7 @@ class WeVisOneEngine(
       start: Int,
       len: Int,
       pos0: Int,
+      readLogits: Boolean = true,
     ): Pair<FloatArray, FloatArray?> {
       val io = inputs.getValue(sig)
       val e =
@@ -684,9 +729,10 @@ class WeVisOneEngine(
       io.getValue("embeddings").writeFloat(e)
       io.getValue("input_pos").writeInt(IntArray(len) { pos0 + it })
       val mask = FloatArray(len * CACHE)
+      val maskNeg = if (form.usesNpu) NPU_NEG else NEG
       for (r in 0 until len) {
         val p = pos0 + r
-        java.util.Arrays.fill(mask, r * CACHE + p + 1, (r + 1) * CACHE, NEG)
+        java.util.Arrays.fill(mask, r * CACHE + p + 1, (r + 1) * CACHE, maskNeg)
       }
       io.getValue("mask").writeFloat(mask)
       val out = outputs.getValue(sig)
@@ -696,7 +742,7 @@ class WeVisOneEngine(
       nxt = swap
       // reading the outputs also waits for the GPU work before the next call writes its inputs
       val hidden = out.getValue("hidden").readFloat()
-      val logits = out["logits"]?.readFloat()
+      val logits = if (readLogits) out["logits"]?.readFloat() else null
       return hidden to logits
     }
 
@@ -725,11 +771,20 @@ class WeVisOneEngine(
       t = System.nanoTime()
       var p = 0
       val plan = ArrayList<String>()
-      for (len in PREFILL_LENGTHS) {
-        while (n - 1 - p >= len) {
-          step("prefill_$len", emb, p, len, p)
-          plan.add("$len")
-          p += len
+      if (decodeOnly) {
+        while (p < n - 1) {
+          checkStop()
+          step("decode", emb, p, 1, p, readLogits = false)
+          p += 1
+        }
+        plan.add("decode_1x${n - 1}")
+      } else {
+        for (len in PREFILL_LENGTHS) {
+          while (n - 1 - p >= len) {
+            step("prefill_$len", emb, p, len, p)
+            plan.add("$len")
+            p += len
+          }
         }
       }
       timing["prefill_ms"] = ms(t)
@@ -809,6 +864,8 @@ class WeVisOneEngine(
      */
     val PREFILL_LENGTHS = intArrayOf(1024, 256, 64, 16, 4, 1)
     private val NEG = (-0.7 * Float.MAX_VALUE).toFloat()
+    // Hexagon HTP executes float ops in FP16 (max ~65504); -0.7*Float.MAX_VALUE overflows to -Inf.
+    private const val NPU_NEG = -1e4f
     private val INV_255 = (1.0 / 255.0).toFloat()
 
     /**
