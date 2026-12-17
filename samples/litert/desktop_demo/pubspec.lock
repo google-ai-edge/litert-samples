@@ -29,10 +29,10 @@ packages:
     dependency: transitive
     description:
       name: background_downloader
-      sha256: "7c5c1d65a9778282229bfc90f41536074bd4921c775608b260a5b6bf129513e3"
+      sha256: "96490938e763e352570eed2c5c615c8c93bafb3defeb39937499633ea2755106"
       url: "https://pub.dev"
     source: hosted
-    version: "9.6.6"
+    version: "9.8.0"
   boolean_selector:
     dependency: transitive
     description:
@@ -113,6 +113,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.0"
+  cupertino_ui:
+    dependency: transitive
+    description:
+      name: cupertino_ui
+      sha256: "97e193a476a8aae209594f9378dfffe4912ab9a4fe9616a8caacdcb788a8133f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.8"
   data_assets:
     dependency: transitive
     description:
@@ -250,18 +258,18 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_edge_ai
-      sha256: "20e01689d07e499977c4b11a05d7dcf139985bd5f86751fd5f25b94506b0fb11"
+      sha256: "8b69d920e36821d4c5b203979f097518ff2ddb482a42e09637093d0e6f66c612"
       url: "https://pub.dev"
     source: hosted
-    version: "2.8.0"
+    version: "2.9.3"
   flutter_edge_ai_litertlm:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_litertlm
-      sha256: db2f4d3ec31b4bce4135bf374bb6635b6a882030bd8aa5dc38264332c8d97edb
+      sha256: "96028b2552089a7caae2ba25d933757cb24ab932651d876834784d3f6a152338"
       url: "https://pub.dev"
     source: hosted
-    version: "1.24.0-dev.20261211"
+    version: "1.25.0-dev.20261214"
   flutter_gpu:
     dependency: transitive
     description: flutter
@@ -283,6 +291,11 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "6.0.0"
+  flutter_localizations:
+    dependency: transitive
+    description: flutter
+    source: sdk
+    version: "0.0.0"
   flutter_scene:
     dependency: "direct main"
     description:
@@ -433,10 +446,10 @@ packages:
     dependency: transitive
     description:
       name: litertlm_dart
-      sha256: "25d1515d3b8f8f297ea0b565e91c86c57d2b782b19f148c3898361219d8aadd5"
+      sha256: da2e9bf3632f0bce6f4740bbe07dfacaa9490970bf10920fbfcdb6df8c242b82
       url: "https://pub.dev"
     source: hosted
-    version: "0.21.0-dev.20261211"
+    version: "0.21.0-dev.20261214"
   logging:
     dependency: transitive
     description:
@@ -461,6 +474,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.0"
+  material_ui:
+    dependency: transitive
+    description:
+      name: material_ui
+      sha256: "78e38fa3f51c5210da9f4880a5ced6104286d03bec9852bc36339f204e80c626"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.14.0"
   meta:
     dependency: transitive
     description:

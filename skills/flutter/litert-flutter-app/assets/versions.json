@@ -11,7 +11,7 @@
     "litertlm_dart": "0.20.1"
   },
   "verified": {
-    "date": "2026-12-07",
-    "sample": "samples/litert/flutter on flutter_edge_ai_litertlm 1.23.1 and samples/litert/desktop_demo on 1.23.0"
+    "date": "2026-12-15",
+    "sample": "samples/litert/flutter on flutter_edge_ai_litertlm 1.23.1 and samples/litert/desktop_demo on 1.25.0-dev.20261214 (Core AI and NVIDIA RTX, pre-release)"
   }
 }

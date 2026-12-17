@@ -27,6 +27,8 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import '../../../app/demo_config.dart';
 import '../../../core/engines/backend_catalog.dart';
+import '../../../core/engines/engine_pool.dart';
+import '../../../core/power/battery_source.dart';
 import '../../../core/narration/scene_narrator.dart';
 import '../../../core/power/power_source.dart';
 import '../../../core/scene/scene_events.dart';
@@ -98,6 +100,11 @@ class _RunnerScreenState extends State<RunnerScreen> {
   late bool _showDetails = widget.config.act3.details;
   final List<Map<String, Object?>> _phases = [];
   final StageSeries _series = StageSeries();
+  final BatterySource? _battery = BatterySource.forPlatform()?..start();
+
+  /// The first battery reading of the act: the results report the charge it
+  /// started and ended with.
+  BatteryReading? _batteryStart;
   Timer? _sampler;
   late final LoadCalibrator _calibrator = LoadCalibrator(
     probe: _probe,
@@ -114,7 +121,25 @@ class _RunnerScreenState extends State<RunnerScreen> {
   @override
   void initState() {
     super.initState();
+    _quit;
     unawaited(_init());
+  }
+
+  // The eyes' model is not in an EnginePool: close it on quit and before an
+  // autorun exit, or Core AI leaves its program in the temp folder.
+  late final AppLifecycleListener _quit = AppLifecycleListener(
+    onExitRequested: () async {
+      await _closeEyes();
+      return ui.AppExitResponse.exit;
+    },
+  );
+
+  /// The eyes' model while it loads: a quit during the load closes it too.
+  Future<VisionPilot>? _eyesLoad;
+
+  Future<void> _closeEyes() async {
+    final eyes = _eyes ?? await _eyesLoad?.timeout(const Duration(seconds: 10)).then<VisionPilot?>((e) => e, onError: (Object _) => null);
+    await eyes?.stop().timeout(const Duration(seconds: 10), onTimeout: () {}).catchError((Object _) {});
   }
 
   Future<void> _init() async {
@@ -124,7 +149,9 @@ class _RunnerScreenState extends State<RunnerScreen> {
     final eyesModel = widget.config.act3.eyesModelPath;
     if (eyesModel != null) {
       _eyesLoading = true;
-      VisionPilot.load(modelPath: eyesModel, backend: widget.config.act3.eyesBackend, log: _log, sceneKey: _sceneKey).then(
+      final load = _eyesLoad =
+          VisionPilot.load(modelPath: eyesModel, backend: widget.config.act3.eyesBackend, log: _log, sceneKey: _sceneKey);
+      load.then(
         (eyes) async {
           if (!mounted) return eyes.stop().catchError((Object e) => _log('ACT3_EYES_STOP_FAILED $e'));
           setState(() {
@@ -194,7 +221,11 @@ class _RunnerScreenState extends State<RunnerScreen> {
     } catch (e, st) {
       _log('ACT3_INIT_FAILED $e\n$st');
       if (mounted) setState(() => _error = '$e\n$st');
-      if (widget.config.autorunExit) exit(3);
+      if (widget.config.autorunExit) {
+        await _closeEyes();
+        await EnginePool.releaseEverywhere();
+        exit(3);
+      }
     }
   }
 
@@ -250,6 +281,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
         'narrator_error': phaseError,
         'scene': _game.toJson(),
         'power': powerSummary.toJson(),
+        'battery': _battery?.latest?.toJson(),
       });
       await _captureFrame(suffix: '-$b');
     }
@@ -275,15 +307,26 @@ class _RunnerScreenState extends State<RunnerScreen> {
       if (!mounted) break;
       try {
         final backend = DemoConfig.parseBackend(b);
+        final before = _narrator.history.isEmpty ? 0 : _narrator.history.last.seq;
         await _narrator.switchTo(backend);
-        // Two turns: the first one on a fresh conversation is slower.
-        await Future<void>.delayed(const Duration(seconds: 11));
-        // lastTps is cleared on a switch, so a number here is a turn on THIS
-        // backend; a failed switch leaves the previous backend in place.
-        final tps = _narrator.lastTps;
+        // The second turn on this backend: the first one also pays for the
+        // first load's shader compiles and a fresh conversation, and on a
+        // slower GPU it is still running after any fixed wait.
+        double? tps;
+        final deadline = DateTime.now().add(const Duration(seconds: 30));
+        while (mounted && DateTime.now().isBefore(deadline) && _narrator.state != NarratorState.failed) {
+          final turns = [for (final t in _narrator.history) if (t.seq > before && t.backend == backend) t];
+          if (turns.length >= 2) {
+            tps = turns[1].tokensPerSecond;
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
         if (_narrator.state != NarratorState.failed && _narrator.backend == backend && tps != null && tps > 0) {
           _series.setBaseline(backendLabel(_narrator.backend), tps);
           _log('ACT3_BASELINE $b ${tps.toStringAsFixed(1)} tok/s solo');
+        } else {
+          _log('ACT3_BASELINE $b no second turn within 30 s: the meter compares with the best speed under load');
         }
       } catch (e) {
         _log('ACT3_BASELINE $b failed: $e');
@@ -345,11 +388,13 @@ class _RunnerScreenState extends State<RunnerScreen> {
 
   void _sample() {
     if (!mounted) return;
+    _batteryStart ??= _battery?.latest;
     final interval = _probe.avgInterval.inMicroseconds / 1000;
     _series.add(StageSample(
       frameMs: interval > 0 ? interval : 0,
       tps: _narrator.lastTps ?? 0,
       backend: _narrator.state == NarratorState.off ? 'off' : backendLabel(_narrator.backend),
+      batteryW: _battery?.latest?.watts ?? 0,
     ));
   }
 
@@ -404,6 +449,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
       'events_total': _events.total,
       'warnings': _events.recent.where((e) => e.kind == 'warning').map((e) => '${e.subject}: ${e.detail}').toList(),
       'run': _game.toJson(),
+      'battery': _battery?.latest == null ? null : {'start': _batteryStart?.toJson(), 'end': _battery!.latest!.toJson()},
       'calibration': widget.config.act3.calibrate ? _calibrator.toJson() : null,
       'baselines': _series.bestTps.map((k, v) => MapEntry(k, {'tok_s': double.parse(v.toStringAsFixed(1)), 'measured': _series.isMeasured(k)})),
       'frame': _probe.toJson(),
@@ -421,7 +467,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
     print('ACT3_JSON $json');
     final p = widget.config.resultsPath;
     if (p != null) File(p).writeAsStringSync('$json\n', mode: FileMode.append);
-    if (widget.config.autorunExit) exit(0);
+    if (widget.config.autorunExit) unawaited(_closeEyes().then((_) => EnginePool.releaseEverywhere()).then((_) => exit(0)));
   }
 
   PerspectiveCamera _camera(Duration elapsed) {
@@ -581,6 +627,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
                     backend: _narrator.state == NarratorState.off ? 'off' : backendLabel(_narrator.backend),
                     calibrating: _calibrator.running,
                     calibrationStatus: _calibrator.status,
+                    battery: _battery?.latest,
                   ),
                 ),
               ),
@@ -640,6 +687,8 @@ class _RunnerScreenState extends State<RunnerScreen> {
 
   @override
   void dispose() {
+    _quit.dispose();
+    _battery?.dispose();
     // Leaving the act mid-recording still finishes the file.
     unawaited(_stopRecording());
     unawaited(_eyes?.stop().catchError((Object e) => _log('ACT3_EYES_STOP_FAILED $e')));

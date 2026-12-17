@@ -47,7 +47,8 @@ class _Call extends _Step {
 
 class _Fail extends _Step {}
 
-class _Session implements InferenceModelSession {
+// flutter_edge_ai 2.9 makes InferenceModelSession a base class: extended, not implemented.
+final class _Session extends InferenceModelSession {
   int out = 0;
   bool metricsFail = false;
 

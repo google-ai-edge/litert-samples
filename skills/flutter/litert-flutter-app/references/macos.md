@@ -61,7 +61,8 @@ written), plus the chat model and the build output.
   (`activeVisionBackend` / `activeAudioBackend`). Start any file that is not NPU-compiled on the GPU, CPU as the explicit
   alternative; one load attempt with `LiteRtLmEngine(backendFallback: false)` (the default tries the GPU, then the
   CPU), no silent fallback.
-- A file compiled for an NPU does not run on a Mac (no NPU path here).
+- A file compiled for another vendor's NPU does not run on a Mac. A file compiled for Apple Core AI runs on the Neural
+  Engine on macOS 27 or newer, with the pre-release package (desktop reference listed in SKILL.md).
 - Detector (`flutter_litert`, `.tflite`): GPU (Metal); CPU by choice. The raw-head YOLO26n runs fully on the GPU; the
   first GPU load is slower (programs are compiled once and cached).
 - The reference app runs embeddings, speech to text and text to speech on the CPU.

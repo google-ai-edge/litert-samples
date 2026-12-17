@@ -95,6 +95,7 @@ class NarratorEngineHost {
         case NarratorCmd.dispose:
           await _turn?.close();
           await _pool.releaseAll();
+          _pool.forget();
           return false;
       }
     } catch (e, st) {

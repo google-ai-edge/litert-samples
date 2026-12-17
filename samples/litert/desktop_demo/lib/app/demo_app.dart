@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/material.dart';
 
 import '../core/engines/engine_pool.dart';
@@ -37,6 +39,22 @@ class _DemoAppState extends State<DemoApp> {
   );
   late final PowerSource _power = powerSourceFor(file: widget.config.powerFile)..start();
 
+  // Quit (Cmd-Q, Alt-F4, the last window closed): close every engine before
+  // the process goes. Core AI removes its Neural Engine program from the temp
+  // folder only when the engine is closed.
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
+    onExitRequested: () async {
+      await EnginePool.releaseEverywhere();
+      return AppExitResponse.exit;
+    },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -53,6 +71,7 @@ class _DemoAppState extends State<DemoApp> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _power.dispose();
     _pool.releaseAll();
     super.dispose();

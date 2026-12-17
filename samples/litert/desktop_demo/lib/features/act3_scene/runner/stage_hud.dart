@@ -16,11 +16,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../core/power/battery_source.dart';
+
 /// One sample of the two things the act is about, taken ten times a second.
 class StageSample {
-  const StageSample({required this.frameMs, required this.tps, required this.backend});
+  const StageSample({required this.frameMs, required this.tps, required this.backend, this.batteryW = 0});
   final double frameMs;
   final double tps;
+
+  /// Power drawn from the battery, 0 on the adapter or without a battery.
+  final double batteryW;
 
   /// `off`, `CPU`, `GPU`, `NPU` — what the narrator was running on.
   final String backend;
@@ -88,6 +93,7 @@ class StageMeters extends StatelessWidget {
     required this.backend,
     required this.calibrating,
     required this.calibrationStatus,
+    this.battery,
   });
 
   final StageSeries series;
@@ -98,6 +104,12 @@ class StageMeters extends StatelessWidget {
   final String backend;
   final bool calibrating;
   final String calibrationStatus;
+
+  /// The laptop's battery, null without one: then there is no third meter.
+  final BatteryReading? battery;
+
+  /// The battery meter's full scale.
+  static const batteryFullW = 60.0;
 
   @override
   Widget build(BuildContext context) {
@@ -146,7 +158,32 @@ class StageMeters extends StatelessWidget {
             },
           ),
         ),
+        if (battery case final b?) ...[
+          const SizedBox(width: 12),
+          Expanded(child: _batteryMeter(b)),
+        ],
       ],
+    );
+  }
+}
+
+extension on StageMeters {
+  /// How much the laptop draws from its battery right now, and how long the
+  /// battery lasts at that rate: the energy the backend costs, in watts.
+  Widget _batteryMeter(BatteryReading b) {
+    final w = b.watts;
+    final hours = b.hoursLeft;
+    return _Meter(
+      title: 'BATTERY',
+      value: w == null ? 0 : w / StageMeters.batteryFullW,
+      headline: w == null ? '${b.percent.round()}%' : '${w.toStringAsFixed(0)} W',
+      detail: w == null
+          ? (b.onAdapter ? 'on the adapter · unplug to measure' : 'reading…')
+          : '${b.percent.round()}%${hours == null ? '' : ' · ${hours.toStringAsFixed(1)} h left at this rate'}',
+      good: w == null || w < 20,
+      warn: w == null || w < 35,
+      series: series,
+      pick: (s) => s.batteryW / StageMeters.batteryFullW,
     );
   }
 }
