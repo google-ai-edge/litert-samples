@@ -15,9 +15,11 @@
 """LiquidAI/LFM3-1.7B -> .litertlm bundles for the Qualcomm SM8850 NPU.
 
 Self-contained six-stage pipeline supporting two quantization modes:
-  * wi8_afp32: weight-only int8 linear weights with float activations.
-  * a16w4_oct: INT16xINT4 static-range quantized linear layers with OCTAV
-    4-bit weight refinement (lm_head and attention gate_proj kept at int8).
+  * wi8_afp32 (default, recommended): weight-only int8 linear weights with
+    float activations.
+  * a16w4_oct (experimental): INT16xINT4 static-range quantized linear layers
+    with OCTAV 4-bit weight refinement (lm_head and attention gate_proj kept at
+    int8). Smaller and faster, but can loop in <think> without a final answer.
 
 Stages, each re-runnable on its own:
   download  checkpoint at REVISION into WORK/LFM3-1.7B
@@ -40,6 +42,9 @@ Stages, each re-runnable on its own:
 
 Usage:
   python build_lfm3_1_7b_sm8850.py download export embedder --work out_sm8850
+  <Qualcomm SDK python> build_lfm3_1_7b_sm8850.py compile --work out_sm8850
+  python build_lfm3_1_7b_sm8850.py bundle --work out_sm8850
+  # Experimental a16w4_oct mode:
   python build_lfm3_1_7b_sm8850.py quantize --quantization a16w4_oct --work out_sm8850
   <Qualcomm SDK python> build_lfm3_1_7b_sm8850.py compile --quantization a16w4_oct --work out_sm8850
   python build_lfm3_1_7b_sm8850.py bundle --quantization a16w4_oct --work out_sm8850
@@ -929,8 +934,9 @@ def parse_args(argv=None):
       choices=QUANTIZATIONS,
       default="wi8_afp32",
       help=(
-          "quantization mode: wi8_afp32 (weight-only int8, default) or"
-          " a16w4_oct (INT16xINT4 with OCTAV 4-bit weight refinement)"
+          "quantization mode: wi8_afp32 (weight-only int8, default,"
+          " recommended) or a16w4_oct (experimental INT16xINT4 with OCTAV"
+          " 4-bit weight refinement)"
       ),
   )
   ap.add_argument(

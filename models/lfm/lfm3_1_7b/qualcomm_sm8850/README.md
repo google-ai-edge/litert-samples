@@ -4,8 +4,8 @@ Self-contained scripts that build [LiquidAI/LFM3-1.7B](https://huggingface.co/Li
 
 Two quantization modes are supported from one shared split-cache export:
 
-- `wi8_afp32` (default): weight-only int8 linear weights with float activations (`LFM3-1.7B_Qualcomm_SM8850.litertlm`, 2,043 MB).
-- `a16w4_oct`: static-range `INT16`x`INT4` quantized `FULLY_CONNECTED` layers with OCTAV 4-bit weight refinement, keeping `lm_head` and attention `gate_proj` at int8 (`LFM3-1.7B_a16w4_oct_Qualcomm_SM8850.litertlm`, 1,311 MB).
+- `wi8_afp32` (default, recommended): weight-only int8 linear weights with float activations (`LFM3-1.7B_Qualcomm_SM8850.litertlm`, 2,043 MB).
+- `a16w4_oct` (experimental): static-range `INT16`x`INT4` quantized `FULLY_CONNECTED` layers with OCTAV 4-bit weight refinement, keeping `lm_head` and attention `gate_proj` at int8 (`LFM3-1.7B_a16w4_oct_Qualcomm_SM8850.litertlm`, 1,311 MB). Smaller and faster on SM8850, but per-channel 4-bit quantization can cause `<think>` loops that end at the token or context limit without a final answer.
 
 Both modes use `lfm3_sm8850_extension.py` (fused `odml.rms_norm` composites, single-block 128-token prefill attention, native slice/neg/concat `rotate_half`, native broadcast per-head sigmoid gate, and unscaled weights) and compile with `qualcomm_vtcm_size=0` (auto-max, 8 MB on SM8850).
 
@@ -14,7 +14,7 @@ The recipe is scripts only: no compiled model and no file of Qualcomm's SDK.
 ## Before you start
 
 - **Export and quantization environment**: `litert-torch` main `046b0e5` with [#1505](https://github.com/google-ai-edge/litert-torch/pull/1505) (split-cache export of conv layers) and [#1510](https://github.com/google-ai-edge/litert-torch/pull/1510) (`torch.ops.tfl.sum` with `keep_dims`), plus `torch==2.14.0`, `transformers==5.22.2`, `ai-edge-litert-nightly==2.4.0.dev20261121`, `litert-converter==0.6.0.dev20261119`, `litert-quantizer-nightly==0.12.0.dev20261123`, and `litert-lm-builder-nightly==0.20.0.dev20261119` on Python 3.12 (Linux x86_64).
-- **Qualcomm compiler environment** (for the `compile` stage): a Linux x86_64 environment with `ai-edge-litert` and `ai-edge-litert-sdk-qualcomm` (checked with 2.4.0 of both, which carries QAIRT `2.52.0.261104`, on Python 3.11) and the Qualcomm AI Runtime SDK it uses; on Ubuntu x86_64 the compiler plugin also needs `libc++1` from `apt`.
+- **Qualcomm compiler environment** (for the `compile` stage): a Linux x86_64 environment with `ai-edge-litert` and `ai-edge-litert-sdk-qualcomm` (checked with 2.4.0 of both, which carries QAIRT `2.52.0.261104`, on Python 3.11) and the Qualcomm AI Runtime SDK it uses; on Ubuntu x86_64 the compiler plugin also needs `libc++1` and (if `libatomic.so.1` is missing) `libatomic1` from `apt`.
 - **Host memory**: peak memory during export and calibration is about 28 GB on Linux x86_64.
 
 ## Build
@@ -31,21 +31,24 @@ python lfm3_sm8850_extension_test.py
 python build_lfm3_1_7b_sm8850.py download export embedder --work out_sm8850
 ```
 
-### 2a. Build the `a16w4_oct` bundle (recommended for SM8850 speed and size)
+### 2a. Build the `wi8_afp32` bundle (default, recommended)
+
+```bash
+<Qualcomm environment>/bin/python build_lfm3_1_7b_sm8850.py compile --work out_sm8850
+python build_lfm3_1_7b_sm8850.py bundle --work out_sm8850
+# writes out_sm8850/LFM3-1.7B_Qualcomm_SM8850.litertlm
+python ../google_tensor_g6/verify_lfm3_1_7b_g6.py reference --work out_sm8850
+```
+
+### 2b. Build the `a16w4_oct` bundle (experimental)
+
+This mode shrinks the bundle and increases throughput, but can stall inside `<think>` and end without a final answer on many prompts (see [Verified Galaxy S26 Ultra results](#verified-galaxy-s26-ultra-results-qualcomm-sm8850-qairt-2520261104)).
 
 ```bash
 python build_lfm3_1_7b_sm8850.py quantize --quantization a16w4_oct --work out_sm8850
 <Qualcomm environment>/bin/python build_lfm3_1_7b_sm8850.py compile --quantization a16w4_oct --work out_sm8850
 python build_lfm3_1_7b_sm8850.py bundle --quantization a16w4_oct --work out_sm8850
 # writes out_sm8850/LFM3-1.7B_a16w4_oct_Qualcomm_SM8850.litertlm
-```
-
-### 2b. Build the `wi8_afp32` bundle
-
-```bash
-<Qualcomm environment>/bin/python build_lfm3_1_7b_sm8850.py compile --quantization wi8_afp32 --work out_sm8850
-python build_lfm3_1_7b_sm8850.py bundle --quantization wi8_afp32 --work out_sm8850
-# writes out_sm8850/LFM3-1.7B_Qualcomm_SM8850.litertlm
 ```
 
 | Stage | What it does | Writes |
@@ -77,23 +80,32 @@ Measured on a Samsung Galaxy S26 Ultra (`Qualcomm SM8850`, `QAIRT 2.52.0.261104`
 | Configuration | Bundle size | Graph ops (prefill / decode) | NPU offload | Prefill tok/s | Decode tok/s |
 |---|---:|---|---:|---:|---:|
 | Baseline (`wi8_afp32`, `vtcm=4 MB`, earlier unfused/tiled export) | 2,078 MB | - | 100% (1 partition) | 597.7 (`p=256`) | 21.15 (`d=64`) |
-| `wi8_afp32` + `vtcm=0` (8 MB) + `lfm3_sm8850_extension.py` | 2,043 MB | 1,131 / 909 (3.4x fewer) | 100% (1 partition) | 2,200.7 (`p=256`, 3.68x) | 30.06 (`d=64`, 1.42x) |
-| `a16w4_oct` + `vtcm=0` (8 MB) + `lfm3_sm8850_extension.py` | 1,311 MB (-37%) | 1,362 / 1,147 | 100% (1 partition) | 3,513.7 (`p=256`, 5.88x) / 3,787.9 (`p=512`, 6.34x) | 55.32 (`d=64`, 2.62x) / 55.41 (`d=128`, 2.62x) |
+| `wi8_afp32` + `vtcm=0` (8 MB) + `lfm3_sm8850_extension.py` (recommended) | 2,043 MB | 1,131 / 909 (3.4x fewer) | 100% (1 partition) | 2,200.7 (`p=256`, 3.68x) | 30.06 (`d=64`, 1.42x) |
+| `a16w4_oct` + `vtcm=0` (8 MB) + `lfm3_sm8850_extension.py` (experimental) | 1,311 MB (-37%) | 1,362 / 1,147 | 100% (1 partition) | 3,513.7 (`p=256`, 5.88x) / 3,787.9 (`p=512`, 6.34x) | 55.32 (`d=64`, 2.62x) / 55.41 (`d=128`, 2.62x) |
 
-On the same Galaxy S26 Ultra, `a16w4_oct` decodes +4.1% faster than `llama.cpp HTP0` (`53.25 tok/s`) and produces spotless answers on capital-of-France, train distance math, linear algebra (`3x + 7 = 22`), and iterative Fibonacci prompts.
+Quality on prompts outside `CALIBRATION_PROMPTS` (Galaxy S26, `--backend=npu --max_output_tokens=1900`, where a final answer is text emitted after `</think>`):
 
-## Run on a compatible SM8850 device
+- `wi8_afp32` produced a correct final answer on **7 of 8** unseen prompts and **6 of 6** prompts in `CALIBRATION_PROMPTS`, and matches the CPU reference on both `arithmetic` and `passage` (`verify_lfm3_1_7b_g6.py compare`, 2 of 2 at the 256-token reference limit).
+- `a16w4_oct` produced a final answer on only **1 of 8** unseen prompts and **2 of 6** prompts in `CALIBRATION_PROMPTS`; on the remaining prompts it looped inside `<think>` until hitting the 1,900-token output limit or the 2,048-token context limit (the same behavior reproduces on CPU with `model_a16w4_oct.tflite` before NPU compilation). Use `wi8_afp32` unless you are specifically experimenting with 4-bit static quantization on SM8850.
 
-You need LiteRT-LM's `litert_lm_advanced_main` built for Android arm64 and LiteRT's `libLiteRtDispatch_Qualcomm.so` with the Qualcomm AI Runtime HTP libraries for Hexagon v81 from the same QAIRT release that compiled the model (`2.52.0.261104` for `ai-edge-litert-sdk-qualcomm` 2.4.0).
+## Check a bundle on a compatible SM8850 device
+
+You need LiteRT-LM's `litert_lm_advanced_main` built for Android arm64 and LiteRT's `libLiteRtDispatch_Qualcomm.so` with the Qualcomm AI Runtime HTP libraries for Hexagon v81 from the same QAIRT release that compiled the model (`2.52.0.261104` for `ai-edge-litert-sdk-qualcomm` 2.4.0). For `wi8_afp32`, the prompts and `compare` check are the G6 recipe's:
 
 ```bash
 adb shell mkdir -p /data/local/tmp/lfm3
 adb push litert_lm_advanced_main <dispatch and HTP libraries> \
-    out_sm8850/LFM3-1.7B_a16w4_oct_Qualcomm_SM8850.litertlm /data/local/tmp/lfm3/
-adb shell "cd /data/local/tmp/lfm3 && LD_LIBRARY_PATH=. ./litert_lm_advanced_main --backend=npu \
-    --model_path=LFM3-1.7B_a16w4_oct_Qualcomm_SM8850.litertlm --litert_dispatch_lib_dir=. \
-    --input_prompt='What is the capital of France? Answer in one short sentence.' --max_output_tokens=256"
+    out_sm8850/LFM3-1.7B_Qualcomm_SM8850.litertlm ../google_tensor_g6/prompts /data/local/tmp/lfm3/
+mkdir -p replies
+for p in arithmetic passage; do
+  adb shell "cd /data/local/tmp/lfm3 && LD_LIBRARY_PATH=. ./litert_lm_advanced_main --backend=npu \
+      --model_path=LFM3-1.7B_Qualcomm_SM8850.litertlm --litert_dispatch_lib_dir=. \
+      --input_prompt_file=prompts/$p.txt --max_output_tokens=256" > replies/$p.txt
+done
+python ../google_tensor_g6/verify_lfm3_1_7b_g6.py compare --work out_sm8850 --replies replies
 ```
+
+`compare` checks the phone's replies against the CPU reference from the uncompiled `wi8_afp32` export (`reference.json`), and on any difference reports how far apart the CPU's top two tokens were at that step.
 
 ## Limits
 
@@ -101,11 +113,13 @@ adb shell "cd /data/local/tmp/lfm3 && LD_LIBRARY_PATH=. ./litert_lm_advanced_mai
 - Greedy decoding only on the NPU executor.
 - Single turns checked: on the NPU, stock LiteRT-LM keeps each turn's `<think>` tokens in the KV cache.
 - SM8850 only: a compiled bundle targets one Qualcomm SoC.
+- `a16w4_oct` is experimental: per-channel `INT16`x`INT4` quantization can loop in `<think>` and end without a final answer on many prompts.
 
 ## Checked
 
 - `lfm3_sm8850_extension_test.py`: 23 of 23 tests pass on Linux x86_64 (`ModelExtensionTestMixin` contract tests, short-conv parity, composite RMSNorm + unscaled weights + native `rotate_half`, single-block 128-token prefill attention, sliding decode mask floor, CLI arg parsing, `octav_int4` and `apply_octav_int4`, `fuse_weight_fc_dequantize` preserving activation `DEQUANTIZE`, and `compile_model` with `qualcomm_vtcm_size=0`).
-- `wi8_afp32` and `a16w4_oct` bundles compiled with `ai-edge-litert` 2.4.0 and `ai-edge-litert-sdk-qualcomm` 2.4.0 (`QAIRT 2.52.0.261104`), 100% single-partition NPU offload in both `prefill_128` and `decode`, and verified live on a Galaxy S26 Ultra (`Qualcomm SM8850`).
+- `wi8_afp32` and `a16w4_oct` bundles compiled with `ai-edge-litert` 2.4.0 and `ai-edge-litert-sdk-qualcomm` 2.4.0 (`QAIRT 2.52.0.261104`), 100% single-partition NPU offload in both `prefill_128` and `decode`, and verified live on Galaxy S26 / S26 Ultra (`Qualcomm SM8850`).
+- `wi8_afp32` matches the CPU reference (`verify_lfm3_1_7b_g6.py compare`, 2 of 2 on `arithmetic` and `passage`).
 
 ## Files
 
