@@ -119,7 +119,7 @@ class BatterySource extends ChangeNotifier {
     // Apple silicon reports CurrentCapacity in percent, Intel Macs in mAh.
     final cur = field('CurrentCapacity') ?? 0, max = field('MaxCapacity') ?? 100;
     return _Raw(
-      percent: max > 100 && max > 0 ? cur * 100 / max : cur.toDouble(),
+      percent: max > 100 ? cur * 100 / max : cur.toDouble(),
       onAdapter: adapter,
       watts: adapter || mv == null || ma == null || ma >= 0 ? null : mv * -ma / 1e6,
       wattHoursLeft: mv == null || mah == null ? null : mv * mah / 1e6,

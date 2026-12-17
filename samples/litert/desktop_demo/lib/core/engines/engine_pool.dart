@@ -43,16 +43,16 @@ class EnginePool {
   /// Every pool the app made: the app's own and each narrator's.
   static final List<EnginePool> _all = [];
 
+  /// Leaves the list [releaseEverywhere] walks: for a pool whose owner is
+  /// gone (a narrator that was disposed or replaced).
+  void forget() => _all.remove(this);
+
   /// Closes the engines of every pool. The process exit calls it: Core AI
   /// removes the Neural Engine program it wrote to the system temp folder
   /// (about 900 MB for Gemma 4 E2B) only when its engine is closed, and an
   /// NPU bundle's weight bank in the temp folder goes the same way.
   /// Waits at most 10 s: a load hung in native code never returns, and the
   /// process must still end.
-  /// Leaves the list [releaseEverywhere] walks: for a pool whose owner is
-  /// gone (a narrator that was disposed or replaced).
-  void forget() => _all.remove(this);
-
   static Future<void> releaseEverywhere() => Future.wait([
         for (final pool in _all.toList()) _settled(pool.releaseAll()),
       ]).timeout(const Duration(seconds: 10), onTimeout: () => const []);
