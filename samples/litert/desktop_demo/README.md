@@ -12,8 +12,7 @@ model files are there, the app needs no network.
   speed in numbers the back of the room can read, time to first token, the answer streaming in, and what the CPU,
   GPU and NPU were doing meanwhile (load or watts). The runs are measured one at a time, then **replayed as a
   race**, side by side at their real speed. On Panther Lake the NPU decodes the 12B about as fast as the GPU,
-  answers first, and leaves the GPU free; that it also draws a fraction
-  of the power is the claim still to be measured (watts need Memory Integrity off). All three engines stay loaded
+  answers first, and leaves the GPU free. All three engines stay loaded
   in one process, so switching is instant.
 - **Act 2 — Long context.** A 45-minute meeting transcript (about 7,000 tokens) goes into the 12B's context on the
   NPU once, before anyone asks anything; every question then reuses the warm context and answers with the
@@ -23,7 +22,8 @@ model files are there, the app needs no network.
   forests, rivers, a day that turns to night — while the 12B commentates the run live, as subtitles. The scene
   calibrates itself to the edge of the frame budget, and two meters show the cost: FRAME BUDGET (how much of a frame
   the scene uses) and MODEL SPEED (how much of its own solo speed the model still gets). Put the commentator on the
-  GPU and both drop; put it on the NPU and neither does. With `ACT3_EYES_MODEL` set, Dash also
+  GPU and both drop; put it on the NPU and neither does. On a Mac laptop running on its battery, a third
+  meter, BATTERY, shows the watts drawn from it and the hours left at that rate. With `ACT3_EYES_MODEL` set, Dash also
   [drives himself](#dash-drives-himself): EmbeddingGemma 2 looks at the screen on the NPU and presses the keys.
 - **Act 4 — Meeting agent.** Gemma 4 26B A4B, on the NPU or the GPU, reads the transcript of any meeting (a plain
   text file) and does the follow-up with six tools (tasks, email, drafts for approval, meetings, documents,
@@ -54,7 +54,7 @@ The app ships no model: you download the `.litertlm` files and point the app at 
 |---|---|---|---|---|---|
 | 1, 2 and 3 | Gemma 4 12B, `gemma-4-12B-it.litertlm` from [litert-community/gemma-4-12B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-12B-it-litert-lm) (Gemma 4: Apache-2.0) | 6.9 GB | CPU, GPU (Metal) | CPU, GPU (DirectX 12) | CPU, GPU (Vulkan) |
 | 1, 2 and 3, on the NPU | Gemma 4 12B compiled for the Panther Lake NPU, `gemma4-12B-it-Intel_PTL_NPU.litertlm` from the same repository (`NPU_MODEL_PATH`; 32K context) | 7.7 GB | — | NPU | — |
-| 4, on the NPU | Gemma 4 26B A4B compiled for the Panther Lake NPU, `gemma4-26B-A4B-it-Intel_PTL_NPU.litertlm` from [litert-community/gemma-4-26B-A4B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-26B-A4B-it-litert-lm) (32K context, NPU only), listed in `ACT4_MODELS`. Any Gemma 4 model with native tool calling works there; the 12B NPU build was measured too | 13.3 GB | — | NPU | — |
+| 4, on the NPU | Gemma 4 26B A4B compiled for the Panther Lake NPU, `gemma4-26B-A4B-it-Intel_PTL_NPU.litertlm` from [litert-community/gemma-4-26B-A4B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-26B-A4B-it-litert-lm) (32K context, NPU only), listed in `ACT4_MODELS`. Any Gemma 4 model with native tool calling works there | 13.3 GB | — | NPU | — |
 | 4, on the GPU | Gemma 4 26B A4B for the GPU, `gemma-4-26B-A4B-it-gpu.litertlm` from the same repository, on LiteRT-LM's GPU artisan engine (below) | 16.4 GB | GPU (Metal) | GPU (DirectX 12) | GPU (Vulkan) |
 | 2, the short-window model | Gemma 4 E2B, the mobile model, with a 4K window (`ACT2_CONTRAST_MODEL_PATH`): `gemma-4-E2B-it_intel_PTL.litertlm` on the NPU, `gemma-4-E2B-it.litertlm` on a CPU or a GPU, from [litert-community/gemma-4-E2B-it-litert-lm](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) | 2.5–3.0 GB | GPU | NPU | CPU, GPU |
 | 1, 2 and 3, on the Neural Engine | Gemma 4 E2B compiled for Apple Core AI, from the same repository: `gemma-4-E2B-it_coreai_4k.litertlm` (4K context; Acts 1 and 3, and Act 2's short-window model) and `gemma-4-E2B-it_coreai_4k_32k.litertlm` (up to 32K; Act 2) | 3.2 GB each | NPU (macOS 27) | — | — |
@@ -97,7 +97,7 @@ hooks:
 ```
 
 - The GPU must be an RTX 30, 40 or 50, an L4 or an L40 (compute capability 8.6 to 8.9, or 12.x; not a T4, A100 or
-  H100), with an NVIDIA driver for CUDA 12.9 or newer (575.57 on Linux, 576.57 on Windows).
+  H100), with an NVIDIA driver for CUDA 12.9 or newer (575.57.08 on Linux, 576.57 on Windows).
 - The first load compiles the model for the GPU, which takes minutes for the 12B. The compiled engines are kept in
   the app's support folder, and later loads reuse them.
 
@@ -106,12 +106,12 @@ hooks:
 | | |
 |---|---|
 | Flutter | 3.47.1 or newer, stable channel ([fvm](https://fvm.app) works). `flutter_scene` needs 3.47.0; Flutter GPU on Windows and Linux needs 3.47.1 |
-| macOS | macOS 14 or newer on Apple silicon, Xcode, CocoaPods, and Rust ([rustup](https://rustup.rs)): `flutter_scene_rapier` has no prebuilt library for the x86_64 half of the universal app and builds it with `cargo` |
+| macOS | macOS 14 or newer on Apple silicon, Xcode, CocoaPods, and Rust ([rustup](https://rustup.rs)): `flutter_scene_rapier` has no prebuilt library for the x86_64 half of the universal app and builds it with `cargo`. On macOS 27 with Xcode 27.3, use Rust 1.100 or newer: older releases build proc-macro libraries that macOS refuses to load (`mis-aligned LINKEDIT string pool`). The build hook ignores `RUSTUP_TOOLCHAIN`; put that toolchain's `bin` first in `PATH` |
 | Linux | x64 or arm64, Ubuntu 22.04 or newer, the packages below; for the GPU a Vulkan driver (NVIDIA's own for an NVIDIA GPU, `mesa-vulkan-drivers` for a Mesa GPU) |
 | Windows | Windows 11, Visual Studio 2022 with "Desktop development with C++", Developer Mode on (Flutter plugins need symlinks), the Visual C++ Redistributable on machines that run the build |
 | NPU | Intel Core Ultra Series 3 (Panther Lake) with the Intel NPU driver; or macOS 27 on Apple silicon (the Neural Engine); or an NVIDIA RTX GPU ([above](#nvidia-rtx)) |
 | Memory | measured on a 64 GB Panther Lake laptop, with the 12B loaded on all three processors at once; Act 2's 12B also ran on a 24 GB Mac. Act 4's 26B on the GPU peaked at an 11.3 GB memory footprint on a 64 GB Mac mini (32K window) and at a 20.2 GB working set on Panther Lake (16K window). Loading an NPU build writes its weights to `%TEMP%` first (about 13 GB for the 26B) |
-| Disk | the models (above), and the GPU caches LiteRT-LM writes on a model's first GPU load, up to the model's own size again (the 12B's are 6 GB). Core AI keeps about 1 GB or more per model in `~/Library/Caches/coreai-cache`; RTX keeps its compiled engines in the app's support folder |
+| Disk | the models (above), and the GPU caches LiteRT-LM writes on a model's first GPU load, up to the model's own size again (the 12B's are 6 GB). Core AI keeps about 1 GB or more per model in `~/Library/Caches/coreai-cache`, and each load writes about 900 MB to `$(getconf DARWIN_USER_TEMP_DIR)com.apple.MetalPerformanceShadersGraph/mpsgraph-<pid>-*`, which the app removes when it closes the engine on quit (a crash or a kill leaves it: delete those folders with the app closed); RTX keeps its compiled engines in the app's support folder |
 | Network | the first build downloads the LiteRT-LM native libraries and Google's prebuilt LiteRT-LM (GitHub releases, SHA-256 checked); with `nvidia_npu`, NVIDIA's runtimes from PyPI (`files.pythonhosted.org`) |
 | Optional | `ffmpeg` on the PATH (or `FFMPEG=…`) for recording Act 3 to video; [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) for watts on Windows |
 
@@ -236,8 +236,9 @@ answer, so the boxes are what is turned into vectors at that moment, and counts 
   GPU. Google's own is in
   [litert-community/embeddinggemma-2-text-vision-440m-litert-lm](https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm),
   `…_Intel_PTL.litertlm` for the NPU. The app gives images 70 vision tokens, the budget all of them were tuned and
-  measured at. An NPU build runs only on the NPU, so on a Mac or Linux set `ACT3_EYES_BACKEND` to `gpu` or `cpu` with
-  `eg2-440m-dash-eyes.litertlm`.
+  measured at. An NPU build runs only on its own NPU: on Linux, or on a Mac before macOS 27, set `ACT3_EYES_BACKEND` to `gpu` or
+  `cpu` with `eg2-440m-dash-eyes.litertlm`. On macOS 27 an EmbeddingGemma 2 `_coreai` file runs on `npu`; there are no
+  bundled deciders for it, so the app fits them from the examples.
 - **The deciders.** For the two Panther Lake files on the NPU, the fine-tune and Google's, the app loads the ones
   in `assets/eyes/deciders/`, fitted on thousands of frames (a decider is bound to its model file's name and size, so
   keep the files as downloaded). With any other model, file or backend it fits them from the ten examples per answer in `assets/eyes/`
@@ -263,7 +264,9 @@ trained on (`ACT3_START_Z=7000` and `25000`):
 
 The fine-tune was trained on frames of this game, recorded with the scene's geometry: each part of a frame
 labelled with what lies in it, whether the autopilot would jump then, and which way it would go round a rock,
-including frames from runs the eyes drove themselves. The model card on Hugging Face has the recipe.
+including frames from runs the eyes drove themselves. It was made with [litetune](https://github.com/DenisovAV/litetune),
+which fine-tuned EmbeddingGemma 2 on these frames, converted it to `.litertlm` and checked it against the float model.
+The model card on Hugging Face has the recipe.
 
 ## What it measured
 
@@ -332,7 +335,7 @@ These environment variables (macOS only) keep it honest: `DEMO_WINDOW=1600x1000`
 what you type elsewhere lands in Act 3 as presenter keys).
 
 **Recording Act 3.** `ACT3_RECORD=/path/run.mp4` films the stage from inside the app through ffmpeg (H.264:
-VideoToolbox on macOS, libx264 on Linux; Media Foundation on Windows, not yet tried there), at `ACT3_RECORD_FPS`
+VideoToolbox on macOS, libx264 on Linux; Media Foundation on Windows), at `ACT3_RECORD_FPS`
 (30). If ffmpeg is missing or fails, the act carries on and the log says `ACT3_RECORD_FAILED`. `ACT3_RECORD_SCALE=2`
 keeps a Retina frame as drawn: `DEMO_WINDOW=1280x720` gives 2560×1440. The read-back costs GPU time, so a recorded run is for
 showing, not measuring; with the GPU commentator add `ACT3_RENDER_SCALE=0.75`, or the densest forest repeats frames.
@@ -385,8 +388,8 @@ loop. Anything that needs a model or a GPU is checked in headless runs (above).
 ## Known limitations
 
 - **The NPU lane needs an NPU build of the model** (`NPU_MODEL_PATH`), except on an NVIDIA RTX GPU. Intel's builds
-  of the 12B and the 26B are for Panther Lake; for Apple Core AI, Gemma 4 E2B. Act 4 was not run on the Neural
-  Engine.
+  of the 12B and the 26B are for Panther Lake; for Apple Core AI, Gemma 4 E2B. On a Mac, Act 4 runs on the GPU or the CPU: no 12B or 26B is compiled for
+  Core AI.
 - **Act 3 needs a desktop session.** Over ssh nothing renders on Windows (session 0); on Linux the scene needs a
   display, and on a virtual one (Xvfb) it is drawn by the CPU at a frame or two a second.
 - `DEMO_WINDOW`, `DEMO_ON_TOP` and `DEMO_NO_FOCUS` are macOS only; on Windows and Linux the window opens at 1280×720.

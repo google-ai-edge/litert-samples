@@ -26,6 +26,7 @@ import 'package:vector_math/vector_math.dart' as vm;
 
 import '../../app/demo_config.dart';
 import '../../core/engines/backend_catalog.dart';
+import '../../core/engines/engine_pool.dart';
 import '../../core/narration/scene_narrator.dart';
 import '../../core/power/power_source.dart';
 import '../../core/scene/scene_events.dart';
@@ -97,7 +98,10 @@ class _Act3ScreenState extends State<Act3Screen> {
     } catch (e, st) {
       _log('ACT3_INIT_FAILED $e\n$st');
       if (mounted) setState(() => _error = '$e\n$st');
-      if (widget.config.autorunExit) exit(3);
+      if (widget.config.autorunExit) {
+        await EnginePool.releaseEverywhere();
+        exit(3);
+      }
     }
   }
 
@@ -211,7 +215,7 @@ class _Act3ScreenState extends State<Act3Screen> {
     final p = widget.config.resultsPath;
     if (p != null) File(p).writeAsStringSync('$json\n', mode: FileMode.append);
     if (widget.config.autorunExit) {
-      exit(0);
+      unawaited(EnginePool.releaseEverywhere().then((_) => exit(0)));
     }
   }
 

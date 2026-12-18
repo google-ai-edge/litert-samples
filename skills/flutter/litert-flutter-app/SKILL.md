@@ -14,7 +14,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Google LLC
-  last-updated: '2026-12-03'
+  last-updated: '2026-12-15'
 ---
 
 # On-device AI apps with LiteRT in Dart
@@ -35,7 +35,7 @@ All paths below are relative to this skill's directory.
 | [references/jetson-orin.md](references/jetson-orin.md) | NVIDIA Jetson Orin: JetPack 6, the NVIDIA Vulkan driver |
 | [references/qualcomm-linux.md](references/qualcomm-linux.md) | Qualcomm Linux boards such as the Arduino VENTUNO Q: the board's NPU build, FastRPC |
 | [references/windows-intel.md](references/windows-intel.md) | Windows on Intel Core Ultra: Visual Studio, the NPU dispatch, per-family NPU files |
-| [references/desktop-large-models.md](references/desktop-large-models.md) | Gemma 4 12B and 26B A4B on a desktop: the files, `gpu_artisan` for the 26B on the GPU, memory, several engines, a 3D scene beside the model |
+| [references/desktop-large-models.md](references/desktop-large-models.md) | Gemma 4 12B and 26B A4B on a desktop: the files, `gpu_artisan` for the 26B on the GPU, the Core AI and NVIDIA RTX NPU lanes, memory, several engines, a 3D scene beside the model |
 | [references/sample-map.md](references/sample-map.md) | Each capability and the file of the reference app that implements it |
 | [assets/versions.json](assets/versions.json) | The package versions this skill was checked with (minimums) |
 
@@ -89,9 +89,13 @@ runs there and stays portable. Work inside an existing sample or project keeps t
   cd samples/litert/flutter && tool/fetch_models.sh && flutter pub get
   ```
 - **`litertlm_dart` used alone:** `^0.20.1+1`, as `dart pub add litertlm_dart` writes it: no 0.20.x release breaks
-  the Dart API. Bound it at `<0.20.2` only to stay on LiteRT-LM 0.20.1.
+  the Dart API. Bound it at `<0.20.2` only to stay on LiteRT-LM 0.20.1. The Apple Neural Engine and NVIDIA RTX lanes
+  need the pre-release 0.21.0-dev line instead
+  ([references/desktop-large-models.md](references/desktop-large-models.md)).
 - **Check the versions:** compare the app's `pubspec.lock` with `floors` in `assets/versions.json`; a package below its
   floor needs `flutter pub upgrade`, or a constraint in `pubspec.yaml` raised to the floor if the caret cannot reach it.
+  The floors do not cover the Apple Neural Engine and NVIDIA RTX lanes: those need the pre-release
+  `flutter_edge_ai_litertlm` 1.25.0-dev.20261214, pinned exactly.
 
 ## Step 3 – Read the package skills
 

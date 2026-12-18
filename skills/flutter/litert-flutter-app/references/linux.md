@@ -50,8 +50,9 @@ checksum). Import file..., Path... and Download from URL... are the in-app alter
   offer the CPU explicitly. `vulkaninfo --summary | grep deviceName` should show a real GPU; an extra `llvmpipe` line
   is only Mesa's CPU driver.
 - The reference app runs embeddings, speech to text and text to speech on the CPU.
-- NPU only on Qualcomm boards. For a board, see the Raspberry Pi 5, Jetson Orin or Qualcomm board reference listed in
-  SKILL.md.
+- NPU: on Qualcomm boards; on Linux x64 an NVIDIA RTX GPU can take the NPU lane through TensorRT for RTX
+  (pre-release package, `nvidia_npu: true`; desktop reference listed in SKILL.md). For a board, see the Raspberry Pi 5, Jetson Orin or
+  Qualcomm board reference listed in SKILL.md.
 - The `flutter_litert` build prints `no native runtime is available for linux-arm64` on arm64: nothing to fix, the
   detector runs on the LiteRT runtime of the LiteRT-LM bundle.
 
