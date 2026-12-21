@@ -99,7 +99,7 @@ Template from the model type: `.bin` and `.tflite` files get no template from th
 | llama.cpp (`.gguf`) | yes | yes (16.4+) | yes | yes (14+) | yes | yes |
 | Built-in AI | yes | yes | yes | yes | yes | no |
 
-LiteRT-LM ships `arm64` on Android, iOS and macOS, `x86_64` on Windows, and `x86_64` and `arm64` on Linux. On Android, MediaPipe `.task` also runs on `x86_64` and `armeabi-v7a`. llama.cpp runs through llamadart and needs iOS 16.4 and macOS 14 with Flutter's Swift Package Manager on; the LiteRT-LM macOS setup (CocoaPods, usually with Swift Package Manager off) is not qualified together with it, so the package advises separate apps. Web `.litertlm` takes images and audio with `supportImage` and `supportAudio`; LoRA is not supported there, while function calling and thinking work. The iOS Simulator runs on the CPU only.
+LiteRT-LM ships `arm64` on Android, iOS and macOS, `x86_64` on Windows, and `x86_64` and `arm64` on Linux. On Android, MediaPipe `.task` also runs on `x86_64` and `armeabi-v7a`. llama.cpp runs through llamadart and needs iOS 16.4 and macOS 14 with Flutter's Swift Package Manager on; LiteRT-LM and llama.cpp load in one such app, but running models of both engines in one app is not qualified. Web `.litertlm` takes images and audio with `supportImage` and `supportAudio`; LoRA is not supported there, while function calling and thinking work. The iOS Simulator runs on the CPU only.
 
 ## Model capabilities by model family
 
@@ -193,7 +193,7 @@ On the web, the `.litertlm` engine is an early preview: function calling and thi
 
 ## Web support and the early-preview web .litertlm engine
 
-Web `.litertlm` inference runs Gemma `.litertlm` web builds in the browser through the upstream `@litert-lm/core` package, using WebGPU and WASM. It is an early preview: it supports text generation, multi-turn chat, function calling, thinking, and images and audio with `supportImage` and `supportAudio`, but no LoRA, and `activeBackend` reports `null` there. MediaPipe `.task` on the web remains supported and runs on the GPU.
+Web `.litertlm` inference runs `.litertlm` GPU exports, such as `gemma-4-E2B-it-gpu.litertlm`, in the browser through the upstream `@litert-lm/core` package, using WebGPU and WASM. It is an early preview: it supports text generation, multi-turn chat, function calling, thinking, and images and audio with `supportImage` and `supportAudio`, but no LoRA, and `activeBackend` reports `null` there. MediaPipe `.task` on the web remains supported and runs on the GPU.
 
 ## Troubleshooting multimodal and performance issues
 

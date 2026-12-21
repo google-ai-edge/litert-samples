@@ -36,7 +36,7 @@ await FlutterEdgeAi.installModel(
 final model = await FlutterEdgeAi.getActiveModel(maxTokens: 1024);
 ```
 
-`initialize()` needs the Flutter binding, so call `WidgetsFlutterBinding.ensureInitialized()` first in `main()`. Gemma 4 E2B is 2.6 GB and needs no token. On web use `gemma-4-E2B-it-web.litertlm` from the same repo (2.0 GB). `install()` skips the download when the file is already installed from the same source, so calling it at every launch is safe; installing the same file name again from another source replaces the install. The latest install becomes the model `getActiveModel` loads. A gated repo needs a token, given once to `FlutterEdgeAi.initialize(huggingFaceToken: ...)`. Other sources on the same builder are `.fromAsset(path)`, `.fromFile(path)` and `.fromBundled(name)`.
+`initialize()` needs the Flutter binding, so call `WidgetsFlutterBinding.ensureInitialized()` first in `main()`. Gemma 4 E2B is 2.6 GB and needs no token. On web use `gemma-4-E2B-it-gpu.litertlm` from the same repo (2.34 GB, with `WebStorageMode.streaming`). `install()` skips the download when the file is already installed from the same source, so calling it at every launch is safe; installing the same file name again from another source replaces the install. The latest install becomes the model `getActiveModel` loads. A gated repo needs a token, given once to `FlutterEdgeAi.initialize(huggingFaceToken: ...)`. Other sources on the same builder are `.fromAsset(path)`, `.fromFile(path)` and `.fromBundled(name)`.
 
 ## Installing from a Hugging Face deployment manifest
 

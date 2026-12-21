@@ -133,10 +133,7 @@ void main() {
       'android_x64',
     ]) {
       final npu = npuAvailabilityFor(abi, const _NoProbe());
-      expect(
-        (npu as NpuUnavailable).reason,
-        'this app runs no NPU on $abi',
-      );
+      expect((npu as NpuUnavailable).reason, 'this app runs no NPU on $abi');
     }
   });
 

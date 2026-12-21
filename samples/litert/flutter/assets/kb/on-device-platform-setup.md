@@ -138,14 +138,14 @@ On mobile, Android and iOS store models in the local file system in the app docu
 
 All script tags go in `web/index.html` `<head>`, before Flutter boots. Every web app needs the model storage helpers: copy `cache_api.js` and `opfs_helper.js` from the flutter_edge_ai package's `web/` directory into the app's `web/`, and load them with script tags. Then add the script for each engine package used: the `.litertlm` engine loads `@litert-lm/core` from a CDN as an ES module and exposes a `window.litertLmReady` promise that resolves to the `Engine` constructor, and the same script sets `window.EmbeddingEngine`, which EmbeddingGemma 2 embedders need on the web (`flutter_edge_ai_litertlm` 1.13.1 and later); MediaPipe loads `@mediapipe/tasks-genai`. Web RAG with `flutter_edge_ai_sqlite` needs the package's custom `sqlite3.wasm` copied into the web root and the app served with cross-origin isolation headers.
 
-The `.litertlm` web engine loads the web build of a model — `gemma-4-E2B-it-web.litertlm` (2.0 GB, so use streaming storage), not `gemma-4-E2B-it.litertlm`. Images and audio work with `supportImage` and `supportAudio`; without them such a message throws `UnsupportedError`. LoRA is not supported, while function calling and Gemma 4 thinking work. A `--dart-define` token is compiled into `main.dart.js`, where every visitor can read it, so serve web users a model from a repo that needs no token.
+The `.litertlm` web engine loads the GPU export of Gemma 4 E2B — `gemma-4-E2B-it-gpu.litertlm` (2.34 GB, so use streaming storage), not `gemma-4-E2B-it.litertlm`. Images and audio work with `supportImage` and `supportAudio`; without them such a message throws `UnsupportedError`. LoRA is not supported, while function calling and Gemma 4 thinking work. A `--dart-define` token is compiled into `main.dart.js`, where every visitor can read it, so serve web users a model from a repo that needs no token.
 
 ## Web storage modes: Cache API, OPFS streaming and ephemeral
 
 The storage mode is set in `FlutterEdgeAi.initialize(webStorageMode: ...)`.
 
 - `WebStorageMode.cacheApi`, the default, uses the browser Cache API with Blob URLs. Models persist across browser restarts. It is best for models under about 2 GB.
-- `WebStorageMode.streaming` uses OPFS with streaming and bypasses the browser's roughly 2 GB blob limit. It is required for large models and requires Chrome 86+, Edge 86+ or Safari 15.2+. Use it when shipping `.litertlm` web models: it avoids Chrome's roughly 2 GB blob-fetch limit on the Gemma 4 E2B and E4B web builds.
+- `WebStorageMode.streaming` uses OPFS with streaming and bypasses the browser's roughly 2 GB blob limit. It is required for large models and requires Chrome 86+, Edge 86+ or Safari 15.2+. Use it when shipping `.litertlm` web models: it avoids Chrome's roughly 2 GB blob-fetch limit on Gemma 4 E2B's GPU export.
 - `WebStorageMode.none` keeps models in memory only; they are cleared when the browser closes and download on every launch, which suits testing and demos.
 
 `FlutterEdgeAi.isStreamingSupported()` checks whether streaming is available.
