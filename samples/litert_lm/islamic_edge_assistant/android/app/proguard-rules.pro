@@ -1,0 +1,4 @@
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-keepclasseswithmembernames class com.google.ai.edge.litertlm.** { native <methods>; }
+-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }

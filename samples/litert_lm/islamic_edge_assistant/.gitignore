@@ -1,0 +1,10 @@
+*.tflite
+*.litertlm
+*.tasks
+**/jniLibs/
+__pycache__/
+*.pyc
+.gradle/
+build/
+.idea/
+local.properties
