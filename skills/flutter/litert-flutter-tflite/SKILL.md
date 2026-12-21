@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Google LLC
-  last-updated: '2026-12-03'
+  last-updated: '2026-12-21'
 ---
 
 # Classical .tflite models in Flutter with flutter_litert
@@ -147,7 +147,7 @@ name, and LiteRT-LM's wins: Flutter installs native assets after plugin
 libraries, so the plugin's copies are bundled for nothing.
 With the option off and no `libLiteRt` in the bundle, `CompiledModel` creation
 throws `UnsupportedError`. The plugin does not check the copy's version: it
-must be compatible with the LiteRT 2.3 C API the plugin binds.
+must be compatible with the LiteRT 2.4.1 C API the plugin binds.
 
 On Linux arm64 the plugin's prebuilt runtime does not exist; `CompiledModel`
 works only on a `libLiteRt.so` that another package puts in the bundle (the

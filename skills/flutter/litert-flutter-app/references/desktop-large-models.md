@@ -69,8 +69,9 @@ to the GPU.
   an Intel NPU build's copy of its weights (gigabytes in `%TEMP%`) goes with its engine; one left
   behind stays until the next Intel NPU load.
 - Core AI is experimental: after the load, check the backend that runs and the answers on the device.
-- EmbeddingGemma 2 `_coreai` files run on the Neural Engine with `preferredBackend: npu`. Their image embeddings
-  differ from the CPU's, so fit decision thresholds and stored vectors on the backend that will compute them.
+- EmbeddingGemma 2 has one Core AI file, the 740m's `embeddinggemma-2-740m_coreai.litertlm`; it runs on the Neural
+  Engine with `preferredBackend: npu`. Its image embeddings differ from the CPU's, so fit decision thresholds and
+  stored vectors on the backend that will compute them.
 
 ### NVIDIA RTX (TensorRT for RTX)
 
