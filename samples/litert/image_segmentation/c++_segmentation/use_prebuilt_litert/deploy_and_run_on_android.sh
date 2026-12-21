@@ -20,7 +20,7 @@
 # Usage:
 #   ./deploy_and_run_on_android.sh \
 #       --accelerator=[gpu|npu|cpu] \
-#       --phone=[s24|s25|s26|pixel10|dim9400] \
+#       --phone=[s24|s25|s26|pixel10|pixel11|dim9400] \
 #       [--use_gl_buffers] \
 #       [--jit] \
 #       [--host_npu_lib=<path>] \
@@ -35,9 +35,9 @@ PHONE="s25"
 BINARY_BUILD_PATH=""
 
 usage() {
-    echo "Usage: $0 --accelerator=[gpu|npu|cpu] --phone=[s24|s25|pixel10|dim9400] <cmake_build_dir>"
+    echo "Usage: $0 --accelerator=[gpu|npu|cpu] --phone=[s24|s25|pixel10|pixel11|dim9400] <cmake_build_dir>"
     echo "  --accelerator : Specify the accelerator to use (gpu, npu, or cpu)."
-    echo "  --phone       : Specify the phone model (s24/s25 for Qualcomm, s26 for Samsung, pixel10 for Google Tensor, dim9400 for MediaTek)."
+    echo "  --phone       : Specify the phone model (s24/s25 for Qualcomm, s26 for Samsung, pixel10/pixel11 for Google Tensor, dim9400 for MediaTek)."
     echo "  --jit         : Use JIT compilation (true). Defaults to false (Qualcomm AOT)."
     echo "  <cmake_build_dir> : Path to cmake build output directory (e.g. build/)."
     exit 1
@@ -225,11 +225,15 @@ if [[ "$ACCELERATOR" == "npu" ]]; then
             IS_GOOGLE_TENSOR=true
             GOOGLE_TENSOR_MODEL="Tensor_G5"
             ;;
+        'pixel11')
+            IS_GOOGLE_TENSOR=true
+            GOOGLE_TENSOR_MODEL="Tensor_G6"
+            ;;
         'dim9400')
             IS_MTK=true
             ;;
         *)
-            echo "Error: Unsupported phone model '$PHONE'. Supported: s24, s25 (Qualcomm), s26 (Samsung), pixel10 (Google Tensor), dim9400 (MediaTek)." >&2
+            echo "Error: Unsupported phone model '$PHONE'. Supported: s24, s25 (Qualcomm), s26 (Samsung), pixel10, pixel11 (Google Tensor), dim9400 (MediaTek)." >&2
             exit 1
             ;;
     esac
