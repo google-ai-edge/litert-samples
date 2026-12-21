@@ -197,7 +197,7 @@ record (PCM16 16 kHz mono) -> push-to-talk capture -> energy gate -> VoiceSessio
 5. **Knowledge base.** Sixteen Markdown documents in `assets/kb/` are chunked by heading
    (`lib/utils/markdown_chunker.dart`), embedded with EmbeddingGemma 2 (documents with the `retrievalDocument` prefix,
    questions with `retrievalQuery`) and stored in one sqlite-vec index bound to the embedding profile
-   `kKbEmbeddingProfileId`, prebuilt by `tool/build_kb_index.sh` into `assets/kb_index/` (344 chunks take about 30 s
+   `kKbEmbeddingProfileId`, prebuilt by `tool/build_kb_index.sh` into `assets/kb_index/` (355 chunks take about 30 s
    on a Mac's CPU). `KnowledgeRepository` installs it
    on first launch when its key (`kb-index/3`: documents, chunker, document prefix, embedder id, the `.litertlm`'s
    SHA-256, dimension) matches, else indexes on the device and logs why. An index of an earlier embedder (another
@@ -414,8 +414,8 @@ error the UI shows, with an explicit way out (Run on NPU / GPU / CPU, Run detect
   `NpuDispatchUnavailableException.message` (the NPU cannot be reached here). A file compiled for an NPU
   (`isCompiledForNpu`) runs on no other backend, and a file read as compiled for none never on the NPU; a file whose
   header the plugin cannot read keeps every backend, so the card offers it the NPU where this device offers one (flutter_edge_ai_litertlm
-  1.23.1's README,
-  [Where a model runs](https://pub.dev/packages/flutter_edge_ai_litertlm/versions/1.23.1#where-a-model-runs)): the
+  1.25.0's README,
+  [Where a model runs](https://pub.dev/packages/flutter_edge_ai_litertlm/versions/1.25.0#where-a-model-runs)): the
   strict load refuses the GPU and the CPU for the first and the NPU for the second (`wrongBackend`). A file compiled
   for an NPU vendor this build does not run on this ABI (`npuBuildRefusal` in
   `lib/data/services/llm/npu_availability.dart`: Qualcomm runs on Android and Linux arm64, Intel on Windows x64, the
@@ -433,7 +433,7 @@ error the UI shows, with an explicit way out (Run on NPU / GPU / CPU, Run detect
   `bundleProblem`: no Retry. For `wrongBackend` over a build compiled for an NPU, the card offers Run on NPU while the NPU is offered. For
   a generic file, a `wrongBackend` refusal or a retryable engine failure offers Run on GPU / Run on CPU, whichever it is not on; the other refusals (an incomplete
   file, an NPU this package has no dispatch for) and a failure that is not retryable offer none.
-  `lib/data/services/llm/npu_availability.dart` mirrors litertlm_dart 0.20.1's private per-vendor NPU
+  `lib/data/services/llm/npu_availability.dart` mirrors litertlm_dart 0.21.0's private per-vendor NPU
   gate (`chooseNpuVendor` / `npuStackOf` in `lib/src/ffi/npu_vendor_host.dart`, `npuUnreachable` in
   `lib/src/ffi/backend_preference.dart`) for the stacks this app builds with, because the plugin has no public API
   for it: Qualcomm on Android arm64 when `libcdsprpc.so` opens and on Linux arm64 when the Qualcomm probe passes
@@ -444,7 +444,8 @@ error the UI shows, with an explicit way out (Run on NPU / GPU / CPU, Run detect
   PowerShell, `-EncodedCommand`, JSON; its `Status` is the same in every display language), run once at launch as an
   asynchronous process with a deadline. Until it answers the NPU is "being checked" (`NpuPending`) and not offered;
   only a list without an Intel device (`PCI\VEN_8086`) makes it unavailable, and a list that could not be made
-  leaves it available with a note ("not checked: …; the load decides"). Every other ABI has no NPU stack. It offers
+  leaves it available with a note ("not checked: …; the load decides"). This app runs no NPU on any other ABI (Apple Core AI and
+  NVIDIA RTX are in `samples/litert/desktop_demo`). It offers
   the NPU on the card, and Apply refuses an NPU it says is not there.
 - **Chat model towers.** The towers (vision, audio) are not settings, and the app never says where one will run:
   every tower the file has is loaded (`supportImage` / `supportAudio` from `LiteRtLmBundleInfo.visionEncoder` /

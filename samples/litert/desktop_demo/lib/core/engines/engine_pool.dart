@@ -47,10 +47,9 @@ class EnginePool {
   /// gone (a narrator that was disposed or replaced).
   void forget() => _all.remove(this);
 
-  /// Closes the engines of every pool. The process exit calls it: Core AI
-  /// removes the Neural Engine program it wrote to the system temp folder
-  /// (about 900 MB for Gemma 4 E2B) only when its engine is closed, and an
-  /// NPU bundle's weight bank in the temp folder goes the same way.
+  /// Closes the engines of every pool. The process exit calls it: an
+  /// Intel NPU bundle's weight bank goes with its engine, and one left behind
+  /// stays in the temp folder until the next Intel NPU load.
   /// Waits at most 10 s: a load hung in native code never returns, and the
   /// process must still end.
   static Future<void> releaseEverywhere() => Future.wait([

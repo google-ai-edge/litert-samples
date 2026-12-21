@@ -43,7 +43,7 @@ typedef DetectorVerification = ({
   VerifyReference reference,
 });
 
-/// The real runtime: `flutter_litert` 4.3.0.
+/// The real runtime: `flutter_litert` 4.5.0.
 final class LiteRtDetectorRuntime implements DetectorRuntime {
   const LiteRtDetectorRuntime();
 

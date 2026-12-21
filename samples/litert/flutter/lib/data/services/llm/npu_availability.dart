@@ -27,7 +27,7 @@ import '../hardware/system_access.dart';
 import '../hardware/windows_hardware_info_service.dart'
     show encodePowerShellCommand, parseWindowsProbeOutput;
 
-/// The app's copy of litertlm_dart 0.20.1's private NPU gate for
+/// The app's copy of litertlm_dart 0.21.0's private NPU gate for
 /// the stacks this app builds with. The plugin decides per vendor
 /// (`chooseNpuVendor` in `lib/src/ffi/npu_vendor_host.dart`): the vendors of
 /// the host's ABI (`NpuStack.forAbi`), and for each whether the build carries
@@ -52,8 +52,9 @@ import '../hardware/windows_hardware_info_service.dart'
 ///   lists ([listWindowsComputeAccelerators]); [NpuPending] until it is in.
 ///   Only a listing without an Intel device makes the NPU unavailable: a
 ///   listing that could not be made leaves the decision to the load.
-/// - Every other ABI (macOS, iOS, Linux x64, Windows arm64): no NPU dispatch
-///   stack ships.
+/// - Every other ABI: none in this app. The plugin also runs Apple Core AI
+///   (macOS 27, Apple silicon) and, opted in, NVIDIA TensorRT-RTX (Linux and
+///   Windows x64): samples/litert/desktop_demo shows both.
 ///
 /// The build's stack is taken from the app's opt-ins, not read back from
 /// `NativeAssetsManifest.json` as the plugin reads it at the load.
@@ -94,7 +95,7 @@ NpuAvailability npuAvailabilityFor(
       final listing => intelNpuFrom(listing),
     },
   },
-  _ => NpuUnavailable('no NPU dispatch stack ships for $abi', soc: soc),
+  _ => NpuUnavailable('this app runs no NPU on $abi', soc: soc),
 };
 
 /// The NPU vendor this build runs on each ABI: litertlm_dart's
@@ -108,11 +109,11 @@ const kAppNpuStacks = {
 
 /// Why this build cannot run a file compiled for the [target] NPU on [abi],
 /// or null when it can (whether the device reaches the NPU is
-/// [npuAvailabilityFor]; whether the SoC matches only a load tells). The
-/// plugin refuses such a file on every backend before any engine
-/// (`unsupportedNpu`), or finds no stack for it, and only once the running
-/// model was unloaded: the app refuses it up front, worded as the plugin's
-/// `_checkNpuVendor` words it. The vendor is the compiler's stamp
+/// [npuAvailabilityFor]; whether the SoC matches only a load tells). For
+/// Qualcomm, Intel, Google Tensor and MediaTek the plugin refuses such a file
+/// too (`unsupportedNpu`, or no stack for it), but only once the running model
+/// was unloaded: the app refuses it up front. Every other vendor, Apple Core
+/// AI and NVIDIA included, is refused by this app only. The vendor is the compiler's stamp
 /// ([LiteRtLmNpuTarget.isQualcomm], [LiteRtLmNpuTarget.isIntel], else its
 /// [LiteRtLmNpuTarget.vendor]).
 String? npuBuildRefusal(LiteRtLmNpuTarget target, String abi) {
@@ -134,8 +135,8 @@ String? npuBuildRefusal(LiteRtLmNpuTarget target, String abi) {
         'compiled for the $target NPU, and this build has no '
             'MediaTek NPU stack (opt-in, not enabled)',
       _ =>
-        'compiled for the $target NPU, and litertlm_dart runs '
-            'Qualcomm, Google Tensor, MediaTek and Intel NPU builds only',
+        'compiled for the $target NPU, and this app runs Qualcomm and '
+            'Intel NPU builds only',
     };
   }
   if (kAppNpuStacks[abi] == vendor) return null;
@@ -355,7 +356,7 @@ final class PlatformNpuProbes implements NpuProbes {
     }
   }
 
-  /// litertlm_dart 0.20.1's `_linuxQualcommNpuError` (private:
+  /// litertlm_dart 0.21.0's `_linuxQualcommNpuError` (private:
   /// mirrored, as above), asked only on linux_arm64. The device files are
   /// opened read-only and closed at once: that maps no memory and opens no
   /// DSP session.
@@ -386,7 +387,7 @@ final class PlatformNpuProbes implements NpuProbes {
     return null;
   }
 
-  /// litertlm_dart 0.20.1's `checkIntelNpuStack` over the
+  /// litertlm_dart 0.21.0's `checkIntelNpuStack` over the
   /// executable's directory, with its wording.
   @override
   String? windowsIntelDispatch() {

@@ -14,7 +14,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: Google LLC
-  last-updated: '2026-12-15'
+  last-updated: '2026-12-21'
 ---
 
 # On-device AI apps with LiteRT in Dart
@@ -73,8 +73,7 @@ runs there and stays portable. Work inside an existing sample or project keeps t
 
 ## Step 2 – Start
 
-- **Flutter SDK:** 3.47.0 or newer with `flutter_edge_ai_sqlite` (the knowledge base); the other `flutter_edge_ai`
-  packages need 3.44.0. An older SDK fails `flutter pub get`.
+- **Flutter SDK:** 3.47.0 or newer for the `flutter_edge_ai` packages. An older SDK fails `flutter pub get`.
 - **Versions:** this skill was checked with the versions in `assets/versions.json`; if pub.dev has a newer release,
   read its CHANGELOG before moving to it. The caret in `flutter pub add <package>:^<version>` lets `flutter pub upgrade`
   take compatible releases, so read their CHANGELOGs before upgrading too.
@@ -88,14 +87,14 @@ runs there and stays portable. Work inside an existing sample or project keeps t
   cd litert-samples && git sparse-checkout set samples/litert/flutter samples/platforms
   cd samples/litert/flutter && tool/fetch_models.sh && flutter pub get
   ```
-- **`litertlm_dart` used alone:** `^0.20.1+1`, as `dart pub add litertlm_dart` writes it: no 0.20.x release breaks
-  the Dart API. Bound it at `<0.20.2` only to stay on LiteRT-LM 0.20.1. The Apple Neural Engine and NVIDIA RTX lanes
-  need the pre-release 0.21.0-dev line instead
-  ([references/desktop-large-models.md](references/desktop-large-models.md)).
+- **`litertlm_dart` used alone:** `^0.21.0`, as `dart pub add litertlm_dart` writes it. Coming from 0.20, a `switch`
+  over `Content` needs a case for `VideoFramesContent`.
 - **Check the versions:** compare the app's `pubspec.lock` with `floors` in `assets/versions.json`; a package below its
   floor needs `flutter pub upgrade`, or a constraint in `pubspec.yaml` raised to the floor if the caret cannot reach it.
-  The floors do not cover the Apple Neural Engine and NVIDIA RTX lanes: those need the pre-release
-  `flutter_edge_ai_litertlm` 1.25.0-dev.20261214, pinned exactly.
+- **Coming from `flutter_edge_ai` 2.8 or older:** a class that extends `InferenceModel`, `InferenceModelSession`,
+  `EmbeddingModel`, `SpeechRecognizer` or `SpeechSynthesizer` (a wrapper, a test fake) becomes `base` or `final` and
+  implements `closeModel()` (a session: `closeSession()`) instead of overriding `close()`, `isClosed` or
+  `addCloseListener()`. Core calls it once, however often `close()` is called.
 
 ## Step 3 – Read the package skills
 

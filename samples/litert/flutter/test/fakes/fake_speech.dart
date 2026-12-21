@@ -24,7 +24,7 @@ import 'package:litert_edge_demos/data/services/speech/tts_service.dart';
 import 'package:litert_edge_demos/domain/models/model_id.dart';
 
 /// A recognizer that returns [text]; can block on [gate] or throw [error].
-class FakeRecognizer extends SpeechRecognizer {
+base class FakeRecognizer extends SpeechRecognizer {
   FakeRecognizer([this.text = 'What is the capital of France?']);
 
   String text;
@@ -52,17 +52,14 @@ class FakeRecognizer extends SpeechRecognizer {
   }
 
   @override
-  void addCloseListener(void Function() listener) {}
-
-  @override
-  Future<void> close() async => closeCalls++;
+  Future<void> closeModel() async => closeCalls++;
 }
 
 /// Records every clause it synthesizes and returns 20 ms of non-zero PCM per
 /// call. From call [gateFrom] (1-based) on it blocks on [gate]; a clause
 /// containing [throwOn] throws; one containing [emptyOn] returns zero bytes
 /// (Inflect does that for a non-speech clause).
-class RecordingSynth extends SpeechSynthesizer {
+base class RecordingSynth extends SpeechSynthesizer {
   RecordingSynth({this.sampleRate = 24000});
 
   @override
@@ -89,10 +86,7 @@ class RecordingSynth extends SpeechSynthesizer {
   }
 
   @override
-  void addCloseListener(void Function() listener) {}
-
-  @override
-  Future<void> close() async => closeCalls++;
+  Future<void> closeModel() async => closeCalls++;
 }
 
 /// The installed model id the fake installer reports for [config].

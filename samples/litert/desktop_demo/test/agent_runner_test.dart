@@ -87,6 +87,8 @@ class _Chat implements InferenceChat {
     int maxToolTurns = 8,
     bool Function()? isCancelled,
     void Function()? onMaxToolTurns,
+    ToolChoice? toolChoice,
+    Set<String>? allowedTools,
   }) async* {
     for (final s in script) {
       if (isCancelled?.call() ?? false) return;

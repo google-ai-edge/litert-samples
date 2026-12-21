@@ -15,7 +15,7 @@ Distilled from `samples/platforms/android/README.md`.
 |---|---|
 | Phone | Android 11 (API 30) or newer, 64-bit (arm64-v8a); 8 GB of RAM or more recommended |
 | Free space | the chat model (2.6 GB for the generic Gemma 4 E2B file; the Tensor NPU builds are 3.2 to 3.5 GB) plus the caches the models write at their first load, plus whatever your app bundles |
-| Computer | Flutter, Android SDK 36, JDK 17 or newer, `adb`; run `flutter doctor --android-licenses` once. The first build installs NDK 28.2.13676358 and CMake |
+| Computer | Flutter, Android SDK 36 (37 with `flutter_edge_ai_agent`), JDK 17 or newer, `adb`; run `flutter doctor --android-licenses` once. The first build installs NDK 28.2.13676358 and CMake |
 | Connection | USB debugging on; Samsung One UI 6 and later: turn off Auto Blocker first, it blocks USB debugging |
 
 ## Project settings
@@ -34,7 +34,7 @@ Distilled from `samples/platforms/android/README.md`.
   ```
 
   With it the build also fetches Qualcomm's QNN runtime (`com.qualcomm.qti:qnn-runtime` from Maven Central, checked
-  against a pinned SHA-256) under Qualcomm's licence: the first build downloads the 82 MB QNN runtime AAR from Maven Central once (cached); the app gets about 22 MB larger to download and 83 MB larger installed. Without it the app
+  against a pinned SHA-256) under Qualcomm's licence: the first build downloads the QNN runtime AAR from Maven Central once (cached); the app gets about 23 MB larger to download and 90 MB larger installed. Without it the app
   has no NPU.
 - Google Tensor (Pixel): `google_tensor_npu: true` under the same key. The build adds
   `libLiteRtDispatch_GoogleTensor.so`; the runtime it drives is part of the Pixel's system image. MediaTek Dimensity:
@@ -49,11 +49,15 @@ Distilled from `samples/platforms/android/README.md`.
   copied out of the APK by the app (`litertlm_dart`'s README, "Where it runs today").
 - Permissions: `INTERNET` (downloads), `CAMERA`, `RECORD_AUDIO` as the features need.
 - With `flutter_edge_ai_agent` (its README, section Setup):
-  - core-library desugaring in `android/app/build.gradle(.kts)`, even when the app uses no intent
-    (`flutter_local_notifications` requires it):
+  - core-library desugaring and `compileSdk` 37 (Flutter's default is 36) in `android/app/build.gradle(.kts)`, with
+    Android Gradle plugin 9.1.0 or newer, even when the app uses no intent (`flutter_local_notifications` requires
+    them):
 
     ```kotlin
-    android { compileOptions { isCoreLibraryDesugaringEnabled = true } }
+    android {
+        compileSdk = maxOf(flutter.compileSdkVersion, 37)
+        compileOptions { isCoreLibraryDesugaringEnabled = true }
+    }
     dependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4") }
     ```
 

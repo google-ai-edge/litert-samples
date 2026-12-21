@@ -31,9 +31,9 @@ typedef AgentReserve = ({int system, int rounds});
 /// the turn fails ([BudgetTooLong]).
 ///
 /// Used tokens are the larger of LiteRT-LM's count and flutter_edge_ai's
-/// (which leaves out user text, so it under-reads); the max also keeps
-/// InferenceChat's own trim from firing (it replays the history onto one
-/// user message).
+/// (which leaves out audio and the system prompt); the max also keeps
+/// InferenceChat's own trim from firing (it drops the oldest exchanges on its
+/// own).
 final class const ContextBudget({
   /// LiteRT-LM's count for the live conversation (0 when unreadable). It is
   /// the work the conversation did, not what it holds: each stopped turn that

@@ -126,7 +126,7 @@ class _RunnerScreenState extends State<RunnerScreen> {
   }
 
   // The eyes' model is not in an EnginePool: close it on quit and before an
-  // autorun exit, or Core AI leaves its program in the temp folder.
+  // autorun exit, as the pools close theirs.
   late final AppLifecycleListener _quit = AppLifecycleListener(
     onExitRequested: () async {
       await _closeEyes();

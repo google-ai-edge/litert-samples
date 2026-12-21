@@ -46,10 +46,9 @@ hooks:
 
 ## The NPU lane on a Mac and on an RTX PC
 
-Both need the pre-release `flutter_edge_ai_litertlm` 1.25.0-dev.20261214 (`litertlm_dart` 0.21.0-dev.20261214) with
-`flutter_edge_ai` 2.9.x (`^2.9.3`; the pre-release requires `>=2.9.3 <2.10.0`). Pin it exactly, without `^`: the stable 1.24.x releases are on LiteRT-LM 0.20
-and have neither lane. Load with `LiteRtLmEngine(backendFallback: false)`, so a lane that
-cannot run fails with its reason instead of moving to the GPU.
+Both need `flutter_edge_ai_litertlm` 1.25.0 or newer (`litertlm_dart` 0.21.0) with `flutter_edge_ai` 2.9.4 or newer.
+Load with `LiteRtLmEngine(backendFallback: false)`, so a lane that cannot run fails with its reason instead of moving
+to the GPU.
 
 ### Apple Neural Engine (Core AI)
 
@@ -61,12 +60,14 @@ cannot run fails with its reason instead of moving to the GPU.
   reports `hasMtpDrafter` and `npuTarget?.vendor` is `apple` (the compiler's stamp; compare case-insensitively). Do
   not use `npuTarget.npuVendor`: it is null for Core AI.
 - The first load specializes the file for the chip (up to a few minutes); later loads take seconds.
-- Each load writes a Neural Engine program (about 900 MB for E2B) to
-  `$(getconf DARWIN_USER_TEMP_DIR)com.apple.MetalPerformanceShadersGraph/mpsgraph-<pid>-*`; only closing the engine
-  removes it, and `TMPDIR` does not move it. Close every engine, embedding models included, on quit
-  (`AppLifecycleListener(onExitRequested: …)`) and before any `exit()`
-  ([demo_app.dart](https://github.com/google-ai-edge/litert-samples/blob/main/samples/litert/desktop_demo/lib/app/demo_app.dart)).
-  A crash or a kill still leaves the folder.
+- Each load needs free space (about 900 MB for E2B) in
+  `$(getconf DARWIN_USER_TEMP_DIR)com.apple.MetalPerformanceShadersGraph/`, which `TMPDIR` does not move. LiteRT
+  removes its folder there when the load ends; only a process killed during the load leaves one.
+- Close every engine, embedding models included, on quit (`AppLifecycleListener(onExitRequested: …)`) and before any
+  `exit()`
+  ([demo_app.dart](https://github.com/google-ai-edge/litert-samples/blob/main/samples/litert/desktop_demo/lib/app/demo_app.dart)):
+  an Intel NPU build's copy of its weights (gigabytes in `%TEMP%`) goes with its engine; one left
+  behind stays until the next Intel NPU load.
 - Core AI is experimental: after the load, check the backend that runs and the answers on the device.
 - EmbeddingGemma 2 `_coreai` files run on the Neural Engine with `preferredBackend: npu`. Their image embeddings
   differ from the CPU's, so fit decision thresholds and stored vectors on the backend that will compute them.
@@ -142,10 +143,10 @@ unsigned 64-bit number). On the power adapter the battery draws nothing: measure
 
 | Symptom | Fix |
 |---|---|
-| The NPU lane is gone after `flutter pub get` | a caret picked the stable `flutter_edge_ai_litertlm`: pin the pre-release exactly |
+| No NPU lane on a Mac or an RTX PC | `flutter_edge_ai_litertlm` older than 1.25.0 in `pubspec.lock`: raise the constraint to `^1.25.0` |
 | `npu` refused on a Mac | macOS 27 or newer, and a file compiled for Core AI (`_coreai_`) |
 | `Failed to load CoreAI function '…': nilError` | a broken entry in `~/Library/Caches/coreai-cache` (a full disk or a killed `ANECompilerService` leaves one): move the app's folder there aside and load again |
-| The disk fills up while testing on Core AI | `mpsgraph-<pid>-*` folders of processes that ended with an engine open: close the engines on exit, and delete the folders with the app closed |
+| The disk fills up while testing on Core AI | `mpsgraph-<pid>-*` folders left by `flutter_edge_ai_litertlm` older than 1.25.0, or by a process killed during a load: delete them with the app closed |
 | `npu` refused on an RTX PC, the reason names the driver or the GPU | a driver for CUDA 12.9 or newer, a GPU of compute capability 8.6 to 8.9 or 12.x, and `nvidia_npu: true` |
 | The second NPU model of the run is refused | one NPU vendor per process: the Intel NPU or the RTX |
 
