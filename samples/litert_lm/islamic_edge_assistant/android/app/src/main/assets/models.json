@@ -1,0 +1,60 @@
+{
+  "collection": "https://huggingface.co/collections/ridloabelian/islamic-mobile-edge-ai-on-google-litert-6b286f9eac074a08e11fdbfb",
+  "models": [
+    {
+      "id": "ghadhul-bashar-vision",
+      "repo": "litert-community/ghadhul-bashar-vision-litert",
+      "file": "gb_head_modesty_v1_dyn_int8.tflite",
+      "size_mb": 2.95,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "quran-recitation-align",
+      "repo": "litert-community/quran-recitation-align-litert",
+      "file": "quran_recitation_align_v1_10s_dyn_int8.tflite",
+      "size_mb": 20.45,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "turath-fiqh-embed",
+      "repo": "litert-community/turath-fiqh-embed-litert",
+      "file": "turath_fiqh_embed_v1_seq256_dyn_int8.tflite",
+      "size_mb": 116.65,
+      "license": "MIT"
+    },
+    {
+      "id": "dalil-span-ner",
+      "repo": "litert-community/dalil-span-ner-litert",
+      "file": "dalil_span_ner_v1_seq256_dyn_int8.tflite",
+      "size_mb": 116.65,
+      "license": "MIT"
+    },
+    {
+      "id": "turath-dalil-reranker-nli",
+      "repo": "litert-community/turath-dalil-reranker-nli-litert",
+      "file": "turath_dalil_reranker_v1_seq256_dyn_int8.tflite",
+      "size_mb": 116.23,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "ziswaf-classifier-v2",
+      "repo": "litert-community/ziswaf-classifier-v2-litert",
+      "file": "ziswaf_classifier_v2_seq160_dyn_int8.tflite",
+      "size_mb": 116.38,
+      "license": "MIT"
+    },
+    {
+      "id": "saif-sharia-guard",
+      "repo": "litert-community/saif-sharia-guard-litert",
+      "file": "saif_sharia_guard_v1_seq192_dyn_int8.tflite",
+      "size_mb": 116.46,
+      "license": "MIT"
+    },
+    {
+      "id": "qwen3-0.6b-litertlm",
+      "repo": "litert-community/Qwen3-0.6B",
+      "file": "Qwen3-0.6B.litertlm",
+      "license": "Apache-2.0"
+    }
+  ]
+}
