@@ -24,9 +24,9 @@ BINARY_BUILD_PATH=""
 
 # --- Usage ---
 usage() {
-    echo "Usage: $0 --accelerator=[gpu|npu|cpu] --phone=[s24|s25|s26|pixel10|dim9400] <binary_build_path>"
+    echo "Usage: $0 --accelerator=[gpu|npu|cpu] --phone=[s24|s25|s26|pixel10|pixel11|dim9400] <binary_build_path>"
     echo "  --accelerator : Specify the accelerator to use (gpu, npu, or cpu)."
-    echo "  --phone       : Specify the phone model (s24/s25 for Qualcomm, s26 for Samsung, pixel10 for Google Tensor, dim9400 for MediaTek)."
+    echo "  --phone       : Specify the phone model (s24/s25 for Qualcomm, s26 for Samsung, pixel10/pixel11 for Google Tensor, dim9400 for MediaTek)."
     echo "  --backend     : For GPU, specify backend (opengl or opencl). Defaults to opencl."
     echo "  --jit         : Use JIT compilation (true). Defaults to false (Qualcomm AOT)."
     echo "  <binary_build_path> : Path to bazel-bin/."
@@ -157,12 +157,16 @@ case "$PHONE" in
         IS_GOOGLE_TENSOR=true
         GOOGLE_TENSOR_MODEL="Tensor_G5"
         ;;
+    'pixel11')
+        IS_GOOGLE_TENSOR=true
+        GOOGLE_TENSOR_MODEL="Tensor_G6"
+        ;;
     'dim9400')
         # MediaTek Dimensity 9400 (MT6991) — NeuroPilot v8
         IS_MTK=true
         ;;
     *)
-        echo "Error: Unsupported phone model '$PHONE'. Supported models are 's24', 's25', 's26', 'pixel10', 'dim9400'." >&2
+        echo "Error: Unsupported phone model '$PHONE'. Supported models are 's24', 's25', 's26', 'pixel10', 'pixel11', 'dim9400'." >&2
         exit 1
         ;;
 esac

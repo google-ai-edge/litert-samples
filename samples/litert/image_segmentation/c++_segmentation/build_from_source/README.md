@@ -153,6 +153,9 @@ After building, use the `deploy_and_run_on_android.sh` script to deploy and run 
 # For Google Tensor G5 (pixel10)
 ./samples/litert/image_segmentation/c++_segmentation/build_from_source/deploy_and_run_on_android.sh --accelerator=npu --phone=pixel10 bazel-bin/
 
+# For Google Tensor G6 (pixel11)
+./samples/litert/image_segmentation/c++_segmentation/build_from_source/deploy_and_run_on_android.sh --accelerator=npu --phone=pixel11 bazel-bin/
+
 # For Samsung Exynos NPU (exynos2600, aot)
 ./samples/litert/image_segmentation/c++_segmentation/build_from_source/deploy_and_run_on_android.sh --accelerator=npu --phone=s26 bazel-bin/
 
