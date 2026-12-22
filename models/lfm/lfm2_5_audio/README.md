@@ -13,6 +13,11 @@ an end-to-end **Any-to-Any** speech and text model supporting:
 *   **Speech-to-Text + Speech**: 16 kHz WAV audio + optional text prompt → text
     transcript and 24 kHz WAV response.
 
+[`litert_lm/`](litert_lm/) builds the same checkpoints into bundles for
+LiteRT-LM's own executors instead (speech and text in, text out): the CPU and,
+compiled with your own vendor SDK, the Google Tensor G6 and Qualcomm SM8850
+NPUs.
+
 > **Naming note:** The directory is organized under `lfm/lfm2_5_audio/` while
 > source filenames (`lfm2_audio.*`), build targets (`runner:lfm2_audio`,
 > `runner:lfm2_audio_runner`), and the protobuf message
