@@ -1,0 +1,8 @@
+ai-edge-litert-sdk-nvidia==2.5.0
+click==8.5.1
+flatbuffers==26.12.11
+litert-lm==0.21.0
+litert-lm-api==0.21.0
+litert-lm-builder==0.21.0
+numpy==2.5.5
+protobuf==7.37.1
