@@ -254,31 +254,34 @@ void main() {
     }
   });
 
-  test('letterboxes non-square frames with -1.0 black bars and scales maxDim', () {
-    // 32x16 (2:1 landscape) -> detectionSize scales to 16x8, letterbox is
-    // 128x64 with 32 rows of black padding top and bottom.
-    final CameraFrame frame = _packedFrame(
-      width: 32,
-      height: 16,
-      conversion: CameraFrameConversion.rgba2bgr,
-      colorAt: (_, _) => _kWhiteRgb,
-    );
-    final Float32List buf = Float32List(kInputSize * kInputSize * 3);
-    final result = cameraFrameToTensor(frame, buf, maxDim: 16);
-    expect(result.width, 16);
-    expect(result.height, 8);
-    expect(result.letterbox.newWidth, 128);
-    expect(result.letterbox.newHeight, 64);
-    expect(result.letterbox.padLeft, 0);
-    expect(result.letterbox.padTop, 32);
+  test(
+    'letterboxes non-square frames with -1.0 black bars and scales maxDim',
+    () {
+      // 32x16 (2:1 landscape) -> detectionSize scales to 16x8, letterbox is
+      // 128x64 with 32 rows of black padding top and bottom.
+      final CameraFrame frame = _packedFrame(
+        width: 32,
+        height: 16,
+        conversion: CameraFrameConversion.rgba2bgr,
+        colorAt: (_, _) => _kWhiteRgb,
+      );
+      final Float32List buf = Float32List(kInputSize * kInputSize * 3);
+      final result = cameraFrameToTensor(frame, buf, maxDim: 16);
+      expect(result.width, 16);
+      expect(result.height, 8);
+      expect(result.letterbox.newWidth, 128);
+      expect(result.letterbox.newHeight, 64);
+      expect(result.letterbox.padLeft, 0);
+      expect(result.letterbox.padTop, 32);
 
-    // Top and bottom letterbox bars are -1.0; active center is white (+1.0).
-    expect(_pixelAt(buf, 64, 0), (-1.0, -1.0, -1.0));
-    expect(_pixelAt(buf, 64, 31), (-1.0, -1.0, -1.0));
-    _expectNormalizedRgb(_pixelAt(buf, 64, 64), _kWhiteRgb, tolerance: 1e-4);
-    expect(_pixelAt(buf, 64, 96), (-1.0, -1.0, -1.0));
-    expect(_pixelAt(buf, 64, 127), (-1.0, -1.0, -1.0));
-  });
+      // Top and bottom letterbox bars are -1.0; active center is white (+1.0).
+      expect(_pixelAt(buf, 64, 0), (-1.0, -1.0, -1.0));
+      expect(_pixelAt(buf, 64, 31), (-1.0, -1.0, -1.0));
+      _expectNormalizedRgb(_pixelAt(buf, 64, 64), _kWhiteRgb, tolerance: 1e-4);
+      expect(_pixelAt(buf, 64, 96), (-1.0, -1.0, -1.0));
+      expect(_pixelAt(buf, 64, 127), (-1.0, -1.0, -1.0));
+    },
+  );
 
   test('uses visibleWidth/visibleHeight on odd-size YUV frames', () {
     // Packed 12x10 YUV buffer carrying an 11x9 visible image. The padded last
