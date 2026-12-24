@@ -411,6 +411,12 @@ class _SegmentationHomePageState extends State<SegmentationHomePage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SegmentedButton<DisplayMode>(
+              // Four labels only fit on one line on a phone without the check
+              // mark and with less padding.
+              showSelectedIcon: false,
+              style: SegmentedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+              ),
               segments: [
                 for (final mode in DisplayMode.values)
                   ButtonSegment(value: mode, label: Text(mode.label)),
