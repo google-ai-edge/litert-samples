@@ -53,10 +53,10 @@ packages:
     dependency: "direct main"
     description:
       name: camera_desktop
-      sha256: "0df72a4ae00154bcbb33e98d697ecc2082f0e7bdea7424172b82a2a97eee0175"
+      sha256: "2b9edec353b76b0fb6b9270b52a9452da2e04fbc6a64fdb7aaf7b9aa8a784767"
       url: "https://pub.dev"
     source: hosted
-    version: "3.0.0"
+    version: "3.0.1"
   camera_platform_interface:
     dependency: transitive
     description:

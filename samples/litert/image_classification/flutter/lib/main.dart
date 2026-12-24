@@ -130,6 +130,11 @@ class _ClassificationHomePageState extends State<ClassificationHomePage>
   /// start or stop has superseded backs out instead of leaking a controller.
   int _cameraGeneration = 0;
 
+  /// Runs camera starts and stops one at a time. Phones drive one camera, so
+  /// disposing an outdated controller while a newer one opens would take the
+  /// newer one down too.
+  Future<void> _cameraQueue = Future<void>.value();
+
   /// Consecutive frames `prepareCameraFrameFromImage` could not convert.
   int _unconvertedFrames = 0;
   bool _reportedUnconvertedFrames = false;
@@ -252,7 +257,9 @@ class _ClassificationHomePageState extends State<ClassificationHomePage>
     setState(() {
       _sourceMode = mode;
       _cameraStatus = null;
-      _error = null;
+      _result = null;
+      // Without a model, the error says why nothing is classified.
+      if (_modelInfo != null) _error = null;
     });
     if (mode == InputSourceMode.camera) {
       await _startCamera();
@@ -265,15 +272,20 @@ class _ClassificationHomePageState extends State<ClassificationHomePage>
     }
   }
 
-  Future<void> _startCamera() async {
-    await _stopCamera(updateState: true);
-    final generation = ++_cameraGeneration;
-    if (!mounted) return;
+  Future<void> _startCamera() {
+    unawaited(_stopCamera(updateState: true));
+    final generation = _cameraGeneration;
+    return _cameraQueue = _cameraQueue.then((_) => _openCamera(generation));
+  }
+
+  Future<void> _openCamera(int generation) async {
+    if (!mounted || generation != _cameraGeneration) return;
     _unconvertedFrames = 0;
     _reportedUnconvertedFrames = false;
     _frameErrorReported = false;
     setState(() {
       _cameraStatus = 'Starting camera…';
+      if (_modelInfo != null) _error = null;
       _fps = 0;
       _droppedFrames = 0;
       _processedFrames = 0;
@@ -340,7 +352,7 @@ class _ClassificationHomePageState extends State<ClassificationHomePage>
     }
   }
 
-  Future<void> _stopCamera({required bool updateState}) async {
+  Future<void> _stopCamera({required bool updateState}) {
     _cameraGeneration++;
     final controller = _cameraController;
     _cameraController = null;
@@ -354,19 +366,22 @@ class _ClassificationHomePageState extends State<ClassificationHomePage>
         _fps = 0;
       });
     }
-    if (controller != null) {
-      try {
-        if (controller.value.isStreamingImages) {
-          await controller.stopImageStream();
-        }
-      } on Object {
-        // Ignore teardown races when switching cameras or backgrounding.
+    if (controller == null) return _cameraQueue;
+    return _cameraQueue = _cameraQueue.then((_) => _closeCamera(controller));
+  }
+
+  Future<void> _closeCamera(CameraController controller) async {
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
       }
-      try {
-        await controller.dispose();
-      } on Object {
-        // Ignore teardown races on dispose.
-      }
+    } on Object {
+      // Ignore teardown races when switching cameras or backgrounding.
+    }
+    try {
+      await controller.dispose();
+    } on Object {
+      // Ignore teardown races on dispose.
     }
   }
 
@@ -498,12 +513,13 @@ class _ClassificationHomePageState extends State<ClassificationHomePage>
       return;
     }
     await _runBusy(() async {
-      _stillBytes = bytes;
-      _stillLabel = file.name;
       if (_modelInfo == null) {
         await _loadModelInternal(clearCacheFirst: false);
       }
       await _classifyStillInternal(bytes);
+      // Set last, so a file that cannot be decoded keeps the current image.
+      _stillBytes = bytes;
+      _stillLabel = file.name;
     });
   }
 
@@ -648,8 +664,10 @@ class _ClassificationHomePageState extends State<ClassificationHomePage>
                 ),
               ],
               selected: {_sourceMode},
-              onSelectionChanged: (selection) =>
-                  unawaited(_switchSourceMode(selection.first)),
+              onSelectionChanged: _busy
+                  ? null
+                  : (selection) =>
+                        unawaited(_switchSourceMode(selection.first)),
             ),
             const SizedBox(height: 16),
             ConstrainedBox(

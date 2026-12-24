@@ -22,7 +22,7 @@ live-camera pipeline.
   - `cameraFrameRpcFields` / `cameraFrameFromRpcMessage` marshal frames via
     `TransferableTypedData` into a **dedicated worker `Isolate`** on native
     platforms, keeping OpenCV preprocessing and synchronous `CompiledModel`
-    compilation/inference on a single off-UI thread.
+    compilation/inference off the UI thread, in one background isolate.
   - `CameraFrame.decodePlan()` + `PackedImageLayout.copyTo()` reconstruct
     `cv.Mat` buffers with zero element-wise Dart copy loops, handling stride
     padding, odd-size YUV visible crops, and optimal color-convert/resize

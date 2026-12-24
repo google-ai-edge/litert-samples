@@ -263,8 +263,12 @@ class NativeIsolateClassifier implements ClassificationRunner {
     final port = _workerPort;
     _workerPort = null;
     if (port != null) {
+      // The worker closes the model, then exits.
       port.send(const <String, Object?>{'op': 'dispose'});
+    } else {
+      _isolate?.kill(priority: Isolate.immediate);
     }
+    _isolate = null;
     final ready = _workerReady;
     if (ready != null && !ready.isCompleted) {
       ready.completeError(StateError('Classifier disposed.'));
@@ -279,8 +283,6 @@ class NativeIsolateClassifier implements ClassificationRunner {
     _responseSub = null;
     _responses?.close();
     _responses = null;
-    _isolate?.kill(priority: Isolate.beforeNextEvent);
-    _isolate = null;
   }
 
   ClassificationResult _decodeResult(Map<String, Object?> response) {
@@ -357,9 +359,8 @@ Future<void> _workerMain(SendPort mainPort) async {
             ),
           };
 
-          // Compile and run synchronously on this worker isolate so every
-          // native call stays on one thread (safe on thread-affine Android GPU
-          // drivers) without spawning a second helper isolate.
+          // Compile and run synchronously: this is already a worker isolate,
+          // so there is no need to spawn a second helper isolate.
           final watch = Stopwatch()..start();
           final compiled = CompiledModel.fromBufferWithConfig(
             loadedBytes,
