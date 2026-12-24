@@ -90,7 +90,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: resolve(HERE, 'src/index.html'),
-        moge: resolve(HERE, 'src/moge/index.html'),
+        // src/moge/ is not built at the moment: its model files are not public.
         'matcha-tts': resolve(HERE, 'src/matcha-tts/index.html'),
         ppocr: resolve(HERE, 'src/ppocr/index.html'),
         clipseg: resolve(HERE, 'src/clipseg/index.html'),
