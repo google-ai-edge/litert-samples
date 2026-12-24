@@ -288,7 +288,8 @@ async function run(demo) {
   return ok && state.crossOriginIsolated;
 }
 
-const demos = which === 'all' ? ['moge', 'matcha', 'ppocr', 'clipseg', 'sam2', 'rfdetr'] : [which];
+// Not 'moge': it is not built at the moment (see vite.config.js).
+const demos = which === 'all' ? ['matcha', 'ppocr', 'clipseg', 'sam2', 'rfdetr'] : [which];
 const results = {};
 for (const demo of demos) results[demo] = await run(demo);
 await browser.close();
