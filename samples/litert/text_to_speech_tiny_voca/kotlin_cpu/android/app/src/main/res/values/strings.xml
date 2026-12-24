@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Tiny Voca</string>
+    <string name="text_hint">English text</string>
+    <string name="action_speak">Speak</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_replay">Replay</string>
+    <string name="action_save_alarm">Save as alarm sound</string>
+    <string name="alarm_android_version">Saving alarm sounds requires Android 10 or later.</string>
+    <string name="alarm_saved">Saved in Alarms and Music · %1$s</string>
+    <string name="waveform_description">Speech waveform</string>
+    <string name="loading">Loading Tiny Voca…</string>
+    <string name="ready">Ready · Offline CPU</string>
+    <string name="synthesizing">Making speech…</string>
+    <string name="playing">Playing…</string>
+    <string name="stopping">Stopping…</string>
+    <string name="stopped">Stopped</string>
+    <string name="saving_alarm">Saving alarm sound…</string>
+    <string name="unavailable">Tiny Voca is unavailable.</string>
+    <string name="utterance_metrics">%1$.2f s of audio · %2$.1f ms model call</string>
+</resources>
