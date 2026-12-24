@@ -23,8 +23,8 @@ jobs:
     outputs:
       js_web: ${{ steps.filter.outputs.js_web }}
       python: ${{ steps.filter.outputs.python }}
-      flutter: ${{ steps.filter.outputs.flutter }}
       flutter_image_classification: ${{ steps.filter.outputs.flutter_image_classification }}
+      flutter: ${{ steps.filter.outputs.flutter }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,12 +49,12 @@ jobs:
               - 'samples/litert/qualcomm/**'
               - 'skills/*/scripts/**'
               - '.github/workflows/python_web_flutter_ci.yml'
+            flutter_image_classification:
+              - 'samples/litert/image_classification/flutter/**'
+              - '.github/workflows/python_web_flutter_ci.yml'
             flutter:
               - 'samples/litert/flutter/**'
               - 'samples/litert/desktop_demo/**'
-              - '.github/workflows/python_web_flutter_ci.yml'
-            flutter_image_classification:
-              - 'samples/litert/image_classification/flutter/**'
               - '.github/workflows/python_web_flutter_ci.yml'
 
   js-web-checks:
@@ -135,53 +135,6 @@ jobs:
             samples/end_to_end/imagenet/*.py \
             skills/litert-google-tensor/scripts/*.py
 
-  flutter-checks:
-    name: "Flutter Analyze & Unit Tests"
-    needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.flutter == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Python for model asset fetch
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          flutter-version-file: samples/litert/flutter/.fvmrc
-          channel: stable
-          cache: true
-
-      - name: Cache Flutter bundled model assets
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: samples/litert/flutter/assets/models
-          key: flutter-models-${{ hashFiles('samples/litert/flutter/tool/models.lock') }}
-
-      - name: Fetch model assets, analyze, and test samples/litert/flutter
-        run: |
-          cd samples/litert/flutter
-          sh tool/fetch_models.sh
-          flutter pub get
-          flutter analyze
-          # Skip two pre-existing environment-dependent tests:
-          # - licenses_test expects File('LICENSE') inside samples/litert/flutter (LICENSE lives at repo root)
-          # - audio_repository_test stall/drain test launches pactl inside fakeAsync on headless runners without audio
-          flutter test test/ --name '^(?![\s\S]*(?:the repository LICENSE is the full Apache-2\.0 text|a stall between chunks does not end the drain early))[\s\S]*$'
-
-      - name: Analyze & test samples/litert/desktop_demo
-        run: |
-          cd samples/litert/desktop_demo
-          flutter pub get
-          flutter analyze
-          flutter test
-
   flutter-image-classification-checks:
     name: "Flutter Image Classification CI"
     needs: changes
@@ -240,3 +193,50 @@ jobs:
         run: |
           flutter test
           flutter build web --release
+
+  flutter-checks:
+    name: "Flutter Analyze & Unit Tests"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.flutter == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python for model asset fetch
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version-file: samples/litert/flutter/.fvmrc
+          channel: stable
+          cache: true
+
+      - name: Cache Flutter bundled model assets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: samples/litert/flutter/assets/models
+          key: flutter-models-${{ hashFiles('samples/litert/flutter/tool/models.lock') }}
+
+      - name: Fetch model assets, analyze, and test samples/litert/flutter
+        run: |
+          cd samples/litert/flutter
+          sh tool/fetch_models.sh
+          flutter pub get
+          flutter analyze
+          # Skip two pre-existing environment-dependent tests:
+          # - licenses_test expects File('LICENSE') inside samples/litert/flutter (LICENSE lives at repo root)
+          # - audio_repository_test stall/drain test launches pactl inside fakeAsync on headless runners without audio
+          flutter test test/ --name '^(?![\s\S]*(?:the repository LICENSE is the full Apache-2\.0 text|a stall between chunks does not end the drain early))[\s\S]*$'
+
+      - name: Analyze & test samples/litert/desktop_demo
+        run: |
+          cd samples/litert/desktop_demo
+          flutter pub get
+          flutter analyze
+          flutter test
