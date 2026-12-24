@@ -273,12 +273,21 @@ class _SegmentationHomePageState extends State<SegmentationHomePage> {
       final file = await openFile(acceptedTypeGroups: const [typeGroup]);
       if (file == null) return;
       final bytes = await file.readAsBytes();
+      final previousBytes = _imageBytes;
+      final previousLabel = _imageLabel;
       _imageBytes = bytes;
       _imageLabel = file.name;
-      if (_modelInfo == null) {
-        await _loadAndSegment(clearCacheFirst: false);
-      } else {
-        await _segmentBytes(bytes);
+      try {
+        if (_modelInfo == null) {
+          await _loadAndSegment(clearCacheFirst: false);
+        } else {
+          await _segmentBytes(bytes);
+        }
+      } on Object {
+        // A file that cannot be decoded keeps the current image.
+        _imageBytes = previousBytes;
+        _imageLabel = previousLabel;
+        rethrow;
       }
     });
   }
