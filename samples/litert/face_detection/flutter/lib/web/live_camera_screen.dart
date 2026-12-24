@@ -184,6 +184,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen>
       setState(() => _state = _CameraState.running);
       scheduleFrame();
     } catch (e) {
+      _stopStream();
       if (!mounted) return;
       final String msg = e.toString();
       if (msg.contains('NotAllowedError') || msg.contains('Permission')) {
@@ -247,8 +248,9 @@ class _LiveCameraScreenState extends State<LiveCameraScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Not on inactive: the page is still visible when only the focus is lost.
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+        state == AppLifecycleState.hidden) {
       _pauseLoop();
     } else if (state == AppLifecycleState.resumed) {
       _resumeLoop();

@@ -42,8 +42,8 @@ final Set<String> _registeredViewTypes = <String>{};
 
 /// Face detection and canvas drawing for a screen that shows a `<video>`.
 ///
-/// Each video frame is drawn onto [displayCanvas] with the detected faces on
-/// top, so the preview and the boxes always come from the same frame.
+/// After each detection, the current video frame is drawn onto
+/// [displayCanvas] with the detected faces on top.
 mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   // ---- Detector --------------------------------------------------------
   FaceDetector? detector;
@@ -65,6 +65,7 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   bool busy = false;
   bool disposed = false;
   int rafHandle = 0;
+  int videoFrameHandle = 0;
   final FpsCounter fpsCounter = FpsCounter();
   double fps = 0;
   int lastDetectionMs = 0;
@@ -173,14 +174,19 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
   void scheduleFrame() {
     final web.HTMLVideoElement? v = video;
     if (v == null || disposed || !loopActive) return;
+    // Drop a callback left over from before a pause or restart, so only one
+    // loop runs.
+    stopLoop();
     if (supportsRvfc) {
       try {
-        v.callMethod<JSAny?>(
-          'requestVideoFrameCallback'.toJS,
-          ((double now, JSObject metadata) {
-            onFrame();
-          }).toJS,
-        );
+        videoFrameHandle = v
+            .callMethod<JSNumber>(
+              'requestVideoFrameCallback'.toJS,
+              ((double now, JSObject metadata) {
+                onFrame();
+              }).toJS,
+            )
+            .toDartInt;
         return;
       } catch (_) {
         // Fall through to rAF.
@@ -245,6 +251,13 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
       web.window.cancelAnimationFrame(rafHandle);
       rafHandle = 0;
     }
+    if (videoFrameHandle != 0) {
+      video?.callMethod<JSAny?>(
+        'cancelVideoFrameCallback'.toJS,
+        videoFrameHandle.toJS,
+      );
+      videoFrameHandle = 0;
+    }
   }
 
   // ---- Drawing ---------------------------------------------------------
@@ -259,6 +272,12 @@ mixin DetectionOverlayMixin<T extends StatefulWidget> on State<T> {
     final int h = v.videoHeight;
     if (w == 0 || h == 0) return;
 
+    // Turning a phone swaps the width and height of the running stream.
+    if (canvas.width != w || canvas.height != h) {
+      canvas
+        ..width = w
+        ..height = h;
+    }
     ctx.drawImage(v, 0, 0, w, h);
 
     for (final Face face in faces) {

@@ -114,7 +114,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         if (next != _deviceOrientation && mounted) {
           setState(() => _deviceOrientation = next);
         }
-      });
+      }, onError: (Object e) => debugPrint('No accelerometer: $e'));
     }
   }
 
@@ -128,6 +128,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
     }
     final FaceDetector? old = _faceDetector;
     _faceDetector = next;
+    _resetInferenceStats();
     // A new model gets a fresh try at live frames after an earlier failure.
     _frameErrorReported = false;
     await old?.dispose();
@@ -287,6 +288,11 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
     }
   }
 
+  void _retry() {
+    setState(() => _errorMessage = null);
+    unawaited(_initCamera());
+  }
+
   Future<void> _startControllerFor(
     CameraDescription camera, {
     required bool markInitialized,
@@ -303,23 +309,32 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
           : ImageFormatGroup.bgra8888,
     );
 
-    await controller.initialize();
+    try {
+      await controller.initialize();
 
-    if (!mounted) {
-      await controller.dispose();
-      return;
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+
+      setState(() {
+        _cameraController = controller;
+        if (markInitialized) _isInitialized = true;
+        _sensorOrientation = controller.description.sensorOrientation;
+        _isFrontCamera =
+            controller.description.lensDirection == CameraLensDirection.front;
+      });
+
+      await controller.startImageStream(_processCameraImage);
+      _isImageStreamStarted = true;
+    } catch (_) {
+      // Close the camera, so the error screen's retry can open it again.
+      if (mounted) setState(() => _cameraController = null);
+      try {
+        await controller.dispose();
+      } catch (_) {}
+      rethrow;
     }
-
-    setState(() {
-      _cameraController = controller;
-      if (markInitialized) _isInitialized = true;
-      _sensorOrientation = controller.description.sensorOrientation;
-      _isFrontCamera =
-          controller.description.lensDirection == CameraLensDirection.front;
-    });
-
-    await controller.startImageStream(_processCameraImage);
-    _isImageStreamStarted = true;
   }
 
   bool get _canSwitchCamera {
@@ -370,9 +385,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
       debugPrint('Camera switch failed: $e');
       debugPrint('$st');
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error switching camera: $e')));
+        setState(() => _errorMessage = 'Error switching camera: $e');
       }
     } finally {
       if (mounted) setState(() => _isSwitchingCamera = false);
@@ -428,9 +441,13 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
         );
 
         stopwatch.stop();
-        _inferenceStats.record(statsGeneration, stopwatch.elapsedMicroseconds);
+        // False for a frame from before a camera or accelerator switch.
+        final bool isCurrent = _inferenceStats.record(
+          statsGeneration,
+          stopwatch.elapsedMicroseconds,
+        );
 
-        if (mounted) {
+        if (mounted && isCurrent) {
           setState(() {
             _faces = faces;
             _imageSize = size;
@@ -473,7 +490,17 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
               ? const CircularProgressIndicator()
               : Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text(error, textAlign: TextAlign.center),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(error, textAlign: TextAlign.center),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _retry,
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
                 ),
         ),
       );

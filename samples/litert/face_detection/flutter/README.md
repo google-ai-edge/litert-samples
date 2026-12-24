@@ -43,7 +43,8 @@ web.
 - **Accelerator switching:** tap the `Auto` / `GPU` / `CPU` button to reload
   the model with that policy (`Precision.fp32`). The new model loads before
   the old one closes, so a failed GPU load keeps the running model. The top
-  bar shows camera FPS and the last and average detection times.
+  bar shows camera FPS and the last and average detection times (on the web,
+  detection FPS and the last detection time).
 
 ## Platform support
 

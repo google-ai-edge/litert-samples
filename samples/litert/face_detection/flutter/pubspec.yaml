@@ -27,7 +27,7 @@ dependencies:
   # Desktop live-camera streaming (macOS AVFoundation, Linux GStreamer/V4L2, Windows Media Foundation).
   camera_desktop: ^3.0.0
   flutter_litert: ^4.5.0
-  # Device orientation for the mobile overlay and top bar rotation.
+  # Device orientation for the mobile top bar rotation.
   sensors_plus: ^7.1.1
   # Web live camera (getUserMedia, <video>, <canvas>).
   web: ^1.1.1

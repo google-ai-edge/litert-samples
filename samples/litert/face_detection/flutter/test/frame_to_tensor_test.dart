@@ -255,7 +255,7 @@ void main() {
   });
 
   test('letterboxes non-square frames with -1.0 black bars and scales maxDim', () {
-    // 1280x640 (2:1 landscape) -> detectionSize scales to 640x320, letterbox is
+    // 32x16 (2:1 landscape) -> detectionSize scales to 16x8, letterbox is
     // 128x64 with 32 rows of black padding top and bottom.
     final CameraFrame frame = _packedFrame(
       width: 32,
