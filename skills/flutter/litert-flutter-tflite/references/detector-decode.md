@@ -56,7 +56,7 @@ decode on the host. For a conversion that keeps every op GPU-placeable, see the
 
 Note: the `ADD` change was for the Metal accelerator of LiteRT 2.1.5
 (flutter_litert 3.9.x on macOS), which rejected `ADD` above version 2; it is not
-re-measured on the LiteRT 2.3.0 of flutter_litert 4.x.
+re-measured on flutter_litert 4.x (LiteRT 2.4.1 in 4.5.0).
 
 ## Letterbox
 

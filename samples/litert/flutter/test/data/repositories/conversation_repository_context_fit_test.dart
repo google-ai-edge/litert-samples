@@ -128,26 +128,33 @@ void main() {
       );
     });
 
-    test('the turn that sends the prompt that fit reuses its count: one '
-        'tokenizer call for it, not two', () async {
+    test('the turn that sends the prompt that fit reuses its count: the app '
+        'counts it once (and InferenceChat, what it is sent)', () async {
+      // Over every session: the guard may recreate the chat before a turn.
+      int counts(String prompt) => model.created
+          .expand((session) => session.counted)
+          .where((text) => text == prompt)
+          .length;
       final fits = _tokens(room);
       final other = _tokens(room - 10);
       expect(
         await repo.firstFittingPrompt([_tokens(room + 1), fits]),
         _fits(1),
       );
+      expect(counts(fits), 1);
+      // One more on this turn; a turn with no count to reuse costs two.
       model.script.add(const TextTurn(['Ok.']));
       expect((await repo.ask(fits).toList()).last, isA<AssistantDone>());
-      expect(model.lastSession.counted.where((t) => t == fits), hasLength(1));
+      expect(counts(fits), 2);
 
       // Used once: another prompt, or the same one again, is counted.
       model.script.add(const TextTurn(['Ok.']));
       expect((await repo.ask(other).toList()).last, isA<AssistantDone>());
-      expect(model.lastSession.counted.where((t) => t == other), hasLength(1));
+      expect(counts(other), 2);
       expect(await repo.open(kVoiceChatProfile), isA<Ok<void>>());
       model.script.add(const TextTurn(['Ok.']));
       expect((await repo.ask(fits).toList()).last, isA<AssistantDone>());
-      expect(model.lastSession.counted.where((t) => t == fits), hasLength(1));
+      expect(counts(fits), 4);
     });
 
     test('an attached image counts its allowance', () async {

@@ -22,7 +22,7 @@ import 'package:flutter_edge_ai/flutter_edge_ai.dart' hide ModelSpec;
 /// session: the prompt is buffered until [getResponseAsync] is listened to,
 /// and [stopGeneration] cancels natively only while a reply is streaming —
 /// the stream then closes cleanly, like native `CANCELLED`.
-class FakeInferenceSession extends InferenceModelSession {
+base class FakeInferenceSession extends InferenceModelSession {
   final List<Message> queries = [];
   StreamController<String>? _reply;
   bool _streaming = false;
@@ -123,7 +123,7 @@ class FakeInferenceSession extends InferenceModelSession {
   );
 
   @override
-  Future<void> close() async {
+  Future<void> closeSession() async {
     closed = true;
     _streaming = false;
     await _reply?.close();
@@ -133,7 +133,7 @@ class FakeInferenceSession extends InferenceModelSession {
 
 /// [InferenceModel] without an engine. Like the FFI model it has one session
 /// slot: a new session closes the previous one. Chats get `ModelType.gemma4`.
-class FakeInferenceModel extends InferenceModel {
+base class FakeInferenceModel extends InferenceModel {
   /// [maxTokens]: the context window (a small-context NPU build has 1280).
   FakeInferenceModel({
     this.activeBackend = PreferredBackend.gpu,
@@ -243,19 +243,14 @@ class FakeInferenceModel extends InferenceModel {
         maxFunctionBufferLength: request.maxFunctionBufferLength,
         systemInstruction: request.systemInstruction,
         maxOutputTokens: request.maxOutputTokens,
+        visualTokenBudget: request.visualTokenBudget,
+        thinkingTokenBudget: request.thinkingTokenBudget,
+        repetitionPenalty: request.repetitionPenalty,
         responseFormat: request.responseFormat,
       ),
     );
   }
 
   @override
-  void addCloseListener(void Function() listener) {}
-
-  @override
-  Future<void> close() async {
-    closeCalls++;
-    for (final session in created) {
-      await session.close();
-    }
-  }
+  Future<void> closeModel() async => closeCalls++;
 }

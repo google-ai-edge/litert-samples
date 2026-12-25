@@ -583,7 +583,8 @@ void main() {
     test('STT then TTS load after Gemma, warm up, and are Ready on the '
         'requested CPU', () async {
       final order = <String>[];
-      final recognizer = FakeRecognizer('');
+      final whisper = FakeRecognizer('');
+      final moonshine = FakeRecognizer('');
       final synth = RecordingSynth();
       final models = ModelRepository(
         gemmaModelPath: kTestChatModelPath,
@@ -592,7 +593,8 @@ void main() {
         bundledDetector: fakeBundledDetector,
         llm: llm,
         stt: fakeSttService(
-          recognizer: recognizer,
+          recognizerFor: (config) =>
+              config.language == null ? moonshine : whisper,
           install: () async {
             order.add('stt');
             return 'whisper_base_30s_i8';
@@ -643,14 +645,15 @@ void main() {
       final tts =
           (models.states.value[ModelId.inflectNano]! as ModelReady).info;
       expect(tts.modelId, 'inflect');
-      expect(recognizer.calls, 2, reason: 'STT warm-up, once per model');
+      expect(whisper.calls, 1, reason: 'STT warm-up');
+      expect(moonshine.calls, 1, reason: 'STT warm-up');
+      expect(whisper.closeCalls, 1, reason: 'moonshine replaced it');
+      expect(moonshine.closeCalls, 0);
       expect(synth.synthesized, ['Ready.'], reason: 'TTS warm-up');
       expect(models.requiredReady, isTrue);
 
       await models.close();
-      // One fake stands for both recognizers: closed when moonshine
-      // replaced Whisper, and at close.
-      expect(recognizer.closeCalls, 2);
+      expect(moonshine.closeCalls, 1);
       expect(synth.closeCalls, 1);
     });
 

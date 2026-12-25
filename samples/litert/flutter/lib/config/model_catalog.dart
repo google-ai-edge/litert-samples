@@ -254,9 +254,10 @@ const kAudioTokensPerSecond = 25;
 const kTurnOverheadTokens = 32;
 
 /// Kept free below `maxTokens` by the budget guard: InferenceChat's own trim
-/// fires at `maxTokens - tokenBuffer` (256 by default), and it replays history
-/// badly on FFI (all history glued onto one message), so the guard must act
-/// first.
+/// fires at `maxTokens - tokenBuffer` (256 by default), before a message or
+/// after a reply that reaches it, and drops the oldest exchanges on its own.
+/// The guard must act first, so that the conversation's text mirror decides
+/// what the model keeps.
 const kContextHeadroomTokens = 256;
 
 /// A chat the context budget guard recreated replays the newest turns of the

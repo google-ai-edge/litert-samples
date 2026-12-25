@@ -35,9 +35,10 @@ abstract final class PromptBuilder {
   /// app, the machine it runs on or this moment goes to the matching one of
   /// [skills], anything else is answered from the excerpts without a tool
   /// call. A run-time skill outside those three is not invited on a turn
-  /// with excerpts; on a turn without them it is, as before. A per-turn tool
-  /// restriction does not exist: `InferenceChat.tools` and `toolChoice` are
-  /// fixed at creation (flutter_edge_ai 2.8.0 `lib/src/chat.dart`).
+  /// with excerpts; on a turn without them it is, as before. The prompt says
+  /// it because `AgentSession` has no per-turn tool restriction
+  /// (flutter_edge_ai_agent 0.5.0; `InferenceChat` takes `allowedTools` per
+  /// message, but the agent loop does not pass it).
   ///
   /// It names the skills, from the chat's own list, and no intent: named
   /// skills are followed better than a generic "use your skills". Its three

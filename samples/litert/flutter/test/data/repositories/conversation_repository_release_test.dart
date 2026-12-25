@@ -33,7 +33,7 @@ import 'package:litert_edge_demos/utils/result.dart';
 import '../../fakes/fake_tool_model.dart';
 
 /// [FakeToolModel] whose session creation can be held ([createGate]).
-class _GatedToolModel extends FakeToolModel {
+base class _GatedToolModel extends FakeToolModel {
   Completer<void>? createGate;
 
   @override

@@ -93,6 +93,12 @@ base class FakeEmbeddingModel extends EmbeddingModel {
   int? failFromBatch;
   int closeCalls = 0;
 
+  /// When set, a close waits for it.
+  Completer<void>? closeGate;
+
+  /// When set, [embed] waits for it.
+  Completer<void>? embedGate;
+
   /// When set, [embed] (the warm-up and queries) throws it.
   StateError? queryError;
 
@@ -106,9 +112,6 @@ base class FakeEmbeddingModel extends EmbeddingModel {
 
   @override
   PreferredBackend? get activeBackend => backend;
-
-  @override
-  bool get isClosed => closeCalls > 0;
 
   @override
   Future<List<double>> embed(
@@ -130,6 +133,7 @@ base class FakeEmbeddingModel extends EmbeddingModel {
           null => 'image:${input.images.first.length}',
         };
     if (input.text != null) queries.add((text, taskType));
+    await embedGate?.future;
     if (queryError case final error?) throw error;
     if (tooLong case final error?) throw error;
     return vectorFor(text);
@@ -151,10 +155,10 @@ base class FakeEmbeddingModel extends EmbeddingModel {
   }
 
   @override
-  void addCloseListener(void Function() listener) {}
-
-  @override
-  Future<void> close() async => closeCalls++;
+  Future<void> closeModel() async {
+    closeCalls++;
+    await closeGate?.future;
+  }
 }
 
 /// A real [EmbedderService] whose install and load are fakes, already

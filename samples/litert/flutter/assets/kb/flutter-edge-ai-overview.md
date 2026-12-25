@@ -19,11 +19,11 @@ Models run locally on the user's device, for privacy and offline use.
 ## Main inference features
 
 - Pluggable engines: LiteRT-LM (`.litertlm`), MediaPipe (`.task`), ONNX Runtime, llama.cpp (`.gguf`), and the operating system's own models — Gemini Nano, Apple Foundation Models, Windows AI Foundry and the Chrome Prompt API.
-- Multimodal input: images and audio with Gemma 4 and Gemma 3n, images with the other vision models, and audio for transcription with VibeVoice-ASR. Audio input works on Android, iOS and desktop, not on the web.
+- Multimodal input: images and audio with Gemma 4 and Gemma 3n, images with the other vision models, and audio for transcription with VibeVoice-ASR. Audio input works on Android, iOS and desktop, and on the web with a `.litertlm` model.
 - Function calling: models can call the app's functions on the models that support them.
 - Thinking mode: Gemma 4, Qwen3, DeepSeek R1 and `.litertlm` bundles with a thought channel (for example SmolLM3 and Phi-4 Mini Reasoning) can stream their reasoning separately from the answer.
 - Stop generation: cancel a reply mid-stream with `stopGeneration()`.
-- CPU, GPU and NPU backends per model: Qualcomm on Android and Linux arm64, Google Tensor and MediaTek on Android (all opt-in), and Intel on Windows.
+- CPU, GPU and NPU backends per model: Qualcomm on Android and Linux arm64, Google Tensor and MediaTek on Android (all opt-in), Intel on Windows, Apple Core AI on macOS 27 (experimental), and NVIDIA RTX on Windows and Linux x64 (opt-in, experimental).
 - Desktop support: LiteRT-LM is called directly from Dart through `dart:ffi` — no JVM and no separate process.
 - Model management: installs from the network, app assets, bundled files or local paths, Hugging Face installs in one call, retries, typed download errors, and LoRA weights for MediaPipe `.task` models and, on native platforms, GGUF models through llama.cpp.
 - Genkit integration for on-device and hybrid cloud flows.
@@ -99,7 +99,7 @@ Template from the model type: `.bin` and `.tflite` files get no template from th
 | llama.cpp (`.gguf`) | yes | yes (16.4+) | yes | yes (14+) | yes | yes |
 | Built-in AI | yes | yes | yes | yes | yes | no |
 
-LiteRT-LM ships `arm64` on Android, iOS and macOS, `x86_64` on Windows, and `x86_64` and `arm64` on Linux. On Android, MediaPipe `.task` also runs on `x86_64` and `armeabi-v7a`. llama.cpp runs through llamadart and needs iOS 16.4 and macOS 14 with Flutter's Swift Package Manager on; the LiteRT-LM macOS setup (CocoaPods, usually with Swift Package Manager off) is not qualified together with it, so the package advises separate apps. Web `.litertlm` takes text input only — an image or audio message throws `UnsupportedError`, and LoRA is not supported — while function calling and thinking work. The iOS Simulator runs on the CPU only.
+LiteRT-LM ships `arm64` on Android, iOS and macOS, `x86_64` on Windows, and `x86_64` and `arm64` on Linux. On Android, MediaPipe `.task` also runs on `x86_64` and `armeabi-v7a`. llama.cpp runs through llamadart and needs iOS 16.4 and macOS 14 with Flutter's Swift Package Manager on; LiteRT-LM and llama.cpp load in one such app, but running models of both engines in one app is not qualified. Web `.litertlm` takes images and audio with `supportImage` and `supportAudio`; LoRA is not supported there, while function calling and thinking work. The iOS Simulator runs on the CPU only.
 
 ## Model capabilities by model family
 
@@ -120,7 +120,7 @@ LiteRT-LM ships `arm64` on Android, iOS and macOS, `x86_64` on Windows, and `x86
 | SmolLM3 | `general` | no | yes (thought channel) | no |
 | Phi-4 Mini Reasoning | `phi` | no | yes (thought channel) | no |
 
-Gemma 4 E2B as a `.litertlm` file is 2.6 GB and needs no Hugging Face token. On the web there is no audio input, Gemma 3n vision is native-only, and Gemma 4 thinking needs the `.litertlm` web build.
+Gemma 4 E2B as a `.litertlm` file is 2.6 GB and needs no Hugging Face token. On the web audio input needs the `.litertlm` engine, Gemma 3n vision is native-only, and Gemma 4 thinking needs the `.litertlm` web build.
 
 ## Choosing the right ModelType
 
@@ -186,14 +186,14 @@ The plugin's internal logs are silent in release builds — model output, prompt
 | Function calling | yes | yes | `.litertlm` engine | yes |
 | Agent skills | yes | yes | no | macOS, Windows, Linux |
 | GPU acceleration | yes | yes (device) | yes | yes (Metal, Vulkan, DirectX 12) |
-| NPU acceleration | Qualcomm, Google Tensor G5/G6, MediaTek; `.litertlm`, each opt-in | no | no | Windows (Intel); Linux arm64 (Qualcomm, opt-in) |
+| NPU acceleration | Qualcomm, Google Tensor G5/G6, MediaTek; `.litertlm`, each opt-in | no | no | Windows (Intel); macOS 27 (Core AI); Linux arm64 (Qualcomm, opt-in); Windows and Linux x64 (NVIDIA RTX, opt-in) |
 | Text embeddings and RAG | yes | yes | yes | yes |
 
-On the web, the `.litertlm` engine is an early preview that takes text input only (function calling and thinking work), so images on the web need a MediaPipe `.task` build. JavaScript agent skills do not run on Linux, which has no embeddable webview.
+On the web, the `.litertlm` engine is an early preview: function calling and thinking work, and images and audio with `supportImage` and `supportAudio`. JavaScript agent skills do not run on Linux, which has no embeddable webview.
 
 ## Web support and the early-preview web .litertlm engine
 
-Web `.litertlm` inference runs Gemma `.litertlm` web builds in the browser through the upstream `@litert-lm/core` package, using WebGPU and WASM. It is an early preview: it supports text generation, multi-turn chat, function calling and thinking, but no vision, audio or LoRA — an image or audio message throws `UnsupportedError` — and `activeBackend` reports `null` there. MediaPipe `.task` on the web remains supported and runs on the GPU; for vision on the web today, use a MediaPipe `.task` web model.
+Web `.litertlm` inference runs `.litertlm` GPU exports, such as `gemma-4-E2B-it-gpu.litertlm`, in the browser through the upstream `@litert-lm/core` package, using WebGPU and WASM. It is an early preview: it supports text generation, multi-turn chat, function calling, thinking, and images and audio with `supportImage` and `supportAudio`, but no LoRA, and `activeBackend` reports `null` there. MediaPipe `.task` on the web remains supported and runs on the GPU.
 
 ## Troubleshooting multimodal and performance issues
 
