@@ -48,7 +48,7 @@ class AudioClassificationHelper(private val context: Context, val options: Optio
     class Options(
         /** Overlap factor of recognition period */
         var overlapFactor: Float = DEFAULT_OVERLAP,
-        /** Probability value above which a class is labeled as active (i.e., detected) the display.  */
+        /** Probability value above which a class is labeled as active (i.e., detected) on the display.  */
         var probabilityThreshold: Float = DEFAULT_PROBABILITY_THRESHOLD,
         /** The enum contains the model file name, relative to the assets/ directory */
         var currentModel: TFLiteModel = DEFAULT_MODEL,
