@@ -23,7 +23,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  camera: ^0.12.1
+  # camera 0.12.2 shows the front camera upside down in landscape on iOS 17 and
+  # later. Return to a caret range once
+  # https://github.com/flutter/packages/pull/13858 is released.
+  camera: 0.12.1
   # Desktop live-camera streaming (macOS AVFoundation, Linux GStreamer/V4L2, Windows Media Foundation).
   camera_desktop: ^3.0.0
   flutter_litert: ^4.5.0
