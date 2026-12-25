@@ -22,6 +22,15 @@ A standard implementation utilizing the Compiled Model API with support for CPU 
 -   **Multiple Models**: Supports EfficientNet-Lite0 and EfficientNet-Lite2.
 -   **Jetpack Compose**: Modern Android UI toolkit.
 
+### 3. flutter (Android, iOS, macOS, Windows x64, Linux x64, Web)
+
+A cross-platform Flutter implementation using [`flutter_litert`](https://pub.dev/packages/flutter_litert) (`CompiledModel` API) and its built-in live-camera pipeline (`FrameThrottle`, `rotationForFrame`, `prepareCameraFrameFromImage`, `cameraFrameRpcFields`, `FpsCounter`).
+
+**Features:**
+-   **Live camera & still image modes**: Streams from `camera` (Android/iOS), `camera_desktop` (macOS/Linux/Windows), and `camera_web` 0.3.6+ (Web), with a bundled sample image and file picker fallback.
+-   **Off-thread native pipeline**: Dedicated worker `Isolate` + `opencv_dart` preprocessing on native platforms; conditional `dart:ui` / packed-RGBA path on Web (no `dart:ffi`).
+-   **Hardware acceleration & GPU cache**: Auto / GPU / CPU switching (`WebGPU` / `WASM` via LiteRT.js on Web), on-disk `GpuCompilationCache` on native GPU backends, and CPU reference verification.
+
 ### Screenshots
 
 | Object Classification (`cup` — `kotlin_cpu_gpu`) | Object Classification (`desk` — `kotlin_cpu_gpu`) |
@@ -64,4 +73,7 @@ A standard implementation utilizing the Compiled Model API with support for CPU 
 1.  Open `kotlin_cpu_gpu/android` in Android Studio.
 2.  Build and run the application on an Android device.
 3.  Point the camera at an object or pick a gallery image, and use the settings to switch between CPU and GPU acceleration or models.
+
+### Option 3: Flutter (`flutter`)
+See [`flutter/README.md`](flutter/README.md) for setup, model download and per-platform run commands.
 
