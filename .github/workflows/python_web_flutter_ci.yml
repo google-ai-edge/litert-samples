@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       js_web: ${{ steps.filter.outputs.js_web }}
+      flutter_face_detection: ${{ steps.filter.outputs.flutter_face_detection }}
       python: ${{ steps.filter.outputs.python }}
       flutter: ${{ steps.filter.outputs.flutter }}
     steps:
@@ -39,6 +40,9 @@ jobs:
               - 'community/**'
               - 'models/sam2/sam2_hiera_tiny_video/web_demo/app/**'
               - 'samples/web_demos/**'
+              - '.github/workflows/python_web_flutter_ci.yml'
+            flutter_face_detection:
+              - 'samples/litert/face_detection/flutter/**'
               - '.github/workflows/python_web_flutter_ci.yml'
             python:
               - 'configure.py'
@@ -91,6 +95,39 @@ jobs:
           cd samples/web_demos/chrome_extension
           npm ci
           npm run build
+
+  flutter-face-detection-checks:
+    name: "Flutter Face Detection CI"
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.flutter_face_detection == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version-file: samples/litert/face_detection/flutter/.fvmrc
+          channel: stable
+          cache: true
+
+      - name: Cache face detection model asset
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: samples/litert/face_detection/flutter/assets/models
+          key: flutter-face-model-${{ hashFiles('samples/litert/face_detection/flutter/tool/models.lock') }}
+
+      - name: Fetch model, analyze, test, and build web
+        run: |
+          cd samples/litert/face_detection/flutter
+          sh tool/fetch_models.sh
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build web --release
 
   python-checks:
     name: "Python Unit & Syntax Checks"
