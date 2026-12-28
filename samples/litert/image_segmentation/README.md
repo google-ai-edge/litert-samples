@@ -81,6 +81,18 @@ An iOS SwiftUI implementation using the **TensorFlow Lite `Interpreter` Swift AP
 -   High-performance CPU inference powered by **XNNPACK**
 -   Real-time camera and gallery image segmentation
 
+### 5. flutter (Android, iOS, macOS, Windows x64, Linux x64, Web)
+
+A cross-platform Flutter implementation using [`flutter_litert`](https://pub.dev/packages/flutter_litert) (`CompiledModel` async API). Unlike the Android and iOS native implementations above, the Flutter sample runs on still images (a bundled portrait plus file picker) rather than a live camera feed.
+
+**Features:**
+
+-   6-class selfie segmentation (`selfie_multiclass.tflite`) with Overlay, Mask, Blur BG, and Original views
+-   Auto / GPU / CPU backend switching (`WebGPU` / `WASM` via LiteRT.js on Web)
+-   On-disk `GpuCompilationCache` on native GPU backends with reload / clear-cache timing controls
+-   `opencv_dart` preprocessing on native platforms and `dart:ui` on Web via conditional imports
+-   Optional numerical verification against a CPU/WASM `CompiledModel` reference
+
 ## Technical Details
 
 ### Model Architecture

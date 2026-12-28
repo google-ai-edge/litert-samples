@@ -1,0 +1,3 @@
+# Model downloaded by tool/fetch_models.sh (not committed to git).
+# Columns: filename  hf_repo  revision  remote_path  size_bytes  sha256
+selfie_multiclass.tflite litert-community/MediaPipe-Selfie-Segmentation d22c1f5ea6f5bf3643fb267c04b9a800ad393483 selfie_multiclass.tflite 16371837 c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0
