@@ -1,0 +1,13 @@
+# Flutter-related
+**/Flutter/ephemeral/
+**/Pods/
+
+# Xcode-related
+**/dgph
+
+# Override the repository root's *.xcworkspace ignore so fresh clones build.
+!Runner.xcworkspace/
+!Runner.xcworkspace/**
+!Runner.xcodeproj/project.xcworkspace/
+!Runner.xcodeproj/project.xcworkspace/**
+**/xcuserdata/
