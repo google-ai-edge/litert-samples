@@ -51,6 +51,7 @@ filegroup(
         "models/selfie_multiclass_256x256.tflite",
         "models/selfie_multiclass_256x256_SM8750.tflite",
         "models/selfie_multiclass_256x256_Tensor_G5.tflite",
+        "models/selfie_multiclass_256x256_Tensor_G6.tflite",
     ],
 )
 

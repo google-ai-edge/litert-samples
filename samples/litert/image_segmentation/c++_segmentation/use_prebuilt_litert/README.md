@@ -110,6 +110,12 @@ runs inference, and pulls `output_segmented.png` back automatically.
     --host_npu_dispatch_lib=/path/to/dir/with/libLiteRtDispatch_GoogleTensor.so \
     build/
 
+# Google Tensor G6 (pixel11)
+./deploy_and_run_on_android.sh \
+    --accelerator=npu --phone=pixel11 \
+    --host_npu_dispatch_lib=/path/to/dir/with/libLiteRtDispatch_GoogleTensor.so \
+    build/
+
 # Samsung Exynos NPU (exynos2600, Galaxy S26, AOT)
 ./deploy_and_run_on_android.sh \
     --accelerator=npu --phone=s26 \
@@ -125,7 +131,7 @@ runs inference, and pulls `output_segmented.png` back automatically.
     build/
 ```
 
-**`--phone` values**: `s24` (Snapdragon 8 Gen 3), `s25` (Snapdragon 8 Elite), `s26` (Exynos2600), `pixel10` (Google Tensor G5), `dim9400` (MediaTek Dimensity 9400)
+**`--phone` values**: `s24` (Snapdragon 8 Gen 3), `s25` (Snapdragon 8 Elite), `s26` (Exynos2600), `pixel10` (Google Tensor G5), `pixel11` (Google Tensor G6), `dim9400` (MediaTek Dimensity 9400)
 
 The Qualcomm NPU requires:
 - `libLiteRtDispatch_Qualcomm.so` from the [LiteRT NPU runtime libraries](https://github.com/google-ai-edge/LiteRT/releases/tag/v2.1.1) zip
