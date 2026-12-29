@@ -1,16 +1,16 @@
-<resources xmlns:tools="http://schemas.annotation.com/tools">
-  <!-- Base application theme. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
   <style name="Theme.GoogleTensorTPUApp" parent="Theme.MaterialComponents.DayNight.NoActionBar">
-    <!-- Primary brand color. -->
-    <item name="colorPrimary">#2563EB</item>
-    <item name="colorPrimaryVariant">#1D4ED8</item>
-    <item name="colorOnPrimary">#FFFFFF</item>
-    <!-- Secondary brand color. -->
-    <item name="colorSecondary">#10B981</item>
-    <item name="colorSecondaryVariant">#047857</item>
-    <item name="colorOnSecondary">#FFFFFF</item>
-    <!-- Status bar color. -->
-    <item name="android:statusBarColor">#121214</item>
+    <item name="colorPrimary">#A8C7FA</item>
+    <item name="colorPrimaryVariant">#8AB4F8</item>
+    <item name="colorOnPrimary">#062E6F</item>
+    <item name="colorSecondary">#6EE7B7</item>
+    <item name="colorSecondaryVariant">#34D399</item>
+    <item name="colorOnSecondary">#064E3B</item>
+    <item name="android:colorBackground">#0E0F11</item>
+    <item name="colorSurface">#17191D</item>
+    <item name="colorOnSurface">#E8EAED</item>
+    <item name="android:statusBarColor">#0E0F11</item>
+    <item name="android:navigationBarColor">#0E0F11</item>
     <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
   </style>
 </resources>

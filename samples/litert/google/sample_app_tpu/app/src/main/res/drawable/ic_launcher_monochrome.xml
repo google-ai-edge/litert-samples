@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ Copyright 2026 The Google AI Edge Authors. All Rights Reserved.
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:pathData="M43,25 L43,31 M54,25 L54,31 M65,25 L65,31 M43,77 L43,83 M54,77 L54,83 M65,77 L65,83 M25,43 L31,43 M25,54 L31,54 M25,65 L31,65 M77,43 L83,43 M77,54 L83,54 M77,65 L83,65"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeColor="#FFFFFF" />
+
+    <path
+        android:pathData="M39,31 L69,31 A8,8 0 0 1 77,39 L77,69 A8,8 0 0 1 69,77 L39,77 A8,8 0 0 1 31,69 L31,39 A8,8 0 0 1 39,31 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="3.2"
+        android:strokeColor="#FFFFFF" />
+
+    <path
+        android:pathData="M54,39 C55.2,47.5 60.5,52.8 69,54 C60.5,55.2 55.2,60.5 54,69 C52.8,60.5 47.5,55.2 39,54 C47.5,52.8 52.8,47.5 54,39 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

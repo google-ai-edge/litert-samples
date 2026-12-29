@@ -23,7 +23,9 @@ class LiteRTLMManager private constructor(private val context: Context) {
     
     private var engine: Engine? = null
     private var conversation: com.google.ai.edge.litertlm.Conversation? = null
+    @Volatile
     private var isInitialized = false
+    @Volatile
     private var currentBackendName: String = "CPU"
     private var nativeRuntimeConfigured = false
     
@@ -94,7 +96,7 @@ class LiteRTLMManager private constructor(private val context: Context) {
         val cpuBackend = BackendFactory("CPU") { Backend.CPU() }
         
         val list = when (preferred?.uppercase()) {
-            "NPU" -> listOf(npuBackend, gpuBackend, cpuBackend)
+            "NPU", "TPU" -> listOf(npuBackend, gpuBackend, cpuBackend)
             "GPU" -> listOf(gpuBackend, cpuBackend)
             "CPU" -> listOf(cpuBackend, gpuBackend)
             else -> listOf(gpuBackend, cpuBackend)
@@ -266,7 +268,7 @@ class LiteRTLMManager private constructor(private val context: Context) {
      */
     fun sendMessage(text: String): Flow<String> {
         val conv = conversation ?: throw IllegalStateException("Engine/Conversation not initialized.")
-        return conv.sendMessageAsync(text).map { msg ->
+        return conv.sendMessageStream(text).map { msg ->
             msg.extractText()
         }
     }
@@ -291,12 +293,42 @@ class LiteRTLMManager private constructor(private val context: Context) {
             contentParts.add(Content.AudioFile(audioPath))
         }
         
-        contentParts.add(Content.Text(text))
+        if (text.isNotBlank()) {
+            contentParts.add(Content.Text(text))
+        }
         
         val contents = Contents.of(*contentParts.toTypedArray())
         
-        return conv.sendMessageAsync(contents).map { msg ->
+        return conv.sendMessageStream(contents).map { msg ->
             msg.extractText()
+        }
+    }
+
+    /**
+     * Resets the active conversation and KV cache without reloading the model engine.
+     */
+    suspend fun resetConversation(
+        systemPrompt: String? = null,
+        initialMessages: List<Message>? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val currentEngine = engine ?: return@withContext false
+        try {
+            conversation?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error closing previous conversation during reset: ${e.message}")
+        }
+        try {
+            val conversationConfig = ConversationConfig(
+                systemInstruction = if (!systemPrompt.isNullOrBlank()) Contents.of(systemPrompt) else null,
+                initialMessages = initialMessages ?: emptyList()
+            )
+            conversation = currentEngine.createConversation(conversationConfig)
+            Log.i(TAG, "Conversation reset cleanly on backend: $currentBackendName")
+            true
+        } catch (e: Throwable) {
+            Log.e(TAG, "Failed to reset conversation: ${e.message}", e)
+            conversation = null
+            false
         }
     }
 

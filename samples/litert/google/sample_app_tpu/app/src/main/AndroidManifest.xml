@@ -6,6 +6,9 @@
 
     <queries>
         <package android:name="com.google.android.aicore" />
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application
