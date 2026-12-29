@@ -1,85 +1,263 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="16dp">
+    android:background="@drawable/bg_sheet_surface">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="28dp">
 
+        <!-- Drag Handle -->
+        <View
+            android:layout_width="36dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_pill_chip" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Import Model"
+            android:textColor="#F1F3F4"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <!-- Selected File Pill -->
         <TextView
             android:id="@+id/dialogModelFileName"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="File: filename.litertlm"
-            android:textStyle="bold"
-            android:layout_marginBottom="12dp"/>
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_pill_chip"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp"
+            android:text="filename.litertlm"
+            android:textColor="#A8C7FA"
+            android:textSize="12sp"
+            android:fontFamily="monospace"
+            android:maxLines="1"
+            android:ellipsize="middle" />
 
+        <!-- Display Name -->
         <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="System Prompt"
-            android:layout_marginBottom="12dp">
+            android:hint="Model Name"
+            android:layout_marginBottom="16dp"
+            app:boxStrokeColor="#A8C7FA"
+            app:hintTextColor="#9AA0A6">
 
             <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/dialogSystemPrompt"
+                android:id="@+id/dialogModelDisplayName"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="textMultiLine"
-                android:lines="3" />
+                android:textColor="#F1F3F4"
+                android:singleLine="true" />
         </com.google.android.material.textfield.TextInputLayout>
 
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Default Prompt"
-            android:layout_marginBottom="12dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/dialogDefaultPrompt"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
-        </com.google.android.material.textfield.TextInputLayout>
-
+        <!-- Accelerator Segmented Selector -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Preferred Backend:"
-            android:layout_marginBottom="4dp"/>
+            android:text="Accelerator"
+            android:textColor="#9AA0A6"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp" />
 
-        <Spinner
-            android:id="@+id/dialogPreferredBackend"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginBottom="12dp"
-            android:background="@android:drawable/btn_dropdown"/>
+            android:layout_height="42dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_spinner_container"
+            android:padding="4dp"
+            android:orientation="horizontal">
 
-        <com.google.android.material.textfield.TextInputLayout
+            <TextView
+                android:id="@+id/btnBackendNpu"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="TPU"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/btnBackendGpu"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="GPU"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/btnBackendCpu"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="CPU"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+        </LinearLayout>
+
+        <!-- Capabilities -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Capabilities"
+            android:textColor="#9AA0A6"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp" />
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Max Context Length (Tokens)"
-            android:layout_marginBottom="12dp">
+            android:background="@drawable/bg_spinner_container"
+            android:orientation="vertical"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="4dp"
+            android:layout_marginBottom="14dp">
 
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/dialogMaxContext"
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/dialogSupportsImage"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="Vision (Camera &amp; Photos)"
+                android:textColor="#E8EAED"
+                android:textSize="14sp"
+                android:checked="true" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#262930" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/dialogSupportsAudio"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="Audio (Mic &amp; Voice Files)"
+                android:textColor="#E8EAED"
+                android:textSize="14sp"
+                android:checked="true" />
+        </LinearLayout>
+
+        <!-- Collapsible Advanced Settings -->
+        <TextView
+            android:id="@+id/btnToggleAdvanced"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingVertical="8dp"
+            android:text="Advanced settings ▾"
+            android:textColor="#A8C7FA"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <LinearLayout
+            android:id="@+id/advancedSettingsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="6dp"
+            android:visibility="gone">
+
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:inputType="number" />
-        </com.google.android.material.textfield.TextInputLayout>
+                android:hint="Max Context Length (Tokens)"
+                android:layout_marginBottom="12dp"
+                app:boxStrokeColor="#A8C7FA"
+                app:hintTextColor="#9AA0A6">
 
-        <CheckBox
-            android:id="@+id/dialogSupportsImage"
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/dialogMaxContext"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="#F1F3F4"
+                    android:inputType="number" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="System Prompt"
+                android:layout_marginBottom="8dp"
+                app:boxStrokeColor="#A8C7FA"
+                app:hintTextColor="#9AA0A6">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/dialogSystemPrompt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="#F1F3F4"
+                    android:inputType="textMultiLine"
+                    android:minLines="2"
+                    android:maxLines="4" />
+            </com.google.android.material.textfield.TextInputLayout>
+        </LinearLayout>
+
+        <!-- Action Buttons -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Supports Image Input" />
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal">
 
-        <CheckBox
-            android:id="@+id/dialogSupportsAudio"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Supports Audio Input" />
+            <TextView
+                android:id="@+id/btnCancelImport"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_secondary_button"
+                android:gravity="center"
+                android:text="Cancel"
+                android:textColor="#E8EAED"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground" />
+
+            <TextView
+                android:id="@+id/btnConfirmImport"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1.4"
+                android:background="@drawable/bg_primary_button"
+                android:gravity="center"
+                android:text="Import Model"
+                android:textColor="#062E6F"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground" />
+        </LinearLayout>
 
     </LinearLayout>
 </ScrollView>

@@ -3,71 +3,218 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#121214">
+    android:background="#0E0F11">
 
-    <!-- Premium Custom Header bar for Model Selection & Diagnostics -->
+    <!-- Top App Bar: Brand + Model Selector + Backend Pill + New Chat + Telemetry Strip -->
     <LinearLayout
         android:id="@+id/headerBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="14dp"
-        android:background="#121214"
-        android:elevation="0dp"
-        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp"
+        android:background="#131518"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
+        <!-- Row 1: Controls -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
-        <!-- Custom Dropdown container for spinner -->
-        <FrameLayout
-            android:layout_width="0dp"
-            android:layout_height="42dp"
-            android:layout_weight="1.3"
-            android:background="@drawable/bg_spinner_container"
-            android:paddingHorizontal="4dp">
-            
-            <Spinner
-                android:id="@+id/spinnerModel"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:spinnerMode="dropdown"
-                android:overlapAnchor="false"
-                android:background="@null" />
-        </FrameLayout>
+            <ImageView
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="10dp"
+                android:src="@drawable/ic_tensor_logo"
+                android:contentDescription="Tensor AI logo" />
 
-        
+            <LinearLayout
+                android:id="@+id/modelSelectorButton"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_spinner_container"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="10dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackground">
 
-        <TextView
-            android:id="@+id/textBackendStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginStart="12dp"
-            android:background="@drawable/bg_backend_badge"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:paddingHorizontal="12dp"
-            android:gravity="center"
-            android:text="CPU" />
+                <TextView
+                    android:id="@+id/textSelectedModel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Select model"
+                    android:textColor="#F1F3F4"
+                    android:textSize="14sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end" />
 
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginStart="6dp"
+                    android:src="@drawable/ic_chevron_down"
+                    android:contentDescription="Choose model" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/textBackendStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_backend_badge"
+                android:textColor="#E2E8F0"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.06"
+                android:paddingHorizontal="10dp"
+                android:gravity="center"
+                android:text="TPU" />
+
+            <ImageView
+                android:id="@+id/btnNewChat"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_spinner_container"
+                android:src="@drawable/ic_new_chat"
+                android:padding="8dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="New chat"
+                android:foreground="?attr/selectableItemBackgroundBorderless" />
+        </LinearLayout>
+
+        <!-- Row 2: Compact Telemetry Bar (hidden; kept in layout for easy re-enabling) -->
         <TextView
             android:id="@+id/textBenchmarkStats"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="12dp"
-            android:textColor="#9CA3AF"
+            android:layout_marginTop="8dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="5dp"
+            android:background="@drawable/bg_pill_chip"
+            android:textColor="#94A3B8"
             android:textSize="11sp"
-            android:textStyle="bold"
-            android:fontFamily="sans-serif-medium"
-            android:text="TTFT: --\n-- t/s | total: -- s\ncontext: ~--"
-            android:gravity="center" />
-
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:visibility="gone"
+            android:text="TTFT: --  ·  -- t/s  ·  ctx: 0" />
     </LinearLayout>
 
+    <!-- Subtle divider & model loading progress bar -->
+    <View
+        android:id="@+id/headerDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#23262C"
+        app:layout_constraintTop_toBottomOf="@id/headerBar" />
+
+    <com.google.android.material.progressindicator.LinearProgressIndicator
+        android:id="@+id/modelLoadingBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:indeterminate="true"
+        android:visibility="gone"
+        app:indicatorColor="#A8C7FA"
+        app:trackColor="#17191D"
+        app:trackThickness="2.5dp"
+        app:layout_constraintTop_toBottomOf="@id/headerDivider" />
+
+    <!-- Empty State Hero (shown when no chat messages exist) -->
+    <LinearLayout
+        android:id="@+id/emptyStateLayout"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:paddingHorizontal="32dp"
+        android:visibility="visible"
+        app:layout_constraintTop_toBottomOf="@id/headerDivider"
+        app:layout_constraintBottom_toTopOf="@id/inputCard"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <ImageView
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:src="@drawable/ic_tensor_logo"
+            android:contentDescription="Tensor AI" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="GoogleTensorTPU app"
+            android:textColor="#F1F3F4"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:letterSpacing="-0.02" />
+
+        <TextView
+            android:id="@+id/emptyStateSubtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="On-device multimodal inference accelerated by Google Tensor TPU"
+            android:textColor="#94A3B8"
+            android:textSize="14sp"
+            android:lineSpacingExtra="3dp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:orientation="horizontal"
+            android:gravity="center">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_chip"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="Text"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="8dp"
+                android:background="@drawable/bg_pill_chip"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="Vision"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_chip"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
+                android:text="Audio"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Chat Message List -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/chatRecyclerView"
         android:layout_width="0dp"
@@ -75,26 +222,26 @@
         android:clipToPadding="false"
         android:paddingTop="12dp"
         android:paddingBottom="12dp"
-        app:layout_constraintTop_toBottomOf="@id/headerBar"
+        app:layout_constraintTop_toBottomOf="@id/headerDivider"
         app:layout_constraintBottom_toTopOf="@+id/inputCard"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
 
-    <!-- Premium glassmorphic input area -->
+    <!-- Elevated Composer Bar -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/inputCard"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginBottom="16dp"
-        app:cardCornerRadius="28dp"
-        app:cardElevation="0dp"
-        app:cardBackgroundColor="#1A1A1E"
+        android:layout_marginHorizontal="14dp"
+        android:layout_marginBottom="14dp"
+        app:cardCornerRadius="26dp"
+        app:cardElevation="2dp"
+        app:cardBackgroundColor="#17191D"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:strokeWidth="1dp"
-        app:strokeColor="#2E2E38">
+        app:strokeColor="#2A2D34">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -102,46 +249,143 @@
             android:orientation="vertical"
             android:padding="6dp">
 
+            <!-- Active Audio Recording Banner -->
             <LinearLayout
                 android:id="@+id/recordingIndicatorLayout"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="12dp"
-                android:layout_marginTop="8dp"
-                android:background="#2E2E38"
+                android:layout_marginHorizontal="8dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="4dp"
+                android:background="@drawable/bg_audio_chip"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:padding="8dp"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="6dp"
                 android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:src="@drawable/ic_mic_wave"
+                    android:contentDescription="Recording" />
 
                 <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="10dp"
                     android:layout_weight="1"
-                    android:text="🔴 Recording Audio..."
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp" />
+                    android:text="Recording audio…"
+                    android:textColor="#F8FAFC"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/stopRecordingButton"
                     style="@style/Widget.MaterialComponents.Button.TextButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="12dp"
                     android:text="Stop"
-                    android:textColor="#EF4444" />
+                    android:textAllCaps="false"
+                    android:textStyle="bold"
+                    android:textColor="#F87171" />
             </LinearLayout>
 
-            <ImageView
-                android:id="@+id/selectedImageView"
-                android:layout_width="100dp"
-                android:layout_height="100dp"
-                android:layout_marginStart="16dp"
-                android:layout_marginTop="8dp"
-                android:layout_marginBottom="8dp"
-                android:scaleType="centerCrop"
-                android:visibility="gone" />
+            <!-- Pending Attachments Row (supports Image + Audio simultaneously, each removable) -->
+            <LinearLayout
+                android:id="@+id/attachmentsRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="8dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
 
+                <!-- Pending Image Preview -->
+                <FrameLayout
+                    android:id="@+id/imageAttachmentContainer"
+                    android:layout_width="76dp"
+                    android:layout_height="76dp"
+                    android:layout_marginEnd="10dp"
+                    android:visibility="gone">
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        app:cardCornerRadius="14dp"
+                        app:cardElevation="0dp"
+                        app:strokeWidth="1dp"
+                        app:strokeColor="#2E384E">
+
+                        <ImageView
+                            android:id="@+id/selectedImageView"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:scaleType="centerCrop"
+                            android:visibility="gone" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <ImageView
+                        android:id="@+id/btnRemoveImage"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="top|end"
+                        android:layout_margin="4dp"
+                        android:background="@drawable/bg_backend_badge"
+                        android:src="@drawable/ic_close_small"
+                        android:padding="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:contentDescription="Remove image" />
+                </FrameLayout>
+
+                <!-- Pending Audio Chip -->
+                <LinearLayout
+                    android:id="@+id/audioAttachmentChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_audio_chip"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="8dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_mic_wave"
+                        android:contentDescription="Audio attached" />
+
+                    <TextView
+                        android:id="@+id/audioAttachmentLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_marginEnd="8dp"
+                        android:text="Voice clip ready"
+                        android:textColor="#E2E8F0"
+                        android:textSize="13sp"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
+
+                    <ImageView
+                        android:id="@+id/btnRemoveAudio"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_close_small"
+                        android:padding="3dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:contentDescription="Remove audio" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Text & Action Row -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -150,56 +394,60 @@
 
                 <ImageView
                     android:id="@+id/attachButton"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="6dp"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="4dp"
                     android:background="@drawable/bg_circle_attach"
                     android:src="@drawable/ic_attach_pro"
                     android:padding="10dp"
                     android:scaleType="centerInside"
                     android:clickable="true"
                     android:focusable="true"
+                    android:contentDescription="Attach media"
                     android:foreground="?attr/selectableItemBackgroundBorderless" />
 
                 <EditText
                     android:id="@+id/messageEditText"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
+                    android:layout_marginStart="10dp"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@null"
-                    android:hint="Type a message..."
+                    android:hint="Message…"
                     android:fontFamily="sans-serif"
-                    android:textColor="#F3F4F6"
-                    android:textColorHint="#9CA3AF"
+                    android:textColor="#F1F3F4"
+                    android:textColorHint="#7B828E"
                     android:inputType="textCapSentences|textMultiLine"
                     android:maxLines="4"
-                    android:minHeight="44dp"
+                    android:minHeight="42dp"
                     android:paddingVertical="10dp"
-                    android:textSize="16sp" />
+                    android:textSize="15sp" />
 
                 <ImageView
                     android:id="@+id/sendButton"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_marginEnd="4dp"
                     android:background="@drawable/bg_circle_send"
                     android:src="@drawable/ic_send_pro"
                     android:padding="10dp"
                     android:scaleType="centerInside"
                     android:clickable="true"
                     android:focusable="true"
+                    android:contentDescription="Send message"
                     android:foreground="?attr/selectableItemBackgroundBorderless" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Camera Preview Overlay -->
+    <!-- Full-Screen Camera Capture Overlay -->
     <FrameLayout
         android:id="@+id/cameraContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#000000"
+        android:elevation="16dp"
         android:visibility="gone"
         android:clickable="true"
         android:focusable="true">
@@ -213,59 +461,60 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
-            <!-- Top Close/Cancel Button -->
+            <!-- Top Close Button (inset-aware via MainActivity) -->
             <ImageView
                 android:id="@+id/btnCancelCamera"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:layout_alignParentTop="true"
                 android:layout_alignParentStart="true"
-                android:layout_margin="24dp"
+                android:layout_marginStart="18dp"
+                android:layout_marginTop="18dp"
                 android:background="@drawable/bg_circle_attach"
-                android:src="@android:drawable/ic_menu_close_clear_cancel"
-                android:padding="12dp"
+                android:src="@drawable/ic_camera_close"
+                android:padding="10dp"
                 android:clickable="true"
-                android:focusable="true" />
+                android:focusable="true"
+                android:contentDescription="Close camera" />
 
-            <!-- Bottom Control Layout -->
+            <!-- Bottom Shutter & Flip Controls (inset-aware via MainActivity) -->
             <LinearLayout
+                android:id="@+id/cameraBottomControls"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_alignParentBottom="true"
                 android:gravity="center"
                 android:orientation="horizontal"
-                android:paddingBottom="48dp"
-                android:paddingTop="24dp"
+                android:paddingBottom="36dp"
+                android:paddingTop="22dp"
                 android:background="#B3000000">
 
-                <!-- Spacer to balance layout -->
                 <View
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
                     android:layout_marginHorizontal="24dp" />
 
-                <!-- Shutter Capture Button -->
                 <ImageView
                     android:id="@+id/btnCaptureCamera"
-                    android:layout_width="72dp"
-                    android:layout_height="72dp"
+                    android:layout_width="74dp"
+                    android:layout_height="74dp"
                     android:layout_marginHorizontal="24dp"
                     android:background="@drawable/bg_shutter_button"
                     android:clickable="true"
-                    android:focusable="true" />
+                    android:focusable="true"
+                    android:contentDescription="Take photo" />
 
-                <!-- Switch Camera Button -->
                 <ImageView
                     android:id="@+id/btnSwitchCamera"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
                     android:layout_marginHorizontal="24dp"
                     android:background="@drawable/bg_circle_attach"
-                    android:src="@android:drawable/ic_menu_rotate"
-                    android:padding="12dp"
+                    android:src="@drawable/ic_camera_flip"
+                    android:padding="11dp"
                     android:clickable="true"
-                    android:focusable="true" />
-
+                    android:focusable="true"
+                    android:contentDescription="Switch camera" />
             </LinearLayout>
         </RelativeLayout>
     </FrameLayout>

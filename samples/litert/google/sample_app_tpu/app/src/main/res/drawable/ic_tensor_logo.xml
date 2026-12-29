@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ Copyright 2026 The Google AI Edge Authors. All Rights Reserved.
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+
+    <path
+        android:pathData="M21,5 L21,11 M32,5 L32,11 M43,5 L43,11 M21,53 L21,59 M32,53 L32,59 M43,53 L43,59 M5,21 L11,21 M5,32 L11,32 M5,43 L11,43 M53,21 L59,21 M53,32 L59,32 M53,43 L59,43"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeColor="#60A5FA" />
+
+    <path
+        android:pathData="M18,11 L46,11 A7,7 0 0 1 53,18 L53,46 A7,7 0 0 1 46,53 L18,53 A7,7 0 0 1 11,46 L11,18 A7,7 0 0 1 18,11 Z"
+        android:fillColor="#111827"
+        android:strokeWidth="2.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="11"
+                android:startY="11"
+                android:endX="53"
+                android:endY="53">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#4F8BFF" android:offset="0.5" />
+                <item android:color="#818CF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path android:pathData="M32,18 C33.1,26.1 37.9,30.9 46,32 C37.9,33.1 33.1,37.9 32,46 C30.9,37.9 26.1,33.1 18,32 C26.1,30.9 30.9,26.1 32,18 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="18"
+                android:startY="18"
+                android:endX="46"
+                android:endY="46">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#60A5FA" android:offset="0.5" />
+                <item android:color="#A78BFA" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

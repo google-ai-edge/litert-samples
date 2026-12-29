@@ -1,32 +1,46 @@
 package com.google.googletensortpu.googleTensorTPUApp
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.media.MediaPlayer
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 
 class ChatAdapter(private val messages: List<ChatMessage>) :
     RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-    private val VIEW_TYPE_USER = 1
-    private val VIEW_TYPE_BOT = 2
+    companion object {
+        private const val TAG = "ChatAdapter"
+        private const val VIEW_TYPE_USER = 1
+        private const val VIEW_TYPE_BOT = 2
+        const val PAYLOAD_TEXT_UPDATE = "payload_text_update"
+    }
 
-    private var mediaPlayer: android.media.MediaPlayer? = null
+    private var mediaPlayer: MediaPlayer? = null
     private var playingPath: String? = null
-    private var playingIcon: ImageView? = null
 
     class UserViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val userBubbleContainer: View? = view.findViewById(R.id.userBubbleContainer)
         val messageText: TextView = view.findViewById(R.id.messageText)
         val messageImage: ImageView = view.findViewById(R.id.messageImage)
+        val messageImageCard: View? = view.findViewById(R.id.messageImageCard)
         val audioLayout: View? = view.findViewById(R.id.audioLayout)
+        val audioTextDivider: View? = view.findViewById(R.id.audioTextDivider)
         val audioPlayIcon: ImageView? = view.findViewById(R.id.audioPlayIcon)
+        val audioLabel: TextView? = view.findViewById(R.id.audioLabel)
     }
 
     class BotViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val messageText: TextView = view.findViewById(R.id.messageText)
         val messageImage: ImageView = view.findViewById(R.id.messageImage)
+        val messageImageCard: View? = view.findViewById(R.id.messageImageCard)
     }
 
     override fun getItemViewType(position: Int): Int {
@@ -45,80 +59,147 @@ class ChatAdapter(private val messages: List<ChatMessage>) :
         }
     }
 
+    override fun onBindViewHolder(
+        holder: RecyclerView.ViewHolder,
+        position: Int,
+        payloads: MutableList<Any>
+    ) {
+        if (payloads.contains(PAYLOAD_TEXT_UPDATE)) {
+            val message = messages[position]
+            if (holder is BotViewHolder) {
+                holder.messageText.text = if (message.text.isEmpty()) "Thinking…" else MarkdownFormatter.format(message.text)
+                return
+            } else if (holder is UserViewHolder) {
+                val hasText = message.text.isNotEmpty()
+                val hasAudio = message.audioPath != null
+                holder.messageText.text = message.text
+                holder.messageText.visibility = if (hasText) View.VISIBLE else View.GONE
+                holder.audioTextDivider?.visibility = if (hasAudio && hasText) View.VISIBLE else View.GONE
+                holder.userBubbleContainer?.visibility = if (hasAudio || hasText) View.VISIBLE else View.GONE
+                return
+            }
+        }
+        super.onBindViewHolder(holder, position, payloads)
+    }
+
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val message = messages[position]
         if (holder is UserViewHolder) {
+            val hasText = message.text.isNotEmpty()
+            val hasAudio = message.audioPath != null
             holder.messageText.text = message.text
+            holder.messageText.visibility = if (hasText) View.VISIBLE else View.GONE
+            holder.audioTextDivider?.visibility = if (hasAudio && hasText) View.VISIBLE else View.GONE
+            holder.userBubbleContainer?.visibility = if (hasAudio || hasText) View.VISIBLE else View.GONE
+
             if (message.image != null) {
-                holder.messageImage.visibility = View.VISIBLE
                 holder.messageImage.setImageBitmap(message.image)
+                holder.messageImage.visibility = View.VISIBLE
+                holder.messageImageCard?.visibility = View.VISIBLE
             } else {
+                holder.messageImage.setImageDrawable(null)
                 holder.messageImage.visibility = View.GONE
+                holder.messageImageCard?.visibility = View.GONE
             }
 
-            if (message.audioPath != null) {
+            if (hasAudio) {
+                val audioPath = message.audioPath!!
                 holder.audioLayout?.visibility = View.VISIBLE
-                
-                if (playingPath == message.audioPath && mediaPlayer?.isPlaying == true) {
-                    holder.audioPlayIcon?.setImageResource(android.R.drawable.ic_media_pause)
-                    playingIcon = holder.audioPlayIcon
-                } else {
-                    holder.audioPlayIcon?.setImageResource(android.R.drawable.ic_media_play)
-                }
+                val isPlayingThis = playingPath == audioPath && isMediaPlayerPlaying()
+                holder.audioPlayIcon?.setImageResource(
+                    if (isPlayingThis) R.drawable.ic_pause_circle else R.drawable.ic_play_circle
+                )
+                holder.audioLabel?.text = if (isPlayingThis) "Playing audio…" else "Voice clip"
 
                 holder.audioLayout?.setOnClickListener {
-                    holder.audioPlayIcon?.let { icon ->
-                        playAudio(message.audioPath, icon)
-                    }
+                    toggleAudio(audioPath)
                 }
             } else {
                 holder.audioLayout?.visibility = View.GONE
+                holder.audioLayout?.setOnClickListener(null)
             }
         } else if (holder is BotViewHolder) {
-            holder.messageText.text = message.text
+            holder.messageText.text = if (message.text.isEmpty()) "Thinking…" else MarkdownFormatter.format(message.text)
             if (message.image != null) {
-                holder.messageImage.visibility = View.VISIBLE
                 holder.messageImage.setImageBitmap(message.image)
+                holder.messageImage.visibility = View.VISIBLE
+                holder.messageImageCard?.visibility = View.VISIBLE
             } else {
+                holder.messageImage.setImageDrawable(null)
                 holder.messageImage.visibility = View.GONE
+                holder.messageImageCard?.visibility = View.GONE
+            }
+
+            holder.messageText.setOnLongClickListener { view ->
+                if (message.text.isNotBlank()) {
+                    val clipboard = view.context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Tensor AI Response", message.text))
+                    Toast.makeText(view.context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                }
+                true
             }
         }
     }
 
-    private fun playAudio(path: String, iconView: ImageView) {
-        if (playingPath == path && mediaPlayer?.isPlaying == true) {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-            mediaPlayer = null
-            playingPath = null
-            iconView.setImageResource(android.R.drawable.ic_media_play)
+    private fun isMediaPlayerPlaying(): Boolean {
+        return try {
+            mediaPlayer?.isPlaying == true
+        } catch (_: IllegalStateException) {
+            false
+        }
+    }
+
+    private fun toggleAudio(path: String) {
+        val wasPlayingSame = playingPath == path && isMediaPlayerPlaying()
+        releaseMediaPlayer()
+        if (wasPlayingSame) {
             return
         }
 
-        mediaPlayer?.stop()
-        mediaPlayer?.release()
-        playingIcon?.setImageResource(android.R.drawable.ic_media_play)
-
         try {
-            mediaPlayer = android.media.MediaPlayer().apply {
+            val player = MediaPlayer().apply {
                 setDataSource(path)
                 prepare()
-                start()
                 setOnCompletionListener {
-                    iconView.setImageResource(android.R.drawable.ic_media_play)
-                    playingPath = null
-                    playingIcon = null
-                    it.release()
+                    releaseMediaPlayer()
+                }
+                setOnErrorListener { _, what, extra ->
+                    Log.w(TAG, "MediaPlayer error: what=$what extra=$extra")
+                    releaseMediaPlayer()
+                    true
+                }
+                start()
+            }
+            mediaPlayer = player
+            playingPath = path
+            notifyDataSetChanged()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to play audio: $path", e)
+            releaseMediaPlayer()
+        }
+    }
+
+    fun releaseMediaPlayer() {
+        val hadPlaying = playingPath != null || mediaPlayer != null
+        try {
+            mediaPlayer?.let { player ->
+                try {
+                    if (player.isPlaying) {
+                        player.stop()
+                    }
+                } catch (_: IllegalStateException) {
+                }
+                try {
+                    player.release()
+                } catch (_: Exception) {
                 }
             }
-            playingPath = path
-            playingIcon = iconView
-            iconView.setImageResource(android.R.drawable.ic_media_pause)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } finally {
+            mediaPlayer = null
             playingPath = null
-            playingIcon = null
-            iconView.setImageResource(android.R.drawable.ic_media_play)
+        }
+        if (hadPlaying) {
+            notifyDataSetChanged()
         }
     }
 

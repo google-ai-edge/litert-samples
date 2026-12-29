@@ -36,7 +36,7 @@ class ModelResolver(private val context: Context) {
             maxContext = 2048
         )
 
-        val AVAILABLE_MODELS = mutableListOf(GEMMA3_CPU, TINY_GARDEN)
+        val AVAILABLE_MODELS = mutableListOf<ModelConfig>()
 
         private const val PREFS_NAME = "ModelResolverPrefs"
         private const val KEY_CUSTOM_MODELS = "CustomModels"
@@ -115,17 +115,24 @@ class ModelResolver(private val context: Context) {
                     put("supportsImage", model.supportsImage)
                     put("supportsAudio", model.supportsAudio)
                     put("defaultPrompt", model.defaultPrompt)
+                    put("maxContext", model.maxContext)
                 }
                 array.put(obj)
             }
             prefs.edit().putString(KEY_CUSTOM_MODELS, array.toString()).apply()
 
-            // Delete file
+            // Delete both external and cached model files (and any xnnpack cache files)
             if (!config.isAsset) {
-                val file = java.io.File(context.getExternalFilesDir(null), config.filename)
-                if (file.exists()) {
-                    file.delete()
+                val externalFile = java.io.File(context.getExternalFilesDir(null), config.filename)
+                if (externalFile.exists()) {
+                    externalFile.delete()
                 }
+                val cacheFile = java.io.File(context.cacheDir, config.filename)
+                if (cacheFile.exists()) {
+                    cacheFile.delete()
+                }
+                context.cacheDir.listFiles { f -> f.name.startsWith("${config.filename}.") || f.name.startsWith("${config.filename}_") }
+                    ?.forEach { it.delete() }
             }
         }
     }

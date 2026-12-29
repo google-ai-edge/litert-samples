@@ -69,7 +69,7 @@ dependencies {
   implementation(libs.androidx.appcompat)
   implementation(libs.material)
   implementation(libs.litertlm.android)
-  implementation(libs.litert)
+  implementation("com.google.ai.edge.litert:litert-npu-runtime-google-tensor:2.5.0")
   implementation(libs.androidx.activity.ktx) // Add this line
   implementation(libs.androidx.camera.core)
   implementation(libs.androidx.camera.camera2)
