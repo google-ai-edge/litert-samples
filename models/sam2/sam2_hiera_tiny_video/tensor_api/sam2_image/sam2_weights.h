@@ -35,6 +35,11 @@ absl::Status LoadWeightSpecs(const std::string& path,
 absl::StatusOr<WeightMap> LoadCheckpointWeights(const Sam2Config& config,
                                                 const std::string& path);
 
+// Loads EVERY tensor in the safetensors file at `path` into `weights` as fp32
+// under its stored name and shape (no spec list) — for exports whose key set
+// depends on the model variant (EdgeTAM, ../edgetam_video).
+absl::Status LoadAllWeights(const std::string& path, WeightMap& weights);
+
 }  // namespace litert::tensor::examples::sam2
 
 #endif  // MODELS_SAM2_SAM2_HIERA_TINY_VIDEO_TENSOR_API_SAM2_IMAGE_SAM2_WEIGHTS_H_

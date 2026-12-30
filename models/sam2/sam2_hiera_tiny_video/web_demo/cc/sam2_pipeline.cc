@@ -96,8 +96,8 @@ absl::StatusOr<std::unique_ptr<Sam2Pipeline>> Sam2Pipeline::Create(
     std::shared_ptr<litert::Environment> env,
     std::shared_ptr<litert::CompiledModel> sam2_model, HostConsts consts,
     ModelCompiler compile, PipelineOptions options) {
-  if (options.nmm != 2 && options.nmm != 7) {
-    return absl::InvalidArgumentError("nmm must be 2 or 7");
+  if (options.nmm != 1 && options.nmm != 2 && options.nmm != 7) {
+    return absl::InvalidArgumentError("nmm must be 1, 2 or 7");
   }
   std::unique_ptr<Sam2Pipeline> p(new Sam2Pipeline(
       std::move(env), std::move(sam2_model), std::move(consts),
@@ -123,9 +123,21 @@ absl::Status Sam2Pipeline::Init() {
   size_ = pixels.shape[1];
   hw_ = (size_ / 16) * (size_ / 16);
 
-  // Descriptors of the per-frame buffers the pipeline owns, from track7 (the
-  // prompt / track signatures share every step output shape).
-  ASSIGN_OR_RETURN(auto t7, Sam2Stage("probe", TrackSignature(7)));
+  // Descriptors of the per-frame buffers the pipeline owns (all prompt / track
+  // signatures share every step output shape; probe track{nmm_} first, falling
+  // back to track7 / track2 / track1 so minimal models don't need track7).
+  std::shared_ptr<SignatureStage> tprobe;
+  for (int cand : {nmm_, 7, 2, 1}) {
+    auto s = Sam2Stage("probe", TrackSignature(cand));
+    if (s.ok()) {
+      tprobe = std::move(*s);
+      break;
+    }
+  }
+  if (!tprobe) {
+    return absl::NotFoundError("SAM 2 model has no track{1,2,7} signature");
+  }
+  auto& t7 = tprobe;
   ASSIGN_OR_RETURN(mem_desc_, t7->GetOutputDescriptor("mem"));
   ASSIGN_OR_RETURN(ptr_desc_, t7->GetOutputDescriptor("ptr"));
   ASSIGN_OR_RETURN(mask_desc_, t7->GetOutputDescriptor("low_mask"));
@@ -133,6 +145,9 @@ absl::Status Sam2Pipeline::Init() {
   ASSIGN_OR_RETURN(auto nomem_desc, t7->GetInputDescriptor("nomem"));
   ASSIGN_OR_RETURN(auto mem_in, t7->GetInputDescriptor(MemInput(0)));
   ASSIGN_OR_RETURN(auto ptr_in, t7->GetInputDescriptor(PtrInput(0)));
+  // Tokens per memory slot, from the model: (S/16)^2 for SAM 2, the Spatial
+  // Perceiver's 512 latents for EdgeTAM.
+  hw_ = mem_in.shape[1];
 
   // Constants: nomem flags, finite fillers for unused memory slots.
   ASSIGN_OR_RETURN(one_, AllocateLike(env_, nomem_desc));
@@ -153,6 +168,104 @@ absl::Status Sam2Pipeline::Init() {
   return absl::OkStatus();
 }
 
+absl::Status Sam2Pipeline::SetDepthModel(
+    std::shared_ptr<litert::CompiledModel> model) {
+  ASSIGN_OR_RETURN(auto probe, SignatureStage::Create("depth_probe", model, "depth"));
+  ASSIGN_OR_RETURN(auto in, probe->GetInputDescriptor("pixels"));
+  if (in.shape.size() != 4 || in.shape[1] != size_) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "depth model reads ", in.shape.size() == 4 ? in.shape[1] : -1,
+        " px pixels, the SAM 2 model writes ", size_));
+  }
+  ASSIGN_OR_RETURN(depth_desc_, probe->GetOutputDescriptor("depth"));
+  depth_size_ = depth_desc_.shape[1];
+  depth_model_ = std::move(model);
+  ASSIGN_OR_RETURN(zero_depth_, AllocateLike(env_, depth_desc_));
+  RETURN_IF_ERROR(WriteFloats(
+      *zero_depth_,
+      std::vector<float>(static_cast<size_t>(depth_size_) * depth_size_, 0.f)));
+  return absl::OkStatus();
+}
+
+std::shared_ptr<LitertBuffer> Sam2Pipeline::Depth(int t) const {
+  auto it = depth_.find(t);
+  return it == depth_.end() ? nullptr : it->second;
+}
+
+absl::StatusOr<std::shared_ptr<LitertBuffer>> Sam2Pipeline::NewDepth(int t) {
+  if (auto old = depth_.find(t); old != depth_.end()) {
+    Release(std::move(old->second));
+    depth_.erase(old);
+  }
+  ASSIGN_OR_RETURN(auto b, Alloc(depth_desc_));
+  depth_[t] = b;
+  return b;
+}
+
+void Sam2Pipeline::EvictDepth(int t) {
+  if (retention_ < 0) return;
+  for (auto it = depth_.begin(); it != depth_.end();) {
+    if (it->first < t - retention_) {
+      Release(std::move(it->second));
+      it = depth_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+const char* Sam2Pipeline::CompositeSignature() const {
+  switch (effect_) {
+    case Effect::kOverlay:
+      return "composite_overlay";
+    case Effect::kSpotlight:
+    case Effect::kCutout:
+      return "composite_matte";
+    case Effect::kDepth:
+      return depth_model_ ? "composite_depth" : "composite_overlay";
+    case Effect::kBokeh:
+      return depth_model_ ? "composite_bokeh" : "composite_overlay";
+  }
+  return "composite";
+}
+
+absl::Status Sam2Pipeline::EnsurePreprocess(int t) {
+  if (!preprocess_chain_) return absl::FailedPreconditionError("SetGeometry first");
+  if (pixels_frame_ == t) return absl::OkStatus();
+  RETURN_IF_ERROR(pre_only_->SetOutputBuffer("pixels", pixels_));
+  RETURN_IF_ERROR(preprocess_chain_->Execute());
+  pixels_frame_ = t;
+  return absl::OkStatus();
+}
+
+absl::Status Sam2Pipeline::EnsureDepth(int t) {
+  if (!depth_on_ || !depth_chain_ || depth_.count(t)) return absl::OkStatus();
+  const auto t0 = Clock::now();
+  RETURN_IF_ERROR(EnsurePreprocess(t));
+  ASSIGN_OR_RETURN(auto b, NewDepth(t));
+  RETURN_IF_ERROR(depth_only_->SetInputBuffer("pixels", pixels_));
+  RETURN_IF_ERROR(depth_only_->SetOutputBuffer("depth", b));
+  RETURN_IF_ERROR(depth_chain_->Execute());
+  EvictDepth(t);
+  times_.depth_ms = Ms(t0);
+  return absl::OkStatus();
+}
+
+absl::StatusOr<Sam2Pipeline::Chain*> Sam2Pipeline::DisplayChain(
+    const std::string& sig) {
+  auto it = display_chains_.find(sig);
+  if (it != display_chains_.end()) return it->second.get();
+  auto c = std::make_unique<Chain>();
+  ASSIGN_OR_RETURN(c->composite, FrameStage("composite", sig));
+  ModelChain::Builder b;
+  b.WithEnvironment(env_).AddStage(c->composite);
+  ASSIGN_OR_RETURN(auto chain, b.Build());
+  c->chain = std::make_unique<ModelChain>(std::move(chain));
+  Chain* raw = c.get();
+  display_chains_[sig] = std::move(c);
+  return raw;
+}
+
 absl::Status Sam2Pipeline::SetGeometry(int width, int height) {
   if (width <= 0 || height <= 0) {
     return absl::InvalidArgumentError("empty frame geometry");
@@ -160,63 +273,144 @@ absl::Status Sam2Pipeline::SetGeometry(int width, int height) {
   geo_ = FrameGeometry::For(width, height);
 
   // Author the frame model for this geometry with the Tensor API.
-  ModelFactory factory;
-  RETURN_IF_ERROR(AddFrameSignatures(factory, geo_, size_));
-  const std::string path = absl::StrCat(options_.scratch_dir, "/sam2_frame_",
-                                        width, "x", height, ".tflite");
-  RETURN_IF_ERROR(factory.Save(path));
-  ASSIGN_OR_RETURN(frame_model_, compile_(path));
+  FrameModelOptions fopts;
+  fopts.specialized_composites = true;
+  fopts.fast_composite = options_.fast_composite;
+  fopts.pack_cam = options_.pack_cam;
+  if (options_.compile_frame) {
+    ASSIGN_OR_RETURN(
+        frame_model_,
+        options_.compile_frame(geo_, size_, depth_size_, fopts, options_.pack_maps,
+                               options_.pack_feats, options_.rel_grid));
+  } else {
+    ModelFactory factory;
+    RETURN_IF_ERROR(AddFrameSignatures(factory, geo_, size_, depth_size_, fopts));
+    RETURN_IF_ERROR(AddPackSignature(factory, size_, depth_size_,
+                                     options_.pack_maps, options_.pack_feats,
+                                     options_.rel_grid, options_.pack_cam));
+    const std::string path = absl::StrCat(options_.scratch_dir, "/sam2_frame_",
+                                          width, "x", height, ".tflite");
+    RETURN_IF_ERROR(factory.Save(path));
+    ASSIGN_OR_RETURN(frame_model_, compile_(path));
+  }
 
   // Reset state that depends on the geometry.
   step_chains_.clear();
+  display_chains_.clear();
   for (int k = 0; k < kMaxObjects; ++k) ClearObject(k);
   for (auto& e : encoded_) e.t = -1;
+  pixels_frame_ = -1;
+  for (auto& [f, b] : depth_) Release(std::move(b));
+  depth_.clear();
 
-  // Encoder chain: preprocess -> encode.
-  ASSIGN_OR_RETURN(auto pre, FrameStage("preprocess", "preprocess"));
-  ASSIGN_OR_RETURN(auto frame_desc, pre->GetInputDescriptor("frame"));
+  // Standalone preprocess chain + shared pixels_ buffer (reused by encode,
+  // depth_only so preprocess never runs twice on the same frame).
+  ASSIGN_OR_RETURN(pre_only_, FrameStage("preprocess", "preprocess"));
+  ASSIGN_OR_RETURN(auto frame_desc, pre_only_->GetInputDescriptor("frame"));
   ASSIGN_OR_RETURN(frame_, AllocateLike(env_, frame_desc));
+  ASSIGN_OR_RETURN(auto pixels_desc, pre_only_->GetOutputDescriptor("pixels"));
+  ASSIGN_OR_RETURN(pixels_, AllocateLike(env_, pixels_desc));
   {
     ModelChain::Builder b;
-    b.WithEnvironment(env_).AddStage(pre).AddStage(encode_).Connect(
+    b.WithEnvironment(env_).AddStage(pre_only_);
+    ASSIGN_OR_RETURN(auto chain, b.Build());
+    preprocess_chain_ = std::make_unique<ModelChain>(std::move(chain));
+    RETURN_IF_ERROR(preprocess_chain_->SetInputBuffer("frame", frame_));
+    RETURN_IF_ERROR(pre_only_->SetOutputBuffer("pixels", pixels_));
+  }
+
+  // Encoder chain: preprocess -> encode (sharing pixels_).
+  ASSIGN_OR_RETURN(pre_enc_, FrameStage("preprocess", "preprocess"));
+  {
+    ModelChain::Builder b;
+    b.WithEnvironment(env_).AddStage(pre_enc_).AddStage(encode_).Connect(
         "preprocess", "pixels", "encode", "pixels");
     ASSIGN_OR_RETURN(auto chain, b.Build());
     encoder_chain_ = std::make_unique<ModelChain>(std::move(chain));
     RETURN_IF_ERROR(encoder_chain_->SetInputBuffer("frame", frame_));
+    RETURN_IF_ERROR(pre_enc_->SetOutputBuffer("pixels", pixels_));
+    RETURN_IF_ERROR(encode_->SetInputBuffer("pixels", pixels_));
   }
 
-  // Display chain: composite alone.
-  ASSIGN_OR_RETURN(display_.composite, FrameStage("composite", "composite"));
-  ASSIGN_OR_RETURN(auto out_desc, display_.composite->GetOutputDescriptor("rgb"));
+  // Probe composite descriptors + allocate display buffers.
+  ASSIGN_OR_RETURN(auto comp_probe, FrameStage("composite", "composite_overlay"));
+  ASSIGN_OR_RETURN(auto out_desc, comp_probe->GetOutputDescriptor("rgb"));
   ASSIGN_OR_RETURN(output_, AllocateLike(env_, out_desc));
-  ASSIGN_OR_RETURN(auto fx_desc, display_.composite->GetInputDescriptor("fx"));
+  ASSIGN_OR_RETURN(auto fx_desc, comp_probe->GetInputDescriptor("fx"));
   ASSIGN_OR_RETURN(fx_, AllocateLike(env_, fx_desc));
-  ASSIGN_OR_RETURN(auto mask_in, display_.composite->GetInputDescriptor(MaskInput(0)));
+  ASSIGN_OR_RETURN(auto mask_in, comp_probe->GetInputDescriptor(MaskInput(0)));
   ASSIGN_OR_RETURN(empty_mask_, AllocateLike(env_, mask_in));
   RETURN_IF_ERROR(WriteFloats(
       *empty_mask_, std::vector<float>(mask_in.PackedBytes() / 4, -1024.f)));
-  SetEffect(Effect::kOverlay, 3.f);
+  SetEffect(effect_, 3.f);
+
+  if (depth_model_) {
+    // preprocess -> {encode, depth}: one chain run, `pixels_` fanned out to
+    // both consumers from one buffer.
+    ASSIGN_OR_RETURN(pre_enc_d_, FrameStage("preprocess", "preprocess"));
+    ASSIGN_OR_RETURN(encode_d_, Sam2Stage("encode", "encode"));
+    ASSIGN_OR_RETURN(depth_d_, SignatureStage::Create("depth", depth_model_, "depth"));
+    {
+      ModelChain::Builder b;
+      b.WithEnvironment(env_).AddStage(pre_enc_d_).AddStage(encode_d_).AddStage(depth_d_)
+          .Connect("preprocess", "pixels", "encode", "pixels")
+          .Connect("preprocess", "pixels", "depth", "pixels");
+      ASSIGN_OR_RETURN(auto chain, b.Build());
+      encoder_depth_chain_ = std::make_unique<ModelChain>(std::move(chain));
+      RETURN_IF_ERROR(encoder_depth_chain_->SetInputBuffer("frame", frame_));
+      RETURN_IF_ERROR(pre_enc_d_->SetOutputBuffer("pixels", pixels_));
+      RETURN_IF_ERROR(encode_d_->SetInputBuffer("pixels", pixels_));
+      RETURN_IF_ERROR(depth_d_->SetInputBuffer("pixels", pixels_));
+    }
+    // Depth-only stage: reads the shared `pixels_` buffer directly (zero
+    // duplicate preprocess when Encode(t) already preprocessed frame t).
+    ASSIGN_OR_RETURN(depth_only_, SignatureStage::Create("depth", depth_model_, "depth"));
+    {
+      ModelChain::Builder b;
+      b.WithEnvironment(env_).AddStage(depth_only_);
+      ASSIGN_OR_RETURN(auto chain, b.Build());
+      depth_chain_ = std::make_unique<ModelChain>(std::move(chain));
+      RETURN_IF_ERROR(depth_only_->SetInputBuffer("pixels", pixels_));
+    }
+  }
+
   {
+    ASSIGN_OR_RETURN(pack_, FrameStage("pack", "pack"));
+    ASSIGN_OR_RETURN(auto pd, pack_->GetOutputDescriptor("packed"));
+    ASSIGN_OR_RETURN(packed_, AllocateLike(env_, pd));
+    ASSIGN_OR_RETURN(absent_score_, AllocateLike(env_, score_desc_));
+    ASSIGN_OR_RETURN(absent_iou_, AllocateLike(env_, score_desc_));
+    RETURN_IF_ERROR(WriteFloats(*absent_score_, {-1024.f}));
+    RETURN_IF_ERROR(WriteFloats(*absent_iou_, {0.f}));
+    if (options_.pack_cam) {
+      ASSIGN_OR_RETURN(auto cd, pack_->GetOutputDescriptor("cam_thumb"));
+      const int t = CamThumbSize(size_);
+      for (auto& b : cam_thumb_) {
+        ASSIGN_OR_RETURN(b, AllocateLike(env_, cd));
+        RETURN_IF_ERROR(WriteFloats(*b, std::vector<float>(t * t, 0.f)));
+      }
+      cam_idx_ = 0;
+    }
+    RETURN_IF_ERROR(pack_->SetOutputBuffer("packed", packed_));
     ModelChain::Builder b;
-    b.WithEnvironment(env_).AddStage(display_.composite);
+    b.WithEnvironment(env_).AddStage(pack_);
     ASSIGN_OR_RETURN(auto chain, b.Build());
-    display_.chain = std::make_unique<ModelChain>(std::move(chain));
+    pack_chain_ = std::make_unique<ModelChain>(std::move(chain));
   }
   return absl::OkStatus();
 }
 
 void Sam2Pipeline::SetEffect(Effect effect, float stroke_px) {
+  effect_ = effect;
+  depth_on_ = UsesDepth(effect) && depth_model_ != nullptr;
   if (!fx_) return;
   auto fx = EffectParams(effect, stroke_px);
   (void)WriteFloats(*fx_, std::vector<float>(fx.begin(), fx.end()));
 }
 
 absl::StatusOr<std::shared_ptr<LitertBuffer>> Sam2Pipeline::pixels() const {
-  if (!encoder_chain_) return absl::FailedPreconditionError("no geometry");
-  ASSIGN_OR_RETURN(auto pre, encoder_chain_->GetStage("preprocess"));
-  auto buf = pre->GetOutputBuffer("pixels");
-  if (!buf) return absl::NotFoundError("pixels not allocated");
-  return buf;
+  if (!pixels_) return absl::NotFoundError("pixels not allocated");
+  return pixels_;
 }
 
 const Sam2Pipeline::EncodedFrame* Sam2Pipeline::Encoded(int t) const {
@@ -226,17 +420,30 @@ const Sam2Pipeline::EncodedFrame* Sam2Pipeline::Encoded(int t) const {
   return nullptr;
 }
 
-absl::Status Sam2Pipeline::Encode(int t) {
+absl::Status Sam2Pipeline::Encode(int t, bool want_depth) {
   if (!encoder_chain_) return absl::FailedPreconditionError("SetGeometry first");
-  if (Encoded(t)) return absl::OkStatus();
+  if (Encoded(t)) return EnsureDepth(t);
   const auto t0 = Clock::now();
   EncodedFrame& e = encoded_[next_encoded_];
   next_encoded_ ^= 1;
   e.t = -1;
-  RETURN_IF_ERROR(encode_->SetOutputBuffer("pix_raw", e.pix_raw));
-  RETURN_IF_ERROR(encode_->SetOutputBuffer("feat_s1", e.feat_s1));
-  RETURN_IF_ERROR(encode_->SetOutputBuffer("feat_s0", e.feat_s0));
-  RETURN_IF_ERROR(encoder_chain_->Execute());
+  // With a depth effect on (or want_depth) and frame t's depth not yet
+  // computed, one chain run produces both the SAM 2 features and the depth.
+  const bool with_depth = (depth_on_ || want_depth) && encoder_depth_chain_ &&
+                          !depth_.count(t);
+  SignatureStage& enc = with_depth ? *encode_d_ : *encode_;
+  RETURN_IF_ERROR(enc.SetOutputBuffer("pix_raw", e.pix_raw));
+  RETURN_IF_ERROR(enc.SetOutputBuffer("feat_s1", e.feat_s1));
+  RETURN_IF_ERROR(enc.SetOutputBuffer("feat_s0", e.feat_s0));
+  if (with_depth) {
+    ASSIGN_OR_RETURN(auto d, NewDepth(t));
+    RETURN_IF_ERROR(depth_d_->SetOutputBuffer("depth", d));
+    RETURN_IF_ERROR(encoder_depth_chain_->Execute());
+    EvictDepth(t);
+  } else {
+    RETURN_IF_ERROR(encoder_chain_->Execute());
+  }
+  pixels_frame_ = t;
   e.t = t;
   times_.encode_ms = Ms(t0);
   return absl::OkStatus();
@@ -272,6 +479,15 @@ void Sam2Pipeline::Release(std::shared_ptr<LitertBuffer> buffer) {
   // object with results for a whole clip).
   auto& free = pool_[DescKey(d)];
   if (free.size() < kMaxPooledPerShape) free.push_back(std::move(buffer));
+}
+
+void Sam2Pipeline::Reset() {
+  for (int k = 0; k < kMaxObjects; ++k) ClearObject(k);
+  for (auto& e : encoded_) e.t = -1;
+  pixels_frame_ = -1;
+  for (auto& [f, b] : depth_) Release(std::move(b));
+  depth_.clear();
+  packed_depth_frame_ = -1;
 }
 
 void Sam2Pipeline::ClearObject(int object) {
@@ -333,7 +549,7 @@ absl::Status Sam2Pipeline::BindEncoded(SignatureStage& stage, int t) {
 // Fresh per-frame outputs: memory + pointer join the object's bank, the
 // mask / scores are the frame's result (and composite's input).
 absl::Status Sam2Pipeline::BindOutputs(SignatureStage& stage, int object,
-                                       int t) {
+                                       int t, const std::string& sfx) {
   ObjectState& o = objects_[object];
   auto set = [&](std::map<int, std::shared_ptr<LitertBuffer>>& bank,
                  const HardwareBufferDescriptor& desc,
@@ -345,7 +561,7 @@ absl::Status Sam2Pipeline::BindOutputs(SignatureStage& stage, int object,
     }
     ASSIGN_OR_RETURN(auto b, Alloc(desc));
     bank[t] = b;
-    return stage.SetOutputBuffer(port, b);
+    return stage.SetOutputBuffer(absl::StrCat(port, sfx), b);
   };
   RETURN_IF_ERROR(set(o.mem, mem_desc_, "mem"));
   RETURN_IF_ERROR(set(o.ptr, ptr_desc_, "ptr"));
@@ -359,9 +575,10 @@ absl::Status Sam2Pipeline::BindOutputs(SignatureStage& stage, int object,
   ASSIGN_OR_RETURN(r.low_mask, Alloc(mask_desc_));
   ASSIGN_OR_RETURN(r.object_score, Alloc(score_desc_));
   ASSIGN_OR_RETURN(r.iou, Alloc(score_desc_));
-  RETURN_IF_ERROR(stage.SetOutputBuffer("low_mask", r.low_mask));
-  RETURN_IF_ERROR(stage.SetOutputBuffer("object_score", r.object_score));
-  RETURN_IF_ERROR(stage.SetOutputBuffer("iou", r.iou));
+  RETURN_IF_ERROR(stage.SetOutputBuffer(absl::StrCat("low_mask", sfx), r.low_mask));
+  RETURN_IF_ERROR(
+      stage.SetOutputBuffer(absl::StrCat("object_score", sfx), r.object_score));
+  RETURN_IF_ERROR(stage.SetOutputBuffer(absl::StrCat("iou", sfx), r.iou));
   o.results[t] = std::move(r);
   return absl::OkStatus();
 }
@@ -371,6 +588,11 @@ absl::Status Sam2Pipeline::BindComposite(SignatureStage& composite, int t,
   RETURN_IF_ERROR(composite.SetInputBuffer("frame", frame_));
   RETURN_IF_ERROR(composite.SetInputBuffer("fx", fx_));
   RETURN_IF_ERROR(composite.SetOutputBuffer("rgb", output_));
+  if (composite.signature_key() == "composite_depth" ||
+      composite.signature_key() == "composite_bokeh") {
+    auto d = Depth(t);
+    RETURN_IF_ERROR(composite.SetInputBuffer("depth", d ? d : zero_depth_));
+  }
   for (int k = 0; k < kMaxObjects; ++k) {
     // Objects stepped this run: their fresh low_mask (the chain edge).
     // Others: the stored result of this frame, or nothing.
@@ -386,25 +608,40 @@ absl::Status Sam2Pipeline::BindComposite(SignatureStage& composite, int t,
 
 absl::StatusOr<Sam2Pipeline::Chain*> Sam2Pipeline::StepChain(
     const std::array<std::string, kMaxObjects>& steps) {
-  const std::string key = absl::StrJoin(steps, ",");
+  const std::string key =
+      absl::StrCat(CompositeSignature(), "|", absl::StrJoin(steps, ","));
   auto it = step_chains_.find(key);
   if (it != step_chains_.end()) return it->second.get();
 
   auto c = std::make_unique<Chain>();
   ModelChain::Builder b;
   b.WithEnvironment(env_);
-  ASSIGN_OR_RETURN(c->composite, FrameStage("composite", "composite"));
+  if (options_.composite) {
+    ASSIGN_OR_RETURN(c->composite, FrameStage("composite", CompositeSignature()));
+  }
   c->steps.resize(kMaxObjects);
   for (int k = 0; k < kMaxObjects; ++k) {
     if (steps[k].empty()) continue;
     const std::string name = absl::StrCat("obj", k, "_", steps[k]);
     ASSIGN_OR_RETURN(c->steps[k], Sam2Stage(name, steps[k]));
     b.AddStage(c->steps[k]);
-    b.Connect(name, "low_mask", "composite", MaskInput(k));
+    if (c->composite) b.Connect(name, "low_mask", "composite", MaskInput(k));
   }
-  b.AddStage(c->composite);
-  ASSIGN_OR_RETURN(auto chain, b.Build());
-  c->chain = std::make_unique<ModelChain>(std::move(chain));
+  if (c->composite) {
+    b.AddStage(c->composite);
+    ASSIGN_OR_RETURN(auto chain, b.Build());
+    c->chain = std::make_unique<ModelChain>(std::move(chain));
+  } else {
+    // Unconnected stages: one single-stage chain each (a multi-stage chain
+    // without connections would try to auto-link them).
+    for (auto& s : c->steps) {
+      if (!s) continue;
+      ModelChain::Builder sb;
+      sb.WithEnvironment(env_).AddStage(s);
+      ASSIGN_OR_RETURN(auto chain, sb.Build());
+      c->solo.push_back(std::make_unique<ModelChain>(std::move(chain)));
+    }
+  }
 
   // Per-stage host-table inputs, written before each run.
   for (auto& s : c->steps) {
@@ -443,8 +680,132 @@ absl::Status Sam2Pipeline::Prompt(int object, int t,
   RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("sparse"),
                               PointsSparse(consts_, clicks, size_)));
   RETURN_IF_ERROR(BindOutputs(s, object, t));
-  RETURN_IF_ERROR(BindComposite(*c->composite, t, {object}));
-  RETURN_IF_ERROR(c->chain->Execute());
+  if (c->composite) {
+    RETURN_IF_ERROR(EnsureDepth(t));
+    RETURN_IF_ERROR(BindComposite(*c->composite, t, {object}));
+  }
+  RETURN_IF_ERROR(c->Execute());
+  times_.step_ms = Ms(t0);
+  return absl::OkStatus();
+}
+
+absl::Status Sam2Pipeline::BindMemPlan(
+    SignatureStage& s, int object, int t,
+    const std::function<std::string(int)>& mem_port,
+    const std::function<std::string(int)>& ptr_port,
+    std::vector<float>* slot_tpe, std::vector<float>* ptr_pos,
+    std::vector<float>* key_mask) {
+  ObjectState& o = objects_[object];
+  const MemPlan plan = PlanMemory(
+      consts_, o.cond_frame, t, nmm_, hw_,
+      [&](int f) { return o.mem.count(f) > 0; },
+      [&](int f) { return o.ptr.count(f) > 0; });
+  for (int i = 0; i < nmm_; ++i) {
+    RETURN_IF_ERROR(s.SetInputBuffer(
+        mem_port(i), i < static_cast<int>(plan.slot_frames.size())
+                         ? o.mem.at(plan.slot_frames[i])
+                         : zero_mem_));
+  }
+  for (int i = 0; i < kNumPtrFrames; ++i) {
+    RETURN_IF_ERROR(s.SetInputBuffer(
+        ptr_port(i), i < static_cast<int>(plan.ptr_frames.size())
+                         ? o.ptr.at(plan.ptr_frames[i])
+                         : zero_ptr_));
+  }
+  slot_tpe->insert(slot_tpe->end(), plan.slot_tpe.begin(), plan.slot_tpe.end());
+  ptr_pos->insert(ptr_pos->end(), plan.ptr_pos.begin(), plan.ptr_pos.end());
+  key_mask->insert(key_mask->end(), plan.key_mask.begin(), plan.key_mask.end());
+  return absl::OkStatus();
+}
+
+absl::StatusOr<Sam2Pipeline::Chain*> Sam2Pipeline::BatchChain(
+    const std::vector<int>& objs, int batch) {
+  const std::string key = absl::StrCat(
+      options_.composite ? CompositeSignature() : "-", "|b", batch, "_", nmm_,
+      "|", absl::StrJoin(objs, ","));
+  auto it = step_chains_.find(key);
+  if (it != step_chains_.end()) return it->second.get();
+
+  auto c = std::make_unique<Chain>();
+  ModelChain::Builder b;
+  b.WithEnvironment(env_);
+  const std::string sig = TrackBatchSignature(batch, nmm_);
+  c->steps.resize(1);
+  ASSIGN_OR_RETURN(c->steps[0], Sam2Stage(sig, sig));
+  b.AddStage(c->steps[0]);
+  if (options_.composite) {
+    ASSIGN_OR_RETURN(c->composite, FrameStage("composite", CompositeSignature()));
+    for (size_t i = 0; i < objs.size(); ++i) {
+      b.Connect(sig, absl::StrCat("low_mask", i), "composite", MaskInput(objs[i]));
+    }
+    b.AddStage(c->composite);
+  }
+  ASSIGN_OR_RETURN(auto chain, b.Build());
+  c->chain = std::make_unique<ModelChain>(std::move(chain));
+  for (const char* port : {"slot_tpe", "ptr_pos", "key_mask"}) {
+    ASSIGN_OR_RETURN(auto desc, c->steps[0]->GetInputDescriptor(port));
+    ASSIGN_OR_RETURN(auto buf, AllocateLike(env_, desc));
+    RETURN_IF_ERROR(c->steps[0]->SetInputBuffer(port, buf));
+  }
+  // Dummy slots: outputs go to scratch buffers (one set per slot index).
+  while (static_cast<int>(dummy_out_.size()) < batch) {
+    std::array<std::shared_ptr<LitertBuffer>, 5> d;
+    ASSIGN_OR_RETURN(d[0], AllocateLike(env_, mem_desc_));
+    ASSIGN_OR_RETURN(d[1], AllocateLike(env_, ptr_desc_));
+    ASSIGN_OR_RETURN(d[2], AllocateLike(env_, mask_desc_));
+    ASSIGN_OR_RETURN(d[3], AllocateLike(env_, score_desc_));
+    ASSIGN_OR_RETURN(d[4], AllocateLike(env_, score_desc_));
+    dummy_out_.push_back(std::move(d));
+  }
+  Chain* raw = c.get();
+  step_chains_[key] = std::move(c);
+  return raw;
+}
+
+absl::Status Sam2Pipeline::TrackBatched(int t, const std::vector<int>& objs,
+                                        int batch) {
+  const auto t0 = Clock::now();
+  ASSIGN_OR_RETURN(Chain * c, BatchChain(objs, batch));
+  SignatureStage& s = *c->steps[0];
+  RETURN_IF_ERROR(BindEncoded(s, t));
+  RETURN_IF_ERROR(s.SetInputBuffer("nomem", zero_));
+  std::vector<float> slot_tpe, ptr_pos, key_mask;
+  for (int i = 0; i < batch; ++i) {
+    auto mem_port = [i](int k) { return BatchMemInput(i, k); };
+    auto ptr_port = [i](int k) { return BatchPtrInput(i, k); };
+    if (i < static_cast<int>(objs.size())) {
+      RETURN_IF_ERROR(BindMemPlan(s, objs[i], t, mem_port, ptr_port, &slot_tpe,
+                                  &ptr_pos, &key_mask));
+      RETURN_IF_ERROR(BindOutputs(s, objs[i], t, absl::StrCat(i)));
+      continue;
+    }
+    // Dummy: zero memory, every key attended (finite, discarded).
+    for (int k = 0; k < nmm_; ++k) {
+      RETURN_IF_ERROR(s.SetInputBuffer(mem_port(k), zero_mem_));
+    }
+    for (int k = 0; k < kNumPtrFrames; ++k) {
+      RETURN_IF_ERROR(s.SetInputBuffer(ptr_port(k), zero_ptr_));
+    }
+    slot_tpe.resize(slot_tpe.size() + static_cast<size_t>(nmm_) * kMemCh, 0.f);
+    ptr_pos.resize(ptr_pos.size() + kNumPtrFrames * kPtrSplit * kMemCh, 0.f);
+    key_mask.resize(key_mask.size() + static_cast<size_t>(nmm_) * hw_ +
+                        kNumPtrFrames * kPtrSplit,
+                    0.f);
+    const auto& d = dummy_out_[i];
+    int j = 0;
+    for (const char* port : {"mem", "ptr", "low_mask", "object_score", "iou"}) {
+      RETURN_IF_ERROR(s.SetOutputBuffer(absl::StrCat(port, i), d[j++]));
+    }
+  }
+  RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("slot_tpe"), slot_tpe));
+  RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("ptr_pos"), ptr_pos));
+  RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("key_mask"), key_mask));
+  if (c->composite) {
+    RETURN_IF_ERROR(EnsureDepth(t));
+    RETURN_IF_ERROR(BindComposite(*c->composite, t, objs));
+  }
+  RETURN_IF_ERROR(c->Execute());
+  for (int k : objs) Evict(objects_[k], t);
   times_.step_ms = Ms(t0);
   return absl::OkStatus();
 }
@@ -461,51 +822,88 @@ std::vector<int> Sam2Pipeline::TrackedObjects(int t) const {
 
 absl::Status Sam2Pipeline::Track(int t) {
   const std::vector<int> objs = TrackedObjects(t);
-  if (objs.empty()) return Composite(t);
+  if (objs.empty()) {
+    return options_.composite ? Composite(t) : absl::OkStatus();
+  }
+  // Smallest batched signature that holds every object.
+  int batch = 0;
+  for (int b : options_.track_batches) {
+    if (b >= 2 && b >= static_cast<int>(objs.size()) && (batch == 0 || b < batch)) {
+      batch = b;
+    }
+  }
+  if (batch > 0 && objs.size() >= 2) return TrackBatched(t, objs, batch);
+
   const auto t0 = Clock::now();
   std::array<std::string, kMaxObjects> steps;
   for (int k : objs) steps[k] = TrackSignature(nmm_);
   ASSIGN_OR_RETURN(Chain * c, StepChain(steps));
 
   for (int k : objs) {
-    ObjectState& o = objects_[k];
     SignatureStage& s = *c->steps[k];
-    const MemPlan plan = PlanMemory(
-        consts_, o.cond_frame, t, nmm_, hw_,
-        [&](int f) { return o.mem.count(f) > 0; },
-        [&](int f) { return o.ptr.count(f) > 0; });
     RETURN_IF_ERROR(BindEncoded(s, t));
     RETURN_IF_ERROR(s.SetInputBuffer("nomem", zero_));
-    for (int i = 0; i < nmm_; ++i) {
-      RETURN_IF_ERROR(s.SetInputBuffer(
-          MemInput(i), i < static_cast<int>(plan.slot_frames.size())
-                           ? o.mem.at(plan.slot_frames[i])
-                           : zero_mem_));
-    }
-    for (int i = 0; i < kNumPtrFrames; ++i) {
-      RETURN_IF_ERROR(s.SetInputBuffer(
-          PtrInput(i), i < static_cast<int>(plan.ptr_frames.size())
-                           ? o.ptr.at(plan.ptr_frames[i])
-                           : zero_ptr_));
-    }
-    RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("slot_tpe"), plan.slot_tpe));
-    RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("ptr_pos"), plan.ptr_pos));
-    RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("key_mask"), plan.key_mask));
+    std::vector<float> slot_tpe, ptr_pos, key_mask;
+    RETURN_IF_ERROR(BindMemPlan(s, k, t, MemInput, PtrInput, &slot_tpe,
+                                &ptr_pos, &key_mask));
+    RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("slot_tpe"), slot_tpe));
+    RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("ptr_pos"), ptr_pos));
+    RETURN_IF_ERROR(WriteFloats(*s.GetInputBuffer("key_mask"), key_mask));
     RETURN_IF_ERROR(BindOutputs(s, k, t));
   }
-  RETURN_IF_ERROR(BindComposite(*c->composite, t, objs));
-  RETURN_IF_ERROR(c->chain->Execute());
+  if (c->composite) {
+    RETURN_IF_ERROR(EnsureDepth(t));
+    RETURN_IF_ERROR(BindComposite(*c->composite, t, objs));
+  }
+  RETURN_IF_ERROR(c->Execute());
   for (int k : objs) Evict(objects_[k], t);
   times_.step_ms = Ms(t0);
   return absl::OkStatus();
 }
 
 absl::Status Sam2Pipeline::Composite(int t) {
-  if (!display_.chain) return absl::FailedPreconditionError("SetGeometry first");
+  if (!frame_model_) return absl::FailedPreconditionError("SetGeometry first");
   const auto t0 = Clock::now();
-  RETURN_IF_ERROR(BindComposite(*display_.composite, t, {}));
-  RETURN_IF_ERROR(display_.chain->Execute());
+  RETURN_IF_ERROR(EnsureDepth(t));
+  ASSIGN_OR_RETURN(Chain * d, DisplayChain(CompositeSignature()));
+  RETURN_IF_ERROR(BindComposite(*d->composite, t, {}));
+  RETURN_IF_ERROR(d->chain->Execute());
   times_.composite_ms = Ms(t0);
+  return absl::OkStatus();
+}
+
+absl::Status Sam2Pipeline::Pack(int t) {
+  if (!pack_chain_) return absl::FailedPreconditionError("SetGeometry first");
+  for (int k = 0; k < kMaxObjects; ++k) {
+    const FrameResult* r = Result(k, t);
+    RETURN_IF_ERROR(pack_->SetInputBuffer(MaskInput(k), r ? r->low_mask : empty_mask_));
+    RETURN_IF_ERROR(pack_->SetInputBuffer(absl::StrCat("score_", k),
+                                          r ? r->object_score : absent_score_));
+    RETURN_IF_ERROR(pack_->SetInputBuffer(absl::StrCat("iou_", k),
+                                          r ? r->iou : absent_iou_));
+  }
+  if (depth_size_ > 0) {
+    // Newest depth at or before t (depth may run every few frames).
+    packed_depth_frame_ = -1;
+    std::shared_ptr<LitertBuffer> d = zero_depth_;
+    for (const auto& [f, b] : depth_) {
+      if (f <= t && f > packed_depth_frame_) {
+        packed_depth_frame_ = f;
+        d = b;
+      }
+    }
+    RETURN_IF_ERROR(pack_->SetInputBuffer("depth", d));
+  }
+  if (options_.pack_cam) {
+    // pixels_ holds the newest preprocessed frame (t); cam_prev the last Pack's thumbnail.
+    RETURN_IF_ERROR(pack_->SetInputBuffer("pixels", pixels_));
+    RETURN_IF_ERROR(pack_->SetInputBuffer("cam_prev", cam_thumb_[cam_idx_ ^ 1]));
+    RETURN_IF_ERROR(pack_->SetOutputBuffer("cam_thumb", cam_thumb_[cam_idx_]));
+  }
+  // Bound per run: a chain's Build gives terminal outputs buffers of its own.
+  RETURN_IF_ERROR(pack_->SetOutputBuffer("packed", packed_));
+  RETURN_IF_ERROR(pack_chain_->Execute());
+  if (options_.pack_cam) cam_idx_ ^= 1;
   return absl::OkStatus();
 }
 

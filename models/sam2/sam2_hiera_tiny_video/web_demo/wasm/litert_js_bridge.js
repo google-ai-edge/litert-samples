@@ -29,10 +29,25 @@ addToLibrary({
   $lrt: {
     models: new Map(),
     buffers: new Map(),
+    ownedTensors: new Map(),  // bufId -> core.Tensor (zero-copy owned output)
     tensors: new Map(),  // bufId -> Map(shapeKey -> core.Tensor)
     next: 1,
     staging: new Map(),  // size -> MAP_READ buffer
     prof: {mode: null, records: []},  // see lrtjs_run
+    releaseBacking(id) {
+      const byShape = lrt.tensors.get(id);
+      if (byShape) {
+        for (const t of byShape.values()) t.delete();
+        lrt.tensors.delete(id);
+      }
+      const owned = lrt.ownedTensors.get(id);
+      if (owned) {
+        owned.delete();
+        lrt.ownedTensors.delete(id);
+      } else {
+        lrt.buffers.get(id)?.destroy();
+      }
+    },
     ctx() {
       const l = Module['litert'];
       if (!l || !l.core) throw new Error('litert-js: Module.litert = {core} not set');
@@ -86,6 +101,7 @@ addToLibrary({
     const outNames = UTF8ToString(outNamesPtr).split(',');
     const inputs = {};
     let out = null;
+    const claimed = new Set();
     // Profiling (Module.lrt.prof.mode, set by the page): 'cpu' records how
     // long run() takes to return; 'gpu' also waits for the GPU after each
     // signature (serializes the queue, so only use it to split the time).
@@ -93,10 +109,12 @@ addToLibrary({
     const p0 = prof.mode ? performance.now() : 0;
     try {
       const details = entry.details[key];
+      const inputIds = new Set();
       for (let i = 0; i < nIn; i++) {
         const name = inNames[i];
         const d = details[name];
         const bufId = HEAP32[(inIdsPtr >> 2) + i];
+        inputIds.add(bufId);
         let byShape = lrt.tensors.get(bufId);
         if (!byShape) {
           byShape = new Map();
@@ -111,15 +129,44 @@ addToLibrary({
       }
       out = await entry.model.run(key, inputs);
       const p1 = prof.mode ? performance.now() : 0;
-      // Results land in the chain's own buffers (the output tensors LiteRT.js
-      // allocates are released right after): one GPU copy per output.
-      const enc = device.createCommandEncoder();
+      // Zero-copy output ownership transfer: rebind each chain output bufId
+      // directly to the GPUBuffer inside LiteRT.js's output core.Tensor and
+      // release the previous backing buffer. Falls back to copyBufferToBuffer
+      // only if an output aliases an input buffer or cannot be transferred.
+      let enc = null;
+      let copied = 0;
       for (let i = 0; i < nOut; i++) {
-        const dst = lrt.buffers.get(HEAP32[(outIdsPtr >> 2) + i]);
+        const outName = outNames[i];
+        const outId = HEAP32[(outIdsPtr >> 2) + i];
         const bytes = HEAP32[(outBytesPtr >> 2) + i];
-        enc.copyBufferToBuffer(out[outNames[i]].toGpuBuffer(), 0, dst, 0, bytes);
+        const outTensor = out[outName];
+        const gpuBuf = outTensor?.toGpuBuffer?.();
+        const canTransfer = gpuBuf && !inputIds.has(outId) &&
+            gpuBuf.size >= bytes &&
+            (gpuBuf.usage & GPUBufferUsage.STORAGE) !== 0 &&
+            (gpuBuf.usage & GPUBufferUsage.COPY_SRC) !== 0;
+        if (canTransfer) {
+          lrt.releaseBacking(outId);
+          lrt.buffers.set(outId, gpuBuf);
+          lrt.ownedTensors.set(outId, outTensor);
+          claimed.add(outName);
+        } else {
+          if (!enc) enc = device.createCommandEncoder();
+          let dst = lrt.buffers.get(outId);
+          const aligned = Math.max(4, Math.ceil(bytes / 4) * 4);
+          if (!dst || (dst.usage & GPUBufferUsage.COPY_DST) === 0 || dst.size < aligned) {
+            lrt.releaseBacking(outId);
+            dst = device.createBuffer({
+              size: aligned,
+              usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+            });
+            lrt.buffers.set(outId, dst);
+          }
+          enc.copyBufferToBuffer(gpuBuf, 0, dst, 0, bytes);
+          copied++;
+        }
       }
-      device.queue.submit([enc.finish()]);
+      if (enc) device.queue.submit([enc.finish()]);
       if (prof.mode) {
         const p2 = performance.now();
         let gpu = NaN;
@@ -127,14 +174,18 @@ addToLibrary({
           await device.queue.onSubmittedWorkDone();
           gpu = performance.now() - p0;
         }
-        prof.records.push({key, run: p1 - p0, copy: p2 - p1, gpu});
+        prof.records.push({key, run: p1 - p0, copy: p2 - p1, copied, gpu});
       }
       return 1;
     } catch (e) {
       console.error(`litert-js run ${key}:`, e);
       return 0;
     } finally {
-      if (out) for (const t of Object.values(out)) t.delete();
+      if (out) {
+        for (const [name, t] of Object.entries(out)) {
+          if (!claimed.has(name)) t.delete();
+        }
+      }
     }
   },
 
@@ -152,19 +203,24 @@ addToLibrary({
 
   lrtjs_destroy_buffer__deps: ['$lrt'],
   lrtjs_destroy_buffer: function(id) {
-    const byShape = lrt.tensors.get(id);
-    if (byShape) {
-      for (const t of byShape.values()) t.delete();
-      lrt.tensors.delete(id);
-    }
-    lrt.buffers.get(id)?.destroy();
+    lrt.releaseBacking(id);
     lrt.buffers.delete(id);
   },
 
   lrtjs_write__deps: ['$lrt'],
   lrtjs_write: function(id, src, bytes) {
     const {device} = lrt.ctx();
-    device.queue.writeBuffer(lrt.buffers.get(id), 0, HEAPU8.buffer, src, Math.ceil(bytes / 4) * 4);
+    const aligned = Math.ceil(bytes / 4) * 4;
+    let buf = lrt.buffers.get(id);
+    if (!buf || (buf.usage & GPUBufferUsage.COPY_DST) === 0 || buf.size < aligned) {
+      lrt.releaseBacking(id);
+      buf = device.createBuffer({
+        size: Math.max(4, aligned),
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+      });
+      lrt.buffers.set(id, buf);
+    }
+    device.queue.writeBuffer(buf, 0, HEAPU8.buffer, src, aligned);
   },
 
   lrtjs_read__deps: ['$lrt'],

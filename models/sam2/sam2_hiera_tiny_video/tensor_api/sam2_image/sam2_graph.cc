@@ -98,6 +98,32 @@ std::vector<uint8_t> RuntimeBmmAttributes(bool is_src) {
   return fbb.GetBuffer();
 }
 
+std::vector<uint8_t> PadConvAttributes(int sh, int sw, int ph, int pw) {
+  flexbuffers::Builder fbb;
+  fbb.Map([&] {
+    fbb.Int("stride_h", sh);
+    fbb.Int("stride_w", sw);
+    fbb.Int("pad_h", ph);
+    fbb.Int("pad_w", pw);
+  });
+  fbb.Finish();
+  return fbb.GetBuffer();
+}
+
+std::vector<uint8_t> Mha4dAttributes(int heads, int n_w, int q_ws, int k_ws,
+                                     float scale) {
+  flexbuffers::Builder fbb;
+  fbb.Map([&] {
+    fbb.Int("heads", heads);
+    fbb.Int("n_w", n_w);
+    fbb.Int("q_ws", q_ws);
+    fbb.Int("k_ws", k_ws);
+    fbb.Float("scale", scale);
+  });
+  fbb.Finish();
+  return fbb.GetBuffer();
+}
+
 // The runtime_bmm contract (parser: transpose_right=true): LHS [B,H,M,K] x
 // RHS [B,H,N,K] -> [B,H,M,N]; the batch dim merges into H on the delegate
 // when B > 1 (window attention). Decompositions are plain BatchMatMuls that
@@ -422,13 +448,13 @@ TfTensor MultiScaleBlock(BuildContext& ctx, const Sam2Config::BlockSpec& spec,
         Transpose(Reshape(o, {spec.heads, batch, nq, hd}), {1, 2, 0, 3}),
         {n_h, n_w * ws2, ws2, dim_out});
   } else {
-    TfTensor q;
-    TfTensor k;
-    TfTensor v;
     if (win > 0 && h % win != 0) {
       TfTensor qkv = FullyConnected(xn, qkv_weight);
+      batch = n_h * n_w;
+      n = win * win;
+      nq = ws2 * ws2;
       if (spec.q_stride > 0) {
-        q = Slice(qkv, {0, 0, 0, 0}, {1, h, h, dim_out});
+        TfTensor q = Slice(qkv, {0, 0, 0, 0}, {1, h, h, dim_out});
         q = MaxPool2D(q, spec.q_stride, spec.q_stride, spec.q_stride,
                       spec.q_stride, kPaddingValid);
         q = WindowPartition(q, grid_out, grid_out, dim_out, ws2, &n_h, &n_w);
@@ -438,41 +464,115 @@ TfTensor MultiScaleBlock(BuildContext& ctx, const Sam2Config::BlockSpec& spec,
         kv = Add(kv, bias_part(dim_out, 2 * dim_out, ".kv"));
         std::vector<int> kv_slice = kv.GetShape();
         kv_slice.back() = dim_out;
-        k = Slice(kv, {0, 0, 0, 0}, kv_slice);
-        v = Slice(kv, {0, 0, 0, dim_out}, kv_slice);
+        TfTensor k = Slice(kv, {0, 0, 0, 0}, kv_slice);
+        TfTensor v = Slice(kv, {0, 0, 0, dim_out}, kv_slice);
+        batch = n_h * n_w;
+        if (ctx.config.use_sdpa_composite) {
+          StableHLOCompositeOptions opts{
+              .name = "sam2.mha_4d",
+              .composite_attributes =
+                  Mha4dAttributes(spec.heads, n_w, ws2, win, /*scale=*/1.0f)};
+          attn = StableHLOComposite(
+              opts,
+              [&ctx, batch, nq, n, heads = spec.heads,
+               out_shape = q.GetShape()](TfTensor dq, TfTensor dk, TfTensor dv) {
+                return Mha(ctx, dq, dk, dv, batch, nq, n, heads, out_shape,
+                           /*scale=*/1.0f);
+              },
+              q, k, v);
+        } else {
+          attn = Mha(ctx, q, k, v, batch, nq, n, spec.heads, q.GetShape(),
+                     /*scale=*/1.0f);
+        }
       } else {
         qkv = WindowPartition(qkv, h, h, 3 * dim_out, win, &n_h, &n_w);
         qkv = Add(qkv, qkv_bias);
+        batch = n_h * n_w;
         std::vector<int> slice_shape = qkv.GetShape();
         slice_shape.back() = dim_out;
-        q = Slice(qkv, {0, 0, 0, 0}, slice_shape);
-        k = Slice(qkv, {0, 0, 0, dim_out}, slice_shape);
-        v = Slice(qkv, {0, 0, 0, 2 * dim_out}, slice_shape);
+        if (ctx.config.use_sdpa_composite) {
+          StableHLOCompositeOptions opts{
+              .name = "sam2.mha_4d_qkv",
+              .composite_attributes =
+                  Mha4dAttributes(spec.heads, n_w, win, win, /*scale=*/1.0f)};
+          attn = StableHLOComposite(
+              opts,
+              [&ctx, batch, nq, n, dim_out, heads = spec.heads,
+               slice_shape](TfTensor dqkv) {
+                TfTensor dq = Slice(dqkv, {0, 0, 0, 0}, slice_shape);
+                TfTensor dk = Slice(dqkv, {0, 0, 0, dim_out}, slice_shape);
+                TfTensor dv = Slice(dqkv, {0, 0, 0, 2 * dim_out}, slice_shape);
+                return Mha(ctx, dq, dk, dv, batch, nq, n, heads, slice_shape,
+                           /*scale=*/1.0f);
+              },
+              qkv);
+        } else {
+          TfTensor q = Slice(qkv, {0, 0, 0, 0}, slice_shape);
+          TfTensor k = Slice(qkv, {0, 0, 0, dim_out}, slice_shape);
+          TfTensor v = Slice(qkv, {0, 0, 0, 2 * dim_out}, slice_shape);
+          attn = Mha(ctx, q, k, v, batch, nq, n, spec.heads, slice_shape,
+                     /*scale=*/1.0f);
+        }
       }
-      batch = n_h * n_w;
-      n = win * win;
-      nq = ws2 * ws2;
     } else {
       TfTensor tokens = xn;
+      int eff_nw = 1;
+      int eff_ws = h;
       if (win > 0) {
         tokens = WindowPartition(tokens, h, h, dim, win, &n_h, &n_w);
         batch = n_h * n_w;
         n = win * win;
         nq = ws2 * ws2;
+        eff_nw = n_w;
+        eff_ws = win;
       }
       TfTensor qkv = FullyConnected(tokens, qkv_weight, qkv_bias);
       std::vector<int> slice_shape = tokens.GetShape();
       slice_shape.back() = dim_out;
-      q = Slice(qkv, {0, 0, 0, 0}, slice_shape);
-      k = Slice(qkv, {0, 0, 0, dim_out}, slice_shape);
-      v = Slice(qkv, {0, 0, 0, 2 * dim_out}, slice_shape);
-      if (spec.q_stride > 0) {
-        q = MaxPool2D(q, spec.q_stride, spec.q_stride, spec.q_stride,
-                      spec.q_stride, kPaddingValid);
+      if (spec.q_stride == 0 && ctx.config.use_sdpa_composite) {
+        StableHLOCompositeOptions opts{
+            .name = "sam2.mha_4d_qkv",
+            .composite_attributes = Mha4dAttributes(
+                spec.heads, eff_nw, eff_ws, eff_ws, /*scale=*/1.0f)};
+        attn = StableHLOComposite(
+            opts,
+            [&ctx, batch, nq, n, dim_out, heads = spec.heads,
+             slice_shape](TfTensor dqkv) {
+              TfTensor dq = Slice(dqkv, {0, 0, 0, 0}, slice_shape);
+              TfTensor dk = Slice(dqkv, {0, 0, 0, dim_out}, slice_shape);
+              TfTensor dv = Slice(dqkv, {0, 0, 0, 2 * dim_out}, slice_shape);
+              return Mha(ctx, dq, dk, dv, batch, nq, n, heads, slice_shape,
+                         /*scale=*/1.0f);
+            },
+            qkv);
+      } else {
+        TfTensor q = Slice(qkv, {0, 0, 0, 0}, slice_shape);
+        TfTensor k = Slice(qkv, {0, 0, 0, dim_out}, slice_shape);
+        TfTensor v = Slice(qkv, {0, 0, 0, 2 * dim_out}, slice_shape);
+        if (spec.q_stride > 0) {
+          q = MaxPool2D(q, spec.q_stride, spec.q_stride, spec.q_stride,
+                        spec.q_stride, kPaddingValid);
+        }
+        if (ctx.config.use_sdpa_composite) {
+          StableHLOCompositeOptions opts{
+              .name = "sam2.mha_4d",
+              .composite_attributes = Mha4dAttributes(
+                  spec.heads, eff_nw, (spec.q_stride > 0 ? ws2 : eff_ws),
+                  eff_ws, /*scale=*/1.0f)};
+          attn = StableHLOComposite(
+              opts,
+              [&ctx, batch, nq, n, heads = spec.heads,
+               out_shape = q.GetShape()](TfTensor dq, TfTensor dk, TfTensor dv) {
+                return Mha(ctx, dq, dk, dv, batch, nq, n, heads, out_shape,
+                           /*scale=*/1.0f);
+              },
+              q, k, v);
+        } else {
+          attn = Mha(ctx, q, k, v, batch, nq, n, spec.heads, q.GetShape(),
+                     /*scale=*/1.0f);
+        }
       }
     }
-    attn = Mha(ctx, q, k, v, batch, nq, n, spec.heads, q.GetShape(),
-               /*scale=*/1.0f);
   }
   if (win > 0) {
     attn = WindowUnpartition(attn, n_h, n_w, ws2, grid_out, grid_out, dim_out);
@@ -769,10 +869,25 @@ EncoderOutputs BuildEncoder(const Sam2Config& config,
 
   // Patch embed: explicit 3px pad + VALID 7x7/s4 (torch padding semantics —
   // TFLite SAME would pad 1+2 at stride 4 and shift the sampling grid).
-  TfTensor x = PadHW(inputs.pixels, 3, 3, 3, 3);
-  x = Conv2D(x, W(weights, "trunk.patch_embed.proj.weight"),
-             W(weights, "trunk.patch_embed.proj.bias"), /*stride_h=*/4,
-             /*stride_w=*/4, kPaddingValid);
+  TfTensor x;
+  if (config.use_sdpa_composite) {
+    StableHLOCompositeOptions opts{
+        .name = "sam2.pad_conv2d",
+        .composite_attributes = PadConvAttributes(4, 4, 3, 3)};
+    x = StableHLOComposite(
+        opts,
+        [](TfTensor dx, TfTensor dw, TfTensor db) {
+          return Conv2D(PadHW(dx, 3, 3, 3, 3), dw, db, /*stride_h=*/4,
+                        /*stride_w=*/4, kPaddingValid);
+        },
+        inputs.pixels, W(weights, "trunk.patch_embed.proj.weight"),
+        W(weights, "trunk.patch_embed.proj.bias"));
+  } else {
+    x = PadHW(inputs.pixels, 3, 3, 3, 3);
+    x = Conv2D(x, W(weights, "trunk.patch_embed.proj.weight"),
+               W(weights, "trunk.patch_embed.proj.bias"), /*stride_h=*/4,
+               /*stride_w=*/4, kPaddingValid);
+  }
   x = Add(x, W(weights, "trunk.pos_embed_full"));
 
   auto blocks = config.Blocks();
@@ -786,6 +901,14 @@ EncoderOutputs BuildEncoder(const Sam2Config& config,
     }
   }
 
+  EncoderOutputs outputs = BuildFpnNeck(config, stage_outputs, weights);
+  outputs.rbmm_params = std::move(ctx.rbmm_params);
+  return outputs;
+}
+
+EncoderOutputs BuildFpnNeck(const Sam2Config& config,
+                            const std::vector<TfTensor>& stage_outputs,
+                            const WeightMap& weights) {
   // FPN neck: convs.0 pairs with the deepest stage. Only the second-deepest
   // level receives a top-down add (fpn_top_down_levels = {2,3}; the deepest
   // is its own start). scalp=1 drops the deepest output.
@@ -793,13 +916,23 @@ EncoderOutputs BuildEncoder(const Sam2Config& config,
   std::vector<TfTensor> laterals(n_levels);
   for (int i = 0; i < n_levels; ++i) {
     // stage_outputs is shallow->deep; convs index is deep->shallow.
-    laterals[i] =
-        Conv2D(stage_outputs[i],
-               W(weights, absl::StrCat("neck.convs.", n_levels - 1 - i,
-                                       ".weight")),
-               W(weights, absl::StrCat("neck.convs.", n_levels - 1 - i,
-                                       ".bias")),
-               1, 1, kPaddingValid);
+    const TfTensor& w =
+        W(weights, absl::StrCat("neck.convs.", n_levels - 1 - i, ".weight"));
+    const TfTensor& b =
+        W(weights, absl::StrCat("neck.convs.", n_levels - 1 - i, ".bias"));
+    const int in_ch = w.GetShape()[3];
+    if (config.use_sdpa_composite && in_ch % 32 != 0) {
+      // Narrow inputs (EdgeTAM's 48-channel stride-4 stage) miss the Direct
+      // ML Drift tiled 1x1-conv path; the same 1x1 conv as a FullyConnected
+      // lowers everywhere.
+      laterals[i] = FullyConnected(
+          stage_outputs[i],
+          ConstFloats(HostFloats(w), {w.GetShape()[0], in_ch},
+                      absl::StrCat("neck.convs.", n_levels - 1 - i, ".fc")),
+          b);
+    } else {
+      laterals[i] = Conv2D(stage_outputs[i], w, b, 1, 1, kPaddingValid);
+    }
   }
   int eg = config.embed_grid();
   TfTensor size_const({.type = Type::kI32,
@@ -828,7 +961,6 @@ EncoderOutputs BuildEncoder(const Sam2Config& config,
       Conv2D(laterals[0], W(weights, "sam_mask_decoder.conv_s0.weight"),
              W(weights, "sam_mask_decoder.conv_s0.bias"), 1, 1, kPaddingValid);
   outputs.feat_s0.SetName("feat_s0");
-  outputs.rbmm_params = std::move(ctx.rbmm_params);
   return outputs;
 }
 

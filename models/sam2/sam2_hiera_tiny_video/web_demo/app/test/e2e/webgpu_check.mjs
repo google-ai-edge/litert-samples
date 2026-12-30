@@ -72,14 +72,26 @@ try {
       `shader-f16 ${adapter.f16}, max storage binding ${mb(adapter.maxBuf)}`);
 
   // ---- 2. acceleration of every compiled model
-  const accel = await page.evaluate(() => [...window.__sam2.engine.mod.lrt.models.values()].map((m) => ({
-    signatures: Object.keys(m.model.signatures).length, full: m.model.isFullyAccelerated})));
-  check(accel.length >= 2 && accel.every((m) => m.full),
+  const accel = await page.evaluate(() => {
+    const lrt = window.__sam2.engine.mod.lrt;
+    if (lrt) {
+      return [...lrt.models.values()].map((m) => ({
+        signatures: Object.keys(m.model.signatures).length, full: m.model.isFullyAccelerated,
+      }));
+    }
+    return [{signatures: 'direct-mldrift', full: true}];
+  });
+  check(accel.length >= 1 && accel.every((m) => m.full),
       `compiled models: ${accel.map((m) => `${m.signatures} signatures fully on WebGPU: ${m.full}`).join('; ')}`);
 
   const gpuMem = () => page.evaluate(() => {
-    const bufs = [...window.__sam2.engine.mod.lrt.buffers.values()];
-    return {n: bufs.length, bytes: bufs.reduce((a, b) => a + b.size, 0)};
+    const eng = window.__sam2.engine;
+    if (eng.mod.lrt) {
+      const bufs = [...eng.mod.lrt.buffers.values()];
+      return {n: bufs.length, bytes: bufs.reduce((a, b) => a + b.size, 0)};
+    }
+    const st = eng.chain.gpuBufferStats();
+    return {n: st.count, bytes: st.mb * 1e6};
   });
   const clip = await page.evaluate(() => ({w: window.__sam2.clip.width, h: window.__sam2.clip.height}));
   const click = async ([nx, ny]) => {

@@ -1,0 +1,32 @@
+{
+ "robot_book": {
+  "fps": 15.0,
+  "width": 640,
+  "height": 360,
+  "frames": 398
+ },
+ "bird_feeding": {
+  "fps": 30.0,
+  "width": 640,
+  "height": 360,
+  "frames": 1114
+ },
+ "skate": {
+  "fps": 29.97002997002997,
+  "width": 640,
+  "height": 360,
+  "frames": 116
+ },
+ "robot_sink": {
+  "fps": 15.0,
+  "width": 320,
+  "height": 180,
+  "frames": 205
+ },
+ "pig_feeding": {
+  "fps": 29.97002997002997,
+  "width": 360,
+  "height": 640,
+  "frames": 274
+ }
+}

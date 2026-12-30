@@ -31,11 +31,47 @@ cc_library(
         "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph",
         "@com_google_absl//absl/log:absl_check",
         "@com_google_absl//absl/strings",
+        "@flatbuffers",
         "@litert_archive//tensor",
         "@litert_archive//tensor:arithmetic",
         "@litert_archive//tensor:buffer",
         "@litert_archive//tensor:datatypes",
         "@litert_archive//tensor/backends/tflite:arithmetic_tflite",
+    ],
+)
+
+cc_library(
+    name = "sam2v_graph_mldrift",
+    srcs = ["sam2v_graph.cc"],
+    hdrs = ["sam2v_graph.h"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    deps = [
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_config",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph_mldrift",
+        "@com_google_absl//absl/log:absl_check",
+        "@com_google_absl//absl/strings",
+        "@flatbuffers",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:arithmetic",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/ml_drift:arithmetic_ml_drift",
+        "@litert_archive//tensor/backends/tflite:arithmetic_tflite",
+    ],
+)
+
+cc_library(
+    name = "sam2v_weights_mldrift",
+    srcs = ["sam2v_weights.cc"],
+    hdrs = ["sam2v_weights.h"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    deps = [
+        ":sam2v_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_weights_mldrift",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor/examples/gemma3:safetensor_loader",
     ],
 )
 
@@ -49,6 +85,7 @@ cc_library(
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/strings",
         "@litert_archive//tensor",
+        "@litert_archive//tensor/examples/gemma3:safetensor_loader",
     ],
 )
 

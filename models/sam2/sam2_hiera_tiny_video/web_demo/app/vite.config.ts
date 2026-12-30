@@ -23,6 +23,7 @@ export default defineConfig({
     fs: {allow: [resolve(__dirname, '..'), process.env.ARTIFACTS ?? resolve(__dirname, '../../artifacts')]},
   },
   optimizeDeps: {exclude: ['@litertjs/core']},
-  build: {target: 'es2022'},
+  // Two pages: the segmentation demo and the live analysis page.
+  build: {target: 'es2022', rollupOptions: {input: {main: resolve(__dirname, 'index.html'), live: resolve(__dirname, 'live.html')}}},
   test: {include: ['test/**/*.test.ts']},
 });

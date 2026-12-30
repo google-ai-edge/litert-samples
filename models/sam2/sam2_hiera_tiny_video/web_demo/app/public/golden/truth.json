@@ -1,0 +1,116 @@
+{
+  "_note": "Approximate ground truth for the Decision API signals, written by Claude (Opus 5.5) from frame strips (0.5 s steps) and, for the robot, DROID's recorded gripper action. Each entry is a time window [t0, t1] in seconds in which the signal should fire. PLEASE VERIFY / ADJUST.",
+  "bird_feeding": [
+    {
+      "signal": "BIRD_LANDED",
+      "t": [
+        3.3,
+        4.5
+      ],
+      "why": "bird touches down on the fingers"
+    },
+    {
+      "signal": "BIRD_FEEDING",
+      "t": [
+        15.8,
+        17.8
+      ],
+      "why": "bird pecks at the seeds"
+    },
+    {
+      "signal": "BIRD_LEFT",
+      "t": [
+        20.5,
+        21.3
+      ],
+      "why": "take-off"
+    }
+  ],
+  "robot_book": [
+    {
+      "signal": "GRASP",
+      "t": [
+        6.5,
+        8.5
+      ],
+      "why": "DROID gripper command closes at 6.67 s (book occluded by the gripper)"
+    },
+    {
+      "signal": "CARRY",
+      "t": [
+        8.0,
+        12.0
+      ],
+      "why": "book lifted off the table"
+    },
+    {
+      "signal": "PLACED",
+      "t": [
+        18.0,
+        22.0
+      ],
+      "why": "book set down on the tissue box"
+    },
+    {
+      "signal": "TASK_COMPLETE",
+      "t": [
+        22.8,
+        24.0
+      ],
+      "why": "DROID gripper command opens at 22.87 s"
+    }
+  ],
+  "skate": [],
+  "robot_sink": [
+    {
+      "signal": "GRASP",
+      "t": [
+        4.8,
+        6.2
+      ],
+      "why": "DROID gripper command closes at 5.13 s"
+    },
+    {
+      "signal": "CARRY",
+      "t": [
+        5.5,
+        9.0
+      ],
+      "why": "bag lifted and carried over the sink"
+    },
+    {
+      "signal": "IN_SINK",
+      "t": [
+        9.5,
+        11.8
+      ],
+      "why": "bag lowered into the sink basin"
+    },
+    {
+      "signal": "TASK_COMPLETE",
+      "t": [
+        10.3,
+        12.2
+      ],
+      "why": "DROID gripper command opens at 10.4 s"
+    }
+  ],
+  "pig_feeding": [
+    {
+      "signal": "HAND_FEEDING",
+      "t": [
+        0.0,
+        1.2
+      ],
+      "why": "snout on the hand from the first frame"
+    },
+    {
+      "signal": "HAND_FEEDING",
+      "t": [
+        5.5,
+        6.8
+      ],
+      "why": "second feeding bout after the pig lifts its head (~5 s)"
+    }
+  ]
+}

@@ -46,6 +46,46 @@ cc_library(
 )
 
 cc_library(
+    name = "sam2_graph_mldrift",
+    srcs = ["sam2_graph.cc"],
+    hdrs = ["sam2_graph.h"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    deps = [
+        ":sam2_config",
+        "//models/sam2/sam2_hiera_tiny_video/web_demo/cc:ml_drift_extra_ops",
+        "@com_google_absl//absl/container:flat_hash_map",
+        "@com_google_absl//absl/log:absl_check",
+        "@com_google_absl//absl/strings",
+        "@flatbuffers",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:arithmetic",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/ml_drift:arithmetic_ml_drift",
+        "@litert_archive//tensor/backends/tflite:arithmetic_tflite",
+    ],
+)
+
+cc_library(
+    name = "sam2_weights_mldrift",
+    srcs = ["sam2_weights.cc"],
+    hdrs = ["sam2_weights.h"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    deps = [
+        ":sam2_config",
+        ":sam2_graph_mldrift",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/examples/gemma3:safetensor_loader",
+        "@litert_archive//tensor/examples/utils:safetensors",
+    ],
+)
+
+cc_library(
     name = "sam2_weights",
     srcs = ["sam2_weights.cc"],
     hdrs = ["sam2_weights.h"],
@@ -59,7 +99,7 @@ cc_library(
         "@litert_archive//tensor:buffer",
         "@litert_archive//tensor:datatypes",
         "@litert_archive//tensor/examples/gemma3:safetensor_loader",
-        "@litert_archive//tensor/examples/gemma3:safetensors",
+        "@litert_archive//tensor/examples/utils:safetensors",
     ],
 )
 

@@ -29,12 +29,19 @@
 namespace sam2_chain {
 namespace {
 
-// Same preference as ModelChain's CompiledModelStage: shareable device
-// memory first, then host memory, else whatever the accelerator lists first.
+// Prefer device-resident / zero-copy shareable GPU buffers ahead of host memory
+// so native Metal, WebGPU, OpenCL, and Vulkan stages keep intermediates on the
+// accelerator instead of bouncing through host memory on every boundary.
 litert::TensorBufferType Preferred(
     const std::vector<litert::TensorBufferType>& types) {
   for (auto want : {litert::TensorBufferType::kAhwb,
+                    litert::TensorBufferType::kMetalBuffer,
+                    litert::TensorBufferType::kMetalBufferPacked,
+                    litert::TensorBufferType::kWebGpuBuffer,
+                    litert::TensorBufferType::kWebGpuBufferPacked,
                     litert::TensorBufferType::kOpenClBuffer,
+                    litert::TensorBufferType::kOpenClBufferPacked,
+                    litert::TensorBufferType::kVulkanBuffer,
                     litert::TensorBufferType::kHostMemory}) {
     for (auto t : types) {
       if (t == want) return t;

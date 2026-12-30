@@ -22,6 +22,7 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load(
     "@litert_archive//litert/build_common:special_rule.bzl",
     "litert_gpu_accelerator_prebuilts",
@@ -34,6 +35,7 @@ cc_library(
     srcs = ["chain_graphs.cc"],
     hdrs = ["chain_graphs.h"],
     deps = [
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/edgetam_video:edgetam_graph",
         "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_config",
         "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph",
         "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_graph",
@@ -49,6 +51,38 @@ cc_library(
 )
 
 cc_library(
+    name = "da2_graph",
+    srcs = ["da2_graph.cc"],
+    hdrs = ["da2_graph.h"],
+    deps = [
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph",
+        "@com_google_absl//absl/log:absl_check",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@flatbuffers",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:arithmetic",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/tflite:arithmetic_tflite",
+        "@litert_archive//tensor/backends/tflite:tflite_flatbuffer_conversion",
+    ],
+)
+
+cc_binary(
+    name = "da2_main",
+    srcs = ["da2_main.cc"],
+    deps = [
+        ":da2_graph",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_weights",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/flags:parse",
+        "@com_google_absl//absl/status",
+        "@litert_archive//tensor/backends/tflite:tflite_flatbuffer_conversion",
+    ],
+)
+
+cc_library(
     name = "host_plan",
     srcs = ["host_plan.cc"],
     hdrs = ["host_plan.h"],
@@ -57,7 +91,7 @@ cc_library(
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
         "@litert_archive//tensor/examples/gemma3:safetensor_loader",
-        "@litert_archive//tensor/examples/gemma3:safetensors",
+        "@litert_archive//tensor/examples/utils:safetensors",
     ],
 )
 
@@ -135,6 +169,214 @@ cc_test(
         ":host_plan",
         "@com_google_googletest//:gtest",
         "@litert_archive//tensor/examples/gemma3:safetensor_loader",
-        "@litert_archive//tensor/examples/gemma3:safetensors",
+        "@litert_archive//tensor/examples/utils:safetensors",
+    ],
+)
+
+cc_test(
+    name = "chain_graphs_test",
+    srcs = ["chain_graphs_test.cc"],
+    deps = [
+        ":chain_graphs",
+        ":da2_graph",
+        ":host_plan",
+        ":sam2_pipeline",
+        ":signature_stage",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_config",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_graph",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_weights",
+        "@com_google_absl//absl/strings",
+        "@com_google_googletest//:gtest",
+        "@litert_archive//litert/cc:litert_compiled_model",
+        "@litert_archive//litert/cc:litert_environment",
+        "@litert_archive//litert/cc:litert_options",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/tflite:tflite_flatbuffer_conversion",
+        "@litert_archive//tensor/runners:model_chain",
+        "@litert_archive//tensor/runners/litert:litert_buffer",
+    ],
+)
+
+cc_library(
+    name = "ml_drift_extra_ops",
+    srcs = ["ml_drift_extra_ops.cc"],
+    hdrs = ["ml_drift_extra_ops.h"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/types:span",
+        "@flatbuffers",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:arithmetic_graph",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/ml_drift:arithmetic_ml_drift",
+        "@litert_archive//tensor/backends/ml_drift:ml_drift_conversion",
+        "@litert_archive//tensor/backends/ml_drift:ml_drift_helpers",
+        "@litert_archive//tensor/internal:graph",
+        "@litert_archive//tensor/internal:graph_traversal",
+        "@litert_archive//tensor/utils:macros",
+        "@ml_drift//ml_drift/common:data_type",
+        "@ml_drift//ml_drift/common:gpu_info",
+        "@ml_drift//ml_drift/common:gpu_model_builder",
+        "@ml_drift//ml_drift/common:kernel_info",
+        "@ml_drift//ml_drift/common:operations",
+        "@ml_drift//ml_drift/common:precision",
+        "@ml_drift//ml_drift/common:shape",
+        "@ml_drift//ml_drift/common:tensor",
+        "@ml_drift//ml_drift/common:types",
+        "@ml_drift//ml_drift/common/kernels:elementwise",
+        "@ml_drift//ml_drift/common/task:compiler_options",
+        "@ml_drift//ml_drift/common/task:gpu_operation",
+        "@ml_drift//ml_drift/common/task:tensor_desc",
+        "@ml_drift//ml_drift/common/task:tuning_type",
+        "@ml_drift//ml_drift/common/task:weights_conversion",
+        "@ml_drift//ml_drift/common/task:weights_layout",
+    ],
+)
+
+cc_library(
+    name = "chain_graphs_mldrift",
+    srcs = ["chain_graphs.cc"],
+    hdrs = ["chain_graphs.h"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    deps = [
+        ":ml_drift_extra_ops",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/edgetam_video:edgetam_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_config",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_graph_mldrift",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:arithmetic",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/ml_drift:arithmetic_ml_drift",
+        "@litert_archive//tensor/backends/tflite:arithmetic_tflite",
+        "@litert_archive//tensor/backends/tflite:tflite_flatbuffer_conversion",
+    ],
+)
+
+cc_library(
+    name = "da2_graph_mldrift",
+    srcs = ["da2_graph.cc"],
+    hdrs = ["da2_graph.h"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    deps = [
+        ":ml_drift_extra_ops",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph_mldrift",
+        "@com_google_absl//absl/log:absl_check",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@flatbuffers",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:arithmetic",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/ml_drift:arithmetic_ml_drift",
+        "@litert_archive//tensor/backends/tflite:arithmetic_tflite",
+        "@litert_archive//tensor/backends/tflite:tflite_flatbuffer_conversion",
+    ],
+)
+
+cc_test(
+    name = "sam2_mldrift_test",
+    srcs = ["sam2_mldrift_test.cc"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    deps = [
+        ":chain_graphs_mldrift",
+        ":da2_graph_mldrift",
+        ":ml_drift_extra_ops",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/edgetam_video:edgetam_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_config",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_weights_mldrift",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_googletest//:gtest",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/backends/ml_drift:arithmetic_ml_drift",
+        "@litert_archive//tensor/backends/ml_drift:ml_drift_conversion",
+        "@litert_archive//tensor/backends/ml_drift:ml_drift_helpers",
+        "@ml_drift//ml_drift/common:data_type",
+        "@ml_drift//ml_drift/common:gpu_info",
+        "@ml_drift//ml_drift/common:gpu_model",
+        "@ml_drift//ml_drift/common:gpu_model_builder",
+        "@ml_drift//ml_drift/common:model_hints",
+        "@ml_drift//ml_drift/common:precision",
+        "@ml_drift//ml_drift/common/task:tensor_desc",
+        "@ml_drift//ml_drift/webgpu:preprocessor",
+    ],
+)
+
+objc_library(
+    name = "sam2_mldrift_metal_lib",
+    srcs = ["sam2_mldrift_metal_main.mm"],
+    defines = ["SAM2_ENABLE_ML_DRIFT"],
+    target_compatible_with = select({
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":host_plan",
+        ":ml_drift_extra_ops",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_config",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_weights_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_graph_mldrift",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_weights_mldrift",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/flags:parse",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@litert_archive//tensor",
+        "@litert_archive//tensor:buffer",
+        "@litert_archive//tensor:datatypes",
+        "@litert_archive//tensor/runners/ml_drift:compiled_ml_drift_model_runner",
+        "@litert_archive//tensor/runners/ml_drift:ml_drift_metal_model_runner",
+        "@ml_drift//ml_drift/common:gpu_model",
+        "@ml_drift//ml_drift/common:precision",
+        "@ml_drift//ml_drift/common/task:profiling_info",
+        "@ml_drift//ml_drift/metal:metal_spatial_tensor",
+    ],
+)
+
+cc_binary(
+    name = "sam2_mldrift_main",
+    target_compatible_with = select({
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [":sam2_mldrift_metal_lib"],
+)
+
+# Persistent real-time analysis server (stdin / stdout protocol, see the .cc).
+cc_binary(
+    name = "sam2_stream_main",
+    srcs = ["sam2_stream_main.cc"],
+    data = litert_gpu_accelerator_prebuilts(),
+    deps = [
+        ":chain_graphs",
+        ":host_plan",
+        ":sam2_pipeline",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image:sam2_weights",
+        "//models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_video:sam2v_weights",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/flags:parse",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@litert_archive//litert/cc:litert_compiled_model",
+        "@litert_archive//litert/cc:litert_environment",
+        "@litert_archive//litert/cc:litert_options",
+        "@litert_archive//litert/cc/options:litert_gpu_options",
+        "@litert_archive//tensor/backends/tflite:tflite_flatbuffer_conversion",
     ],
 )

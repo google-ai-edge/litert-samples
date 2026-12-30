@@ -41,10 +41,9 @@ RGBA frame ──▶ preprocess ──pixels──▶ encode ──▶ pix_raw, 
 
 ## Why the web half is a "hybrid"
 
-Open-source LiteRT can't compile its WebGPU runtime to wasm. The `ml_drift` GPU
-accelerator source is private, only native WebGPU accelerator binaries are
-published, and the Tensor API's own WebGPU backend and runner
-(`tensor/backends/webgpu`, `tensor/runners/webgpu`) are internal-only. So all
+Open-source LiteRT can't compile its WebGPU runtime to wasm: only native WebGPU
+accelerator binaries are published, and the open-source Tensor API doesn't
+include a WebGPU backend or runner. So all
 the C++ (Tensor API graph authoring and serialization, `ModelChain`, the
 pipeline, the LiteRT C++ API) is compiled to wasm unchanged. The one thing
 swapped is the runtime underneath the LiteRT C API: here it executes on WebGPU
@@ -235,10 +234,11 @@ config, and its models are built locally (below).
 #    with the Tensor API -> app/public/models/   (add 1024 for the 1024 px model)
 tools/build_models.sh 384 512
 
-# 2. emscripten, then the wasm build -> app/public/wasm/sam2_chain.{mjs,wasm}
+# 2. emscripten, then the two wasm builds -> app/public/wasm/
 git clone https://github.com/emscripten-core/emsdk.git third_party/emsdk
 third_party/emsdk/emsdk install latest && third_party/emsdk/emsdk activate latest
-wasm/build.sh
+wasm/build.sh            # sam2_chain:   LiteRT.js backend (?backend=litert)
+wasm/build_mldrift.sh    # sam2_mldrift: direct ML Drift backend (the default)
 
 # 3. The app
 cd app && npm install && npm run dev      # http://localhost:5175  (?size=512|1024, ?nmm=7, ?build=browser, ?sample=flowers)
@@ -253,8 +253,65 @@ cache.
 Not checked in (see `.gitignore`): the model and weight files (156–198 MB each,
 over GitHub's 100 MB limit; rebuild with step 2 or publish them with Git LFS or
 as a release asset), emsdk, `node_modules`, the LiteRT.js runtime copy
-(`npm install` restores it) and test outputs. The prebuilt wasm
-(`app/public/wasm`, 1.7 MB) and the 75 KB host tables are checked in.
+(`npm install` restores it), test outputs and the ML Drift wasm
+(`sam2_mldrift.{mjs,wasm}`, step 2). The prebuilt LiteRT.js wasm
+(`app/public/wasm/sam2_chain.{mjs,wasm}`, 2 MB) and the 75 KB host tables are
+checked in.
+
+## Backends and models
+
+The same C++ graphs run on two browser backends:
+
+- **Direct ML Drift** (default): the wasm module builds the graphs from the
+  safetensors weights and compiles them with ML Drift's WebGPU backend. There is
+  no `.tflite` file, and the 1x1 convolutions use a tiled WGSL kernel
+  (`cc/ml_drift_extra_ops.cc`). Needs JSPI (Chrome 137+).
+- **LiteRT.js** (`?backend=litert`): the graphs are serialized to `.tflite` and
+  run on LiteRT.js.
+
+`?arch=edgetam` runs [EdgeTAM](https://github.com/facebookresearch/EdgeTAM)
+(Apache-2.0) at 512 px in the same pipeline; its graphs and weight exporter are
+in [`../tensor_api/edgetam_video`](../tensor_api/edgetam_video).
+
+[`experiments/converted_baseline`](experiments/converted_baseline) converts both
+models from PyTorch with litert-torch for comparison, one object per call and all
+six per call, and `npm run e2e:sam2` / `npm run e2e:edgetam` time every pipeline
+in one session. Results are in its README.
+
+## Models, Resolutions & How to Improve
+
+Both pages (`http://localhost:5175/` for interactive segmentation and
+`http://localhost:5175/live.html` for real-time video analysis) default to lightweight model
+variants and resolutions tuned for real-time WebGPU execution. When sharing or
+extending the demo, here is the exact stack and where quality/speed can be
+upgraded:
+
+| Component | Default Checkpoint / Variant | Default Resolution & Output | Default Precision | How to Improve / Upgrade |
+|---|---|---|---|---|
+| **SAM 2.1 Video Tracker** | [`facebook/sam2.1-hiera-tiny`](https://huggingface.co/facebook/sam2.1-hiera-tiny) (smallest Hiera-Tiny, Apache-2.0) | **`384×384`** input → `96×96` mask logits (`sam2_chain_384.tflite` 156 MB for `/`; batched `sam2_stream_384.tflite` 169 MB with `trackb2..6` for `/live.html`) | `fp16` (`nmm=2`); `/live.html?backend=litert`: `fp32` (`nmm=7`) | Higher spatial detail: build `512` or `1024` (`tools/build_models.sh 384 512 1024`, `?size=512\|1024` on `/`). Stronger occlusion memory: `?nmm=7`. Faster `/live.html`: `?prec=fp16` (trades slight long-horizon mask drift). Larger backbone: port Hiera-Small/Base+ in `tensor_api/sam2_video/`. |
+| **Depth Estimation** | [`depth-anything/Depth-Anything-V2-Small-hf`](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) (smallest ViT-S, Apache-2.0) | **`live.html`: `266×266`** (`DA2_GRID=19`, 361 ViT tokens, `da2_s384_d266.tflite` 94 MB) · **`index.html`: `378×378`** (`DA2_GRID=27`, 729 tokens, `da2_s384_d378.tflite` 95 MB); packed to `96×96` in `live.html`, runs every 2–3 frames | **`fp32`** on both pages (override: `?dprec=fp16`) | **`266px` is the smallest/fastest grid** (~3–4× faster DINOv2 self-attention than `378px`, with nearly identical `96×96` packed output). Use `?depth=378` for sharper edges, or export larger grids (`export_da2.py --grids 37` + `da2_main --grid=37` for `518×518`), or swap to `Depth-Anything-V2-Base`/`Large` in `cc/da2_graph.cc`. |
+| **Multimodal VLM (Highlights, Q&A, Agent)** | **Gemma 4 E4B** (`gemma4-e4b-hw-int4`, 3.2 GB, WebGPU via MediaPipe GenAI) · optional **Gemma 4 E2B** (2.2 GB) | Up to `8` annotated keyframes (`maxTokens: 8192`) + live `DECISION SIGNALS` & `RELATION LOG` text | `int4` (vision adapter's 15 nodes currently run on WASM/XNNPACK) | Switch to `E2B web` for faster cold download/load, tune `KEYFRAME_EVERY_S` / `MAX_IMAGES` in `app/src/live/main.ts`, refine clip rules/questions in `presets.json`, or run a local GPU server via `tools/gemma_server.sh`. |
+| **Relations & Decision API** | In-graph GPU `RelFeatures` (842 floats/frame in Tensor API pack graph) + TypeScript `Analyzer`/`Decisions` (`< 0.1 ms/frame`) | `96×96` mask + depth grid; geometric predicates only (`touching`, `near`, `in / on`, `moving together with`, `moving toward/away`, `moving fast`, `moving up`, `still`) | `fp32` features | Improve event accuracy by tuning per-rule `hold_s`/`gap_s` in `presets.json`, or add a semantic relation model. |
+
+### Practical Gotchas & Notes for Contributors
+
+- **Apple Silicon / Metal WebGPU (`Depth Anything V2` precision):** Running `da2_s384_*.tflite` in `fp16` on Apple Metal WebGPU underflows the depth output to `0.0` across the entire frame (rendering a solid-blue depth map and `d 0.00` on every object). The LiteRT.js backend therefore defaults to `depthPrecision = 'fp32'` (override with `?dprec=fp16` on GPUs where fp16 depth is verified, e.g. Windows D3D12). The direct ML Drift backend uses a graph that is safe in `fp16`.
+- **Building the batched model for `live.html`:** `tools/build_models.sh` generates `sam2_chain_{384,512}.tflite` (for `index.html`). `live.html` additionally requires `sam2_stream_384.tflite` with batched track signatures (`--track_batches=2,3,4,5,6`) and `da2_s384_d266.tflite` (`--grid=19`):
+  ```bash
+  bazel-bin/models/sam2/sam2_hiera_tiny_video/web_demo/cc/sam2_chain_main \
+    --weights=artifacts/sam2_tiny_384_video.safetensors --image_size=384 \
+    --host_consts=app/public/models/sam2_host_consts.safetensors \
+    --track_batches=2,3,4,5,6 --sam2_tflite=app/public/models/sam2_stream_384.tflite --build_only
+  bazel-bin/models/sam2/sam2_hiera_tiny_video/web_demo/cc/da2_main \
+    --weights=artifacts/da2_small.safetensors --input_size=384 --grid=19 \
+    --out=app/public/models/da2_s384_d266.tflite
+  ```
+- **Bazel + Python 3.15+ (macOS Homebrew):** `rules_ml_toolchain` supports hermetic Python `3.10`–`3.14`. If your system `python3` is `3.15+`, pass `--repo_env=HERMETIC_PYTHON_VERSION=3.12` to `bazel build`.
+- **`transformers` version split during weight export:** `export_weights_1024.py` requires `transformers==5.0.0` (which exposes precomputed rotary buffers), whereas `export_da2.py` expects `transformers>=5.x` (latest, where DINOv2 attention weights use `.q_proj`/`.k_proj`/`.v_proj`/`.o_proj`). `tools/build_models.sh` handles this automatically; if exporting manually, export SAM 2 first on `5.0.0`, then upgrade `transformers` before running `export_da2.py`.
+- **Source video resolution & continuity for `live.html`:** `live.html` caps frame processing at `640 px` wide (`S.W = Math.min(640, width)`). Pre-scaling clips to `640×360` / `640×480` (H.264, `yuv420p`, BT.601 color tags, `-movflags +faststart`) eliminates per-frame 4K/1080p decode and resize overhead. Also check new clips with `ffmpeg -i clip.mp4 -vf mpdecimate -f null -` to ensure they are true continuous video rather than a low-fps photo sequence wrapped in a 24/30 fps container.
+- **Useful URL tuning flags:**
+  - `index.html`: `?size=384|512|1024`, `?nmm=2|7`, `?precision=fp16|fp32`, `?depth=0|266|378`, `?dprec=fp32|fp16`, `?build=browser`, `?profile=cpu|gpu`, `?cache=0`
+  - `live.html`: `?depth=0|266|378`, `?dprec=fp32|fp16`, `?prec=fp32|fp16`, `?slim=1`, `?dump=1`
 
 ## Tests
 

@@ -8,6 +8,7 @@
 #include "absl/status/status.h"  // from @com_google_absl
 #include "absl/strings/str_cat.h"  // from @com_google_absl
 #include "models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image/sam2_weights.h"
+#include "tensor/examples/gemma3/safetensor_loader.h"
 #include "tensor/tensor.h"
 
 namespace litert::tensor::examples::sam2_video {
@@ -117,6 +118,31 @@ std::vector<WeightSpec> GetVideoWeightSpecs(const Sam2VideoConfig& config) {
 absl::Status LoadVideoWeights(const Sam2VideoConfig& config,
                               const std::string& path, WeightMap& weights) {
   return sam2::LoadWeightSpecs(path, GetVideoWeightSpecs(config), weights);
+}
+
+absl::Status LoadAnyVideoWeights(const std::string& path,
+                                 Sam2VideoConfig& config, WeightMap& weights) {
+  auto loader = ::litert::tensor::examples::SafetensorLoader::Load(path);
+  if (!loader.ok()) return loader.status();
+  auto shape_of = [&](const std::string& name) -> std::vector<int64_t> {
+    auto info = loader->GetTensorInfo(name);
+    return info.ok() ? std::vector<int64_t>(info->shape.begin(), info->shape.end())
+                     : std::vector<int64_t>{};
+  };
+  const std::vector<int64_t> l1 = shape_of("spatial_perceiver.latents_1d");
+  if (!l1.empty()) {
+    // EdgeTAM: 2 memory-attention layers, perceiver-latent memory slots.
+    const std::vector<int64_t> l2 = shape_of("spatial_perceiver.latents_2d");
+    config.ma_layers = 2;
+    config.slot_tokens = static_cast<int>(l1[0] + (l2.empty() ? 0 : l2[0]));
+    config.perceiver = true;
+    config.image.fold_no_mem_embed = false;
+    return sam2::LoadAllWeights(path, weights);
+  }
+  std::vector<WeightSpec> specs = sam2::GetWeightSpecs(config.image);
+  std::vector<WeightSpec> vspecs = GetVideoWeightSpecs(config);
+  specs.insert(specs.end(), vspecs.begin(), vspecs.end());
+  return sam2::LoadWeightSpecs(path, specs, weights);
 }
 
 void MakeSyntheticVideoWeights(const Sam2VideoConfig& config, unsigned seed,

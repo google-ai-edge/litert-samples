@@ -150,8 +150,11 @@ async function modelStream(m: WebModel, progress: Progress): Promise<ReadableStr
 
 let loaded: {id: string; llm: Promise<LlmInference>} | null = null;
 
+/** Context size and image slots (the live page sends several annotated keyframes). */
+export interface WebGemmaOptions {maxTokens?: number; maxNumImages?: number}
+
 /** Loads a browser model (once; switching models closes the previous one). */
-export function loadWebGemma(id: string, progress: Progress): Promise<LlmInference> {
+export function loadWebGemma(id: string, progress: Progress, opts: WebGemmaOptions = {}): Promise<LlmInference> {
   if (loaded?.id === id) return loaded.llm;
   const prev = loaded;
   const llm = (async () => {
@@ -168,11 +171,11 @@ export function loadWebGemma(id: string, progress: Progress): Promise<LlmInferen
     const inference = await genai.LlmInference.createFromOptions(fileset, {
       baseOptions: {modelAssetBuffer: stream.getReader()},
       // Image (~260 tokens) + prompt + six boxes (~30 tokens each), with room to spare.
-      maxTokens: 2048,
+      maxTokens: opts.maxTokens ?? 2048,
       topK: 1,
       temperature: 0,
       randomSeed: 1,
-      maxNumImages: 1,  // loads the vision encoder and adapter
+      maxNumImages: opts.maxNumImages ?? 1,  // loads the vision encoder and adapter
     });
     progress(`${m.name} ready in the browser (${((performance.now() - t0) / 1000).toFixed(0)} s to load).`, 1);
     return inference;

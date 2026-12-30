@@ -16,7 +16,7 @@
 #include "tensor/buffer.h"
 #include "tensor/datatypes.h"
 #include "tensor/examples/gemma3/safetensor_loader.h"
-#include "tensor/examples/gemma3/safetensors.h"
+#include "tensor/examples/utils/safetensors.h"
 #include "models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image/sam2_config.h"
 #include "models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image/sam2_graph.h"
 #include "tensor/tensor.h"
@@ -113,6 +113,25 @@ absl::StatusOr<WeightMap> LoadCheckpointWeights(const Sam2Config& config,
   auto status = LoadWeightSpecs(path, GetWeightSpecs(config), weights);
   if (!status.ok()) return status;
   return weights;
+}
+
+absl::Status LoadAllWeights(const std::string& path, WeightMap& weights) {
+  auto loader_or = SafetensorLoader::Load(path);
+  if (!loader_or.ok()) return loader_or.status();
+  auto loader = std::move(*loader_or);
+  for (const std::string& name : loader.GetTensorNames()) {
+    auto info_or = loader.GetTensorInfo(name);
+    if (!info_or.ok()) return info_or.status();
+    std::vector<int> shape(info_or->shape.begin(), info_or->shape.end());
+    auto values_or = ReadAsFp32(*info_or);
+    if (!values_or.ok()) return values_or.status();
+    weights[name] =
+        TfTensor({.name = name,
+                  .type = Type::kFP32,
+                  .shape = shape,
+                  .buffer = OwningCpuBuffer::Copy<Type::kFP32>(*values_or)});
+  }
+  return absl::OkStatus();
 }
 
 }  // namespace litert::tensor::examples::sam2

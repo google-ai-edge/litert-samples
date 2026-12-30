@@ -13,10 +13,11 @@ http_archive(
     patch_cmds = [
         "sed 's|//litert|@litert_archive//litert|g' litert/build_common/special_rule.bzl > litert/build_common/special_rule.bzl.tmp && mv litert/build_common/special_rule.bzl.tmp litert/build_common/special_rule.bzl",
         # Rewrite "@//" (main-repo) labels so upstream third_party macros resolve here.
-        "for f in third_party/*/*.bzl; do if [ -f \"$f\" ]; then sed 's|@//|@litert_archive//|g' \"$f\" > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"; fi; done",
+        "for f in third_party/*/*.bzl; do if [ -f \"$f\" ]; then sed -e 's|@//|@litert_archive//|g' -e 's|\"//:PATCH|\"@litert_archive//:PATCH|g' \"$f\" > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"; fi; done",
         # Make litert/cc and litert/cc/options targets publicly visible to external workspaces.
         "sed 's|//litert:__subpackages__|//visibility:public|g' litert/cc/BUILD > litert/cc/BUILD.tmp && mv litert/cc/BUILD.tmp litert/cc/BUILD",
         "sed 's|//litert:__subpackages__|//visibility:public|g' litert/cc/options/BUILD > litert/cc/options/BUILD.tmp && mv litert/cc/options/BUILD.tmp litert/cc/options/BUILD",
+        "sed 's|name = \"sdpa_kernel\",|name = \"sdpa_kernel\", visibility = [\"//visibility:public\"],|g' ml_drift_delegate/delegate/composite/BUILD > ml_drift_delegate/delegate/composite/BUILD.tmp && mv ml_drift_delegate/delegate/composite/BUILD.tmp ml_drift_delegate/delegate/composite/BUILD",
         # Windows: inject windows_export_all_symbols feature into cc_shared_library for DLL builds.
         "sed 's/cc_shared_library(/cc_shared_library(\\n    features = [\"windows_export_all_symbols\"],/g' litert/c/BUILD > litert/c/BUILD.tmp && mv litert/c/BUILD.tmp litert/c/BUILD",
         # Windows: define the missing static constant kValueNotSet needed by MSVC linker.
@@ -30,6 +31,10 @@ http_archive(
         "sed 's|\":dawn_native\",|\":dawn_native\", \"@litert_lm//runtime/components:webgpu_dawn_shared_lib\",|g' third_party/dawn/dawn.BUILD > third_party/dawn/dawn.BUILD.tmp && mv third_party/dawn/dawn.BUILD.tmp third_party/dawn/dawn.BUILD",
         # Qualify return types that shadow method names so GCC 13+ does not fail with -Wchanges-meaning.
         "sed -e 's|Weights Weights() const {|litert::Weights Weights() const {|g' -e 's|Expected<Subgraph> MainSubgraph() const {|Expected<litert::Subgraph> MainSubgraph() const {|g' -e 's|Expected<class Subgraph> Subgraph(|Expected<litert::Subgraph> Subgraph(|g' litert/cc/internal/litert_extended_model.h > litert/cc/internal/litert_extended_model.h.tmp && mv litert/cc/internal/litert_extended_model.h.tmp litert/cc/internal/litert_extended_model.h",
+        # Fix OSS Metal ML Drift runner BUILD aspect_hints and internal include paths.
+        "sed '/aspect_hints = \\[\"\\/\\/tools\\/build_defs\\/swift:no_module\"\\],/d' tensor/runners/ml_drift/BUILD > tensor/runners/ml_drift/BUILD.tmp && mv tensor/runners/ml_drift/BUILD.tmp tensor/runners/ml_drift/BUILD",
+        "sed 's|third_party/odml/litert/||g' tensor/runners/ml_drift/ml_drift_metal_model_runner.mm > tensor/runners/ml_drift/ml_drift_metal_model_runner.mm.tmp && mv tensor/runners/ml_drift/ml_drift_metal_model_runner.mm.tmp tensor/runners/ml_drift/ml_drift_metal_model_runner.mm",
+        "sed 's|third_party/odml/litert/||g' tensor/runners/ml_drift/compiled_ml_drift_metal_model_runner.mm > tensor/runners/ml_drift/compiled_ml_drift_metal_model_runner.mm.tmp && mv tensor/runners/ml_drift/compiled_ml_drift_metal_model_runner.mm.tmp tensor/runners/ml_drift/compiled_ml_drift_metal_model_runner.mm",
     ],
 )
 
@@ -536,7 +541,9 @@ http_archive(
     name = "ml_drift",
     patch_cmds = [
         # Add external/ml_drift to flatc include paths for gl_inference_context_cc_fbs.
-        "sed -i -e 's|\"-I .\",|\"-I .\", \"-I external/ml_drift\",|g' ml_drift/gl/BUILD",
+        "sed 's|\"-I .\",|\"-I .\", \"-I external/ml_drift\",|g' ml_drift/gl/BUILD > ml_drift/gl/BUILD.tmp && mv ml_drift/gl/BUILD.tmp ml_drift/gl/BUILD",
+        # Avoid GCC 8 libstdc++ std::any recursive constraint bug in absl::flat_hash_map(pair<string, any>).
+        "sed -e 's|: map_(init) {}|{ for (const auto\\& kv : init) map_[kv.first] = kv.second; }|g' -e 's|map_.insert(val);|if (!map_.contains(val.first)) map_[val.first] = val.second;|g' ml_drift/common/op_attrs.h > ml_drift/common/op_attrs.h.tmp && mv ml_drift/common/op_attrs.h.tmp ml_drift/common/op_attrs.h",
     ],
     repo_mapping = {
         "@fp16": "@FP16",

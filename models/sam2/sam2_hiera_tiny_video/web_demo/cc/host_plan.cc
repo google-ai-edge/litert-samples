@@ -25,7 +25,7 @@
 #include "absl/status/status.h"  // from @com_google_absl
 #include "absl/status/statusor.h"  // from @com_google_absl
 #include "absl/strings/str_cat.h"  // from @com_google_absl
-#include "tensor/examples/gemma3/safetensors.h"
+#include "tensor/examples/utils/safetensors.h"
 
 namespace sam2_chain {
 namespace {
@@ -155,9 +155,14 @@ MemPlan PlanMemory(const HostConsts& c, int cond_frame, int t, int nmm, int hw,
               plan.key_mask.begin() + static_cast<size_t>(k + 1) * hw, 0.f);
     plan.slot_frames.push_back(frame);
   };
-  // The conditioning frame always takes slot 0 with the "conditioning"
-  // temporal row; then the most recent nmm-1 non-conditioning frames.
-  put_slot(cond_frame, 6);
+  // With nmm == 1 (fast single-slot mode), prefer the most recent frame t-1
+  // for smooth motion tracking (falling back to cond_frame). For nmm >= 2,
+  // slot 0 is always the conditioning frame with row 6, followed by recent.
+  if (nmm == 1 && t > cond_frame && has_mem(t - 1)) {
+    put_slot(t - 1, 0);
+  } else {
+    put_slot(cond_frame, 6);
+  }
   for (int off = nmm - 1; off >= 1; --off) {
     const int pf = t - off;
     if (pf != cond_frame && has_mem(pf)) put_slot(pf, off - 1);

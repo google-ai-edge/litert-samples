@@ -71,19 +71,27 @@ struct Sam2VideoConfig {
   float ln_eps_2d = 1e-6f;  // Sam2VideoLayerNorm (memory encoder)
   float mask_neg = -1e9f;   // additive key-mask fill for unused slots
 
+  // EdgeTAM (../edgetam_video): each memory slot holds the Spatial
+  // Perceiver's latents (256 global + 256 windowed tokens) instead of the raw
+  // HW memory map, and the cross-attention keys use a per-slot RoPE table
+  // ("tables.rope_cos_k" / "tables.rope_sin_k", [slot_len, hidden]).
+  int slot_tokens = 0;     // tokens per memory slot; 0 = hw() (SAM 2)
+  bool perceiver = false;  // BuildMemorize ends with the Spatial Perceiver
+
   Sam2VideoConfig() { image.image_size = 1024; }
 
   int hw() const {  // top-level token count (64x64 at 1024)
     int g = image.embed_grid();
     return g * g;
   }
+  int slot_len() const { return slot_tokens > 0 ? slot_tokens : hw(); }
   int n_ptr() const { return num_ptr_frames * ptr_split; }  // 64
-  int mem_len(int nmm) const { return nmm * hw() + n_ptr(); }
+  int mem_len(int nmm) const { return nmm * slot_len() + n_ptr(); }
 };
 
 struct MemCondInputs {
   TfTensor pix_raw;   // [1, G, G, 256] raw top-level features (NHWC)
-  TfTensor mem_bank;  // [1, N, HW, 64] spatial memories, token-major
+  TfTensor mem_bank;  // [1, N, L, 64] spatial memories, token-major (L = slot_len)
   TfTensor slot_tpe;  // [1, N, 1, 64] temporal position row per slot
   TfTensor ptr_tok;   // [1, 1, 64, 64] object-pointer tokens
   TfTensor ptr_pos;   // [1, 1, 64, 64] pointer temporal positions
@@ -154,16 +162,27 @@ StepOutputs BuildStep(const Sam2VideoConfig& config,
                       const VideoDecoderInputs& dec_in,
                       const TfTensor& pix_raw, const WeightMap& weights,
                       bool multimask = true, int binarize_mode = -1,
-                      ConstCache* cache = nullptr);
+                      ConstCache* cache = nullptr, int batch = 1);
 
 MemCondInputs MakeMemCondInputs(const Sam2VideoConfig& config, int nmm);
 VideoDecoderInputs MakeVideoDecoderInputs(const Sam2VideoConfig& config);
 MemorizeInputs MakeMemorizeInputs(const Sam2VideoConfig& config);
 
 // pix_feat [1, G, G, 256] token-major output, named "pix_feat".
+//
+// batch B > 1 (BuildMemCond / BuildVideoDecoder / BuildStep / BuildMemorize):
+// B objects of the SAME frame in one graph. pix_raw / feat_s1 / feat_s0 /
+// sparse / nomem stay [1, ...] (shared); the per-object tensors gain B:
+//   memcond: mem_bank [1, B*N, HW, 64] (object-major), slot_tpe [1, B*N, 1,
+//            64], ptr_tok / ptr_pos [1, B, 64, 64], key_mask [1, B, 1, L]
+//            -> pix_feat [B, G, G, 256]
+//   step:    pix_feat [B, G, G, 256] -> mem [B, HW, 64], ptr [B, 256],
+//            low_mask [B, S/4, S/4], object_score / iou [B, 1]
+// One dispatch sequence for all objects: on GPU the per-object step is
+// dispatch-bound, so B objects cost about as much as one. multimask only.
 TfTensor BuildMemCond(const Sam2VideoConfig& config, int nmm,
                       const MemCondInputs& inputs, const WeightMap& weights,
-                      ConstCache* cache = nullptr);
+                      ConstCache* cache = nullptr, int batch = 1);
 // mask_mode: 0 = all 4 masks and object pointers (the classic `decode`
 // signature); 1 = masks/pointers 1..3 only (BuildStep, multimask); 2 = all 4
 // masks, pointer 0 only (BuildStep, single mask).
@@ -171,11 +190,20 @@ VideoDecoderOutputs BuildVideoDecoder(const Sam2VideoConfig& config,
                                       const VideoDecoderInputs& inputs,
                                       const WeightMap& weights,
                                       int mask_mode = 0,
-                                      ConstCache* cache = nullptr);
-// mem [1, 4096, 64] token-major output, named "mem".
+                                      ConstCache* cache = nullptr,
+                                      int batch = 1);
+// mem [1, 4096, 64] token-major output, named "mem" ([B, slot_len, 64] with
+// config.perceiver: the Spatial Perceiver's 1D + 2D latents).
 TfTensor BuildMemorize(const Sam2VideoConfig& config,
                        const MemorizeInputs& inputs, const WeightMap& weights,
-                       ConstCache* cache = nullptr);
+                       ConstCache* cache = nullptr, int batch = 1);
+
+// EdgeTAM's Spatial Perceiver: memory-encoder output [B, G, G, 64] -> [B,
+// 256 + 256, 64] (global latents cross-attending to every token with the
+// memory sine encoding on keys/values, then one latent per G/16 window).
+TfTensor BuildPerceiver(const Sam2VideoConfig& config, const TfTensor& feat,
+                        const WeightMap& weights, ConstCache* cache = nullptr,
+                        int batch = 1);
 
 }  // namespace litert::tensor::examples::sam2_video
 
