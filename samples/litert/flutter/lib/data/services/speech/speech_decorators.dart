@@ -22,8 +22,9 @@ import '../../../utils/spoken_text.dart';
 import 'stt_service.dart';
 
 // Per-turn wrappers around the shared recognizer and synthesizer. VoiceSession
-// owns none of its components' lifecycles, and neither do these: `close()`
-// never closes the wrapped model (SttService / TtsService own it).
+// owns none of its components' lifecycles, and neither do these: closing a
+// wrapper (`closeModel`, which core's `close()` calls) never closes the
+// wrapped model (SttService / TtsService own it).
 
 /// Times each transcription for the overlay. Delegates [language].
 final class InstrumentedRecognizer extends SpeechRecognizer {
@@ -46,13 +47,9 @@ final class InstrumentedRecognizer extends SpeechRecognizer {
     return text;
   }
 
-  @override
-  void addCloseListener(void Function() listener) =>
-      _inner.addCloseListener(listener);
-
   /// Not the owner: the wrapped recognizer stays open.
   @override
-  Future<void> close() async {}
+  Future<void> closeModel() async {}
 }
 
 /// Whichever recognizer is active when the turn transcribes: it waits for a
@@ -84,12 +81,9 @@ final class ActiveRecognizer extends SpeechRecognizer {
     return _stt.transcribe(pcm16kMono, expected: _expected);
   }
 
-  @override
-  void addCloseListener(void Function() listener) {}
-
   /// Not the owner: the service keeps the recognizer open.
   @override
-  Future<void> close() async {}
+  Future<void> closeModel() async {}
 }
 
 /// Applies the demo's transcript corrections (Demo 1: Whisper's known
@@ -112,13 +106,9 @@ final class CorrectingRecognizer extends SpeechRecognizer {
   Future<String> transcribe(Uint8List pcm16kMono, {String? language}) async =>
       _correct(await _inner.transcribe(pcm16kMono, language: language));
 
-  @override
-  void addCloseListener(void Function() listener) =>
-      _inner.addCloseListener(listener);
-
   /// Not the owner: the wrapped recognizer stays open.
   @override
-  Future<void> close() async {}
+  Future<void> closeModel() async {}
 }
 
 /// A typed turn: "transcribes" to the typed text without touching the STT
@@ -136,10 +126,7 @@ final class TypedTextRecognizer extends SpeechRecognizer {
       _text;
 
   @override
-  void addCloseListener(void Function() listener) {}
-
-  @override
-  Future<void> close() async {}
+  Future<void> closeModel() async {}
 }
 
 /// Times each synthesized clause for the overlay.
@@ -161,11 +148,7 @@ final class InstrumentedSynthesizer extends SpeechSynthesizer {
   }
 
   @override
-  void addCloseListener(void Function() listener) =>
-      _inner.addCloseListener(listener);
-
-  @override
-  Future<void> close() async {}
+  Future<void> closeModel() async {}
 }
 
 /// Speaks what should be heard, not what is shown: each clause goes through
@@ -188,11 +171,7 @@ final class SpokenSynthesizer extends SpeechSynthesizer {
   }
 
   @override
-  void addCloseListener(void Function() listener) =>
-      _inner.addCloseListener(listener);
-
-  @override
-  Future<void> close() async {}
+  Future<void> closeModel() async {}
 }
 
 /// "Speak replies" off: every clause is zero bytes, so nothing plays and no
@@ -207,8 +186,5 @@ final class SilentSynthesizer extends SpeechSynthesizer {
   Future<Uint8List> synthesize(String text) async => Uint8List(0);
 
   @override
-  void addCloseListener(void Function() listener) {}
-
-  @override
-  Future<void> close() async {}
+  Future<void> closeModel() async {}
 }

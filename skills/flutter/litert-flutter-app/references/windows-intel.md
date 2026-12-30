@@ -20,7 +20,7 @@ NPU builds of Gemma 4 E2B are compiled for one processor family each; a file for
 
 The processor is under Settings > System > About; Task Manager > Performance shows the NPU. No NPU build is published
 for other processors: on any other Windows x64 PC use the generic `gemma-4-E2B-it.litertlm` on the GPU or CPU. With an
-NVIDIA RTX GPU the same file also runs on the NPU lane through TensorRT for RTX (pre-release package;
+NVIDIA RTX GPU the same file also runs on the NPU lane through TensorRT for RTX (`nvidia_npu: true`;
 desktop reference listed in SKILL.md); one process uses one NPU vendor, the Intel NPU or the RTX.
 Windows on Arm (Snapdragon X) is not supported.
 

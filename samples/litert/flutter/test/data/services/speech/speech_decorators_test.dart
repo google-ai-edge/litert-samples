@@ -24,11 +24,10 @@ import 'package:litert_edge_demos/utils/spoken_text.dart';
 
 import '../../../fakes/fake_speech.dart';
 
-/// A recognizer that records its close listeners and each call's language.
-class _ListenedRecognizer extends FakeRecognizer {
-  _ListenedRecognizer(super.text);
+/// A recognizer that records each call's language.
+base class _LanguageRecognizer extends FakeRecognizer {
+  _LanguageRecognizer(super.text);
 
-  final List<void Function()> listeners = [];
   final List<String?> languages = [];
 
   @override
@@ -36,16 +35,12 @@ class _ListenedRecognizer extends FakeRecognizer {
     languages.add(language);
     return super.transcribe(pcm16kMono, language: language);
   }
-
-  @override
-  void addCloseListener(void Function() listener) => listeners.add(listener);
 }
 
-/// A synthesizer that records its close listeners; [error] fails a call.
-class _ListenedSynth extends RecordingSynth {
-  _ListenedSynth() : super(sampleRate: 22050);
+/// A synthesizer at another model's rate; [error] fails a call.
+base class _FailingSynth extends RecordingSynth {
+  _FailingSynth() : super(sampleRate: 22050);
 
-  final List<void Function()> listeners = [];
   Object? error;
 
   @override
@@ -56,9 +51,6 @@ class _ListenedSynth extends RecordingSynth {
     }
     return super.synthesize(text);
   }
-
-  @override
-  void addCloseListener(void Function() listener) => listeners.add(listener);
 }
 
 void main() {
@@ -67,7 +59,7 @@ void main() {
   group('InstrumentedRecognizer', () {
     test('forwards the audio and the language, reports the time and the '
         'text, returns the text', () async {
-      final inner = _ListenedRecognizer('hello');
+      final inner = _LanguageRecognizer('hello');
       final reports = <(Duration, String)>[];
       final recognizer = InstrumentedRecognizer(
         inner,
@@ -108,19 +100,15 @@ void main() {
       expect(reports, 0);
     });
 
-    test('close listeners go to the wrapped model; close never closes '
-        'it', () async {
-      final inner = _ListenedRecognizer('x');
+    test('close never closes the wrapped model', () async {
+      final inner = FakeRecognizer('x');
       final recognizer = InstrumentedRecognizer(
         inner,
         onTranscribed: (_, _) {},
       );
-      void listener() {}
 
-      recognizer.addCloseListener(listener);
       await recognizer.close();
 
-      expect(inner.listeners, [listener]);
       expect(inner.closeCalls, 0);
     });
   });
@@ -227,19 +215,15 @@ void main() {
       await switching;
     });
 
-    test(
-      'close and close listeners never touch the service\'s model',
-      () async {
-        await install(ModelId.whisperBase);
-        await stt.load(ModelId.whisperBase);
-        final recognizer = ActiveRecognizer(stt)..addCloseListener(() {});
+    test('close never touches the service\'s model', () async {
+      await install(ModelId.whisperBase);
+      await stt.load(ModelId.whisperBase);
 
-        await recognizer.close();
+      await ActiveRecognizer(stt).close();
 
-        expect(whisper.closeCalls, 0);
-        expect(stt.isLoaded, isTrue);
-      },
-    );
+      expect(whisper.closeCalls, 0);
+      expect(stt.isLoaded, isTrue);
+    });
   });
 
   group('TypedTextRecognizer', () {
@@ -254,17 +238,13 @@ void main() {
       );
     });
 
-    test(
-      'holds a language of its own; close and listeners are no-ops',
-      () async {
-        final recognizer = TypedTextRecognizer('x')..language = 'fr';
-        recognizer.addCloseListener(() => fail('never called'));
-        await recognizer.close();
+    test('holds a language of its own; close is a no-op', () async {
+      final recognizer = TypedTextRecognizer('x')..language = 'fr';
+      await recognizer.close();
 
-        expect(recognizer.language, 'fr');
-        expect(await recognizer.transcribe(pcm), 'x');
-      },
-    );
+      expect(recognizer.language, 'fr');
+      expect(await recognizer.transcribe(pcm), 'x');
+    });
   });
 
   group('InstrumentedSynthesizer', () {
@@ -312,16 +292,12 @@ void main() {
       expect(reports, 0);
     });
 
-    test('close listeners go to the wrapped model; close never closes '
-        'it', () async {
-      final inner = _ListenedSynth();
+    test('keeps the model\'s rate; close never closes it', () async {
+      final inner = RecordingSynth(sampleRate: 22050);
       final synth = InstrumentedSynthesizer(inner, onSynthesized: (_, _, _) {});
-      void listener() {}
 
-      synth.addCloseListener(listener);
       await synth.close();
 
-      expect(inner.listeners, [listener]);
       expect(inner.closeCalls, 0);
       expect(synth.sampleRate, 22050);
     });
@@ -355,23 +331,19 @@ void main() {
     });
 
     test('a model failure propagates', () async {
-      final inner = _ListenedSynth()..error = StateError('synth boom');
+      final inner = _FailingSynth()..error = StateError('synth boom');
       final synth = SpokenSynthesizer(inner);
 
       await expectLater(synth.synthesize('Hello.'), throwsStateError);
     });
 
-    test('keeps the model\'s rate; listeners go to it; close never closes '
-        'it', () async {
-      final inner = _ListenedSynth();
+    test('keeps the model\'s rate; close never closes it', () async {
+      final inner = RecordingSynth(sampleRate: 22050);
       final synth = SpokenSynthesizer(inner);
-      void listener() {}
 
-      synth.addCloseListener(listener);
       await synth.close();
 
       expect(synth.sampleRate, 22050);
-      expect(inner.listeners, [listener]);
       expect(inner.closeCalls, 0);
     });
   });
@@ -383,7 +355,6 @@ void main() {
       expect(await synth.synthesize('Hello there.'), isEmpty);
       expect(await synth.synthesize(''), isEmpty);
       expect(synth.sampleRate, 24000);
-      synth.addCloseListener(() => fail('never called'));
       await synth.close();
     });
   });

@@ -555,7 +555,7 @@ void main() {
 /// Lets queued microtasks run.
 Future<void> pumpEventQueue() => Future<void>.delayed(Duration.zero);
 
-class _ThrowingCloseModel extends FakeInferenceModel {
+base class _ThrowingCloseModel extends FakeInferenceModel {
   @override
-  Future<void> close() async => throw StateError('engine_delete failed');
+  Future<void> closeModel() async => throw StateError('engine_delete failed');
 }

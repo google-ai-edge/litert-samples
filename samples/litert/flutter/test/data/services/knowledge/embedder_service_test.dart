@@ -512,6 +512,96 @@ void main() {
       expect(old.queries.map((q) => q.$1), contains('LiteRT?'));
     });
 
+    test(
+      'a reload that failed while the old model was still closing does '
+      'not keep it: text and audio are loaded again once it has closed',
+      () async {
+        final fresh = FakeEmbeddingModel(modalities: textAudio);
+        final embedder = EmbedderService(
+          install: (config, source, onProgress) async => 'eg',
+          load: (config) async {
+            loads.add(config);
+            if (loads.length == 1) return old;
+            if (loads.length == 3) return fresh;
+            old.closeGate = Completer();
+            unawaited(old.close());
+            old.queryError = StateError('The model is closed.');
+            throw StateError('still closing');
+          },
+        );
+        final files = Directory.systemTemp.createTempSync('embedder_images');
+        addTearDown(() => files.deleteSync(recursive: true));
+        await embedder.install(
+          EmbedderFromFiles(
+            modelPath: (File('${files.path}/m.litertlm')..createSync()).path,
+          ),
+          onProgress: (_) {},
+        );
+        await embedder.load();
+        final widening = embedder.enableImages();
+        await pumpEventQueue();
+        expect(old.isClosed, isFalse, reason: 'the premise');
+        expect(loads, hasLength(2), reason: 'never two models at a time');
+
+        old.closeGate!.complete();
+        final result = await widening;
+        expect(old.isClosed, isTrue);
+        expect(
+          (result as Error<EmbedderImagesLoad>).error,
+          isA<EmbedderImagesException>().having(
+            (e) => e.restored,
+            'restored',
+            isTrue,
+          ),
+        );
+        expect(loads, hasLength(3));
+        expect(
+          await embedder.embedQuery(const KnowledgeQuery.text('LiteRT?')),
+          isA<Ok<List<double>>>(),
+        );
+        expect(fresh.queries.map((q) => q.$1), contains('LiteRT?'));
+      },
+    );
+
+    test('closed while a failed reload checks the old model: it does not '
+        'come back', () async {
+      final embedder = await service();
+      closeOldOnLoad = false;
+      failWith = StateError('refused');
+      old.embedGate = Completer();
+      final widening = embedder.enableImages();
+      await pumpEventQueue();
+      final closing = embedder.close();
+      old.embedGate!.complete();
+      await closing;
+      expect(
+        (await widening as Error<EmbedderImagesLoad>).error,
+        isA<EmbedderImagesException>().having(
+          (e) => e.restored,
+          'restored',
+          isFalse,
+        ),
+      );
+      expect(embedder.isLoaded, isFalse);
+      expect(loads, hasLength(2));
+    });
+
+    test('closed while the widened model is checked: it is closed, not '
+        'kept', () async {
+      final embedder = await service();
+      widened.embedGate = Completer();
+      final widening = embedder.enableImages();
+      await pumpEventQueue();
+      await embedder.close();
+      widened.embedGate!.complete();
+      expect(
+        (await widening as Error<EmbedderImagesLoad>).error,
+        isA<EmbedderServiceClosedException>(),
+      );
+      expect(widened.closeCalls, 1);
+      expect(embedder.isLoaded, isFalse);
+    });
+
     test('a widened model without the vision tower is closed, and text and '
         'audio come back', () async {
       widened = FakeEmbeddingModel(modalities: textAudio);

@@ -40,8 +40,7 @@ void main() {
   final skills = [_bundled('current-time'), _bundled('device-info')];
 
   setUp(() async {
-    model = FakeToolModel();
-    llm = LlmService(loadModel: (_) async => model);
+    llm = LlmService(loadModel: (_) async => model = FakeToolModel());
     chats = ChatFactory(
       llm: llm,
       sampler: kSampler,
@@ -78,6 +77,7 @@ void main() {
       ),
       tools: true,
     );
+    expect(model.chats.map((c) => c.supportAudio), [false, false]);
     expect(await llm.load(hearing), isA<Ok<LlmInfo>>());
     expect(chats.capabilities.audio, isTrue);
     final (plain, none) = await chats.build(kCameraProfile, skills);
@@ -87,7 +87,7 @@ void main() {
     expect(agent, isNotNull);
     expect(plain.supportAudio, isTrue);
     expect(agentChat.supportAudio, isTrue);
-    expect(model.chats.map((c) => c.supportAudio), [false, false, true, true]);
+    expect(model.chats.map((c) => c.supportAudio), [true, true]);
   });
 
   test('a profile with a skills template and skills gets an agent chat; '

@@ -37,10 +37,10 @@ packages:
     dependency: transitive
     description:
       name: background_downloader
-      sha256: "41173cfbb759c9c41b7ea98372f18e36bcb0add1a0754484e38f17c890cc9fc6"
+      sha256: "1e34af925059cc2a3135c57bd1d894f661ccf2084dac10cb353138f8ea09aa10"
       url: "https://pub.dev"
     source: hosted
-    version: "9.6.4"
+    version: "9.8.1"
   boolean_selector:
     dependency: transitive
     description:
@@ -161,6 +161,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.7"
+  cupertino_ui:
+    dependency: transitive
+    description:
+      name: cupertino_ui
+      sha256: "97e193a476a8aae209594f9378dfffe4912ab9a4fe9616a8caacdcb788a8133f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.8"
   dbus:
     dependency: transitive
     description:
@@ -287,50 +295,50 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_edge_ai
-      sha256: "20e01689d07e499977c4b11a05d7dcf139985bd5f86751fd5f25b94506b0fb11"
+      sha256: "2ea9f8a0f1458d4dc63b89caf3c14df86d5ed330f354896a1899e7d486bbf43d"
       url: "https://pub.dev"
     source: hosted
-    version: "2.8.0"
+    version: "2.9.4"
   flutter_edge_ai_agent:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_agent
-      sha256: "35b3089f76157be627b2e90a0388c381928046fc096dad275808c05aefdba5ed"
+      sha256: "112f6601f64057b4e696a463694c26225f2eb849b76cb306b42d4f0d1c338c14"
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.4"
+    version: "0.5.0"
   flutter_edge_ai_litertlm:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_litertlm
-      sha256: "4dddf70a61737fccef20c5a33e7b32ce48318579a13ea44ef0c36f13e0cbd5e1"
+      sha256: "946dade95b25f653355fadbbfeba12f82b386cef73b9715763c654b84f7f6578"
       url: "https://pub.dev"
     source: hosted
-    version: "1.23.1"
+    version: "1.25.0"
   flutter_edge_ai_rag:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_rag
-      sha256: "477d7a3d7c93577732a5b985b96b3c4b31082fe3088e49d500d56a1f143a0c2e"
+      sha256: f622d5b4c86d73127cf5dbdfc3d96e6a8f7a6e921d518ae1dd3cb5b0deade610
       url: "https://pub.dev"
     source: hosted
-    version: "1.3.0"
+    version: "1.3.2"
   flutter_edge_ai_speech:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_speech
-      sha256: e1fe065161f16afe8fcffdb19a8427c4a10082d3851a694d2c41f18f3e40bd22
+      sha256: b4e675a87fc9859465b94f3f025cc548a9d292cada348d29e84a861f95a7273b
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.1"
+    version: "0.8.0"
   flutter_edge_ai_sqlite:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_sqlite
-      sha256: f541bd96a656dc5db8d87be077ece4485fb7514f173a8616c720a659985f7f50
+      sha256: c363a316eabfec7656ce6b7c31404e6ba3910aae6b24f621f942a238071bf77a
       url: "https://pub.dev"
     source: hosted
-    version: "2.3.0"
+    version: "2.3.1"
   flutter_inappwebview:
     dependency: transitive
     description:
@@ -407,50 +415,55 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_litert
-      sha256: e9fb853fa184e6b112865c477497876fd18077562e57721fbbefd9abe251b07b
+      sha256: "0d5bb4b7f9456ef57a7b7f24c63aa357f295de32f6e93ce3a6b557124c6008a5"
       url: "https://pub.dev"
     source: hosted
-    version: "4.3.0"
+    version: "4.5.0"
   flutter_local_notifications:
     dependency: transitive
     description:
       name: flutter_local_notifications
-      sha256: "9ee28742343dd13df758bb4185e8ded37ac2d1aeca6648c3ba7862c99797517e"
+      sha256: cc29d7a6fd2487ae9e62f8f8bfe1a57a38cf7fa929b15bcbf6caed760c07829f
       url: "https://pub.dev"
     source: hosted
-    version: "22.3.2"
+    version: "23.2.0"
   flutter_local_notifications_linux:
     dependency: transitive
     description:
       name: flutter_local_notifications_linux
-      sha256: "3b89a4bf095fa5f8a99beeabf982c5bd506c3ad25e7b9e61da945e994dc5b615"
+      sha256: bcbcf3c15e33b6866805092308f5f6ef27e1191874f6a92ef59213a0812a79a2
       url: "https://pub.dev"
     source: hosted
-    version: "8.0.2"
+    version: "9.0.0"
   flutter_local_notifications_platform_interface:
     dependency: transitive
     description:
       name: flutter_local_notifications_platform_interface
-      sha256: "43c3761d916c9bd3d5c7ebbc44d82f4990329840c0c5d62ad5260cc1b5d399bd"
+      sha256: "4a49db4ce3d633ebc85c85b5fa959572600ec10bd097419c454579444308a0a0"
       url: "https://pub.dev"
     source: hosted
-    version: "12.2.0"
+    version: "13.0.0"
   flutter_local_notifications_web:
     dependency: transitive
     description:
       name: flutter_local_notifications_web
-      sha256: "516afaf97a2d1e67a036c6617321b00d205d72f7a67b6eccf936cd565f985878"
+      sha256: "6643bc279ad092f27e1cbb036efd38de7e836709a679cbd876f7dda65ab9f278"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.0"
+    version: "2.1.1"
   flutter_local_notifications_windows:
     dependency: transitive
     description:
       name: flutter_local_notifications_windows
-      sha256: "6f43bdd03b171b7a90f22647506fea33e2bb12294b7c7c7a3d690e960a382945"
+      sha256: b020302f4163596b3896284e9b92832bb18b3cf66d38f18d563a9c341c9e7e55
       url: "https://pub.dev"
     source: hosted
-    version: "3.1.1"
+    version: "4.1.0"
+  flutter_localizations:
+    dependency: transitive
+    description: flutter
+    source: sdk
+    version: "0.0.0"
   flutter_plugin_android_lifecycle:
     dependency: transitive
     description:
@@ -675,10 +688,10 @@ packages:
     dependency: transitive
     description:
       name: litertlm_dart
-      sha256: "1f4317e12b0fff63d00c15564990bccd1b18ed8a4fab64fda83b351e4753c320"
+      sha256: "4c25a1332e3b86bb38eb640af31f84ee198be2cba707d4bbed43219d0efbf94f"
       url: "https://pub.dev"
     source: hosted
-    version: "0.20.1+1"
+    version: "0.21.0"
   logging:
     dependency: transitive
     description:
@@ -703,6 +716,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.0"
+  material_ui:
+    dependency: transitive
+    description:
+      name: material_ui
+      sha256: "78e38fa3f51c5210da9f4880a5ced6104286d03bec9852bc36339f204e80c626"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.14.0"
   meta:
     dependency: transitive
     description:

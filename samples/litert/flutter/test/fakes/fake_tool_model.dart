@@ -90,14 +90,14 @@ final class UnparsedToolCallTurn extends ScriptedTurn {
   final String raw;
 }
 
-abstract class _SessionBase extends InferenceModelSession {}
+abstract base class _SessionBase extends InferenceModelSession {}
 
 /// The `.litertlm` FFI session for an agent chat: it buffers queries,
 /// plays [script] one turn per `getResponseAsync`, and exposes
 /// `lastRawResponse` like the real one. [stopGeneration] cancels natively
 /// only while a reply streams and ends that stream cleanly; with
 /// [closeOnCancel] false the test ends it with [finish].
-class FakeToolSession extends _SessionBase with RawSdkResponseSession {
+base class FakeToolSession extends _SessionBase with RawSdkResponseSession {
   FakeToolSession(this._script, {this.tools = const []});
 
   final List<ScriptedTurn> _script;
@@ -256,7 +256,7 @@ class FakeToolSession extends _SessionBase with RawSdkResponseSession {
   );
 
   @override
-  Future<void> close() async {
+  Future<void> closeSession() async {
     closed = true;
     _streaming = false;
     await _reply?.close();
@@ -283,7 +283,7 @@ final class const ChatArgs({
 /// An [InferenceModel] without an engine whose sessions play [script] (one
 /// list for the model: a rebuilt chat continues where the last one
 /// stopped). One session slot, like the FFI model.
-class FakeToolModel extends InferenceModel {
+base class FakeToolModel extends InferenceModel {
   /// [maxTokens]: the context window (a small-context NPU build has 1280).
   /// [activeBackend]: where the engine runs (a stopped turn is rewound in
   /// place on the GPU and the CPU, rebuilt from text on the NPU).
@@ -366,6 +366,9 @@ class FakeToolModel extends InferenceModel {
         maxFunctionBufferLength: request.maxFunctionBufferLength,
         systemInstruction: request.systemInstruction,
         maxOutputTokens: request.maxOutputTokens,
+        visualTokenBudget: request.visualTokenBudget,
+        thinkingTokenBudget: request.thinkingTokenBudget,
+        repetitionPenalty: request.repetitionPenalty,
         responseFormat: request.responseFormat,
       ),
     );
@@ -381,12 +384,5 @@ class FakeToolModel extends InferenceModel {
   }
 
   @override
-  void addCloseListener(void Function() listener) {}
-
-  @override
-  Future<void> close() async {
-    for (final session in created) {
-      await session.close();
-    }
-  }
+  Future<void> closeModel() async {}
 }

@@ -33,7 +33,8 @@ val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
 
 android {
     namespace = "com.google.ai.edge.examples.litert_edge_demos"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications 23 (via flutter_edge_ai_agent) compiles against API 37.
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

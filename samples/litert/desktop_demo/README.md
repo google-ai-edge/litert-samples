@@ -111,7 +111,7 @@ hooks:
 | Windows | Windows 11, Visual Studio 2022 with "Desktop development with C++", Developer Mode on (Flutter plugins need symlinks), the Visual C++ Redistributable on machines that run the build |
 | NPU | Intel Core Ultra Series 3 (Panther Lake) with the Intel NPU driver; or macOS 27 on Apple silicon (the Neural Engine); or an NVIDIA RTX GPU ([above](#nvidia-rtx)) |
 | Memory | measured on a 64 GB Panther Lake laptop, with the 12B loaded on all three processors at once; Act 2's 12B also ran on a 24 GB Mac. Act 4's 26B on the GPU peaked at an 11.3 GB memory footprint on a 64 GB Mac mini (32K window) and at a 20.2 GB working set on Panther Lake (16K window). Loading an NPU build writes its weights to `%TEMP%` first (about 13 GB for the 26B) |
-| Disk | the models (above), and the GPU caches LiteRT-LM writes on a model's first GPU load, up to the model's own size again (the 12B's are 6 GB). Core AI keeps about 1 GB or more per model in `~/Library/Caches/coreai-cache`, and each load writes about 900 MB to `$(getconf DARWIN_USER_TEMP_DIR)com.apple.MetalPerformanceShadersGraph/mpsgraph-<pid>-*`, which the app removes when it closes the engine on quit (a crash or a kill leaves it: delete those folders with the app closed); RTX keeps its compiled engines in the app's support folder |
+| Disk | the models (above), and the GPU caches LiteRT-LM writes on a model's first GPU load, up to the model's own size again (the 12B's are 6 GB). Core AI keeps about 1 GB or more per model in `~/Library/Caches/coreai-cache`, and each load needs about 900 MB free for a moment in `$(getconf DARWIN_USER_TEMP_DIR)com.apple.MetalPerformanceShadersGraph/`, removed when the load ends; RTX keeps its compiled engines in the app's support folder |
 | Network | the first build downloads the LiteRT-LM native libraries and Google's prebuilt LiteRT-LM (GitHub releases, SHA-256 checked); with `nvidia_npu`, NVIDIA's runtimes from PyPI (`files.pythonhosted.org`) |
 | Optional | `ffmpeg` on the PATH (or `FFMPEG=…`) for recording Act 3 to video; [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) for watts on Windows |
 
@@ -237,7 +237,7 @@ answer, so the boxes are what is turned into vectors at that moment, and counts 
   [litert-community/embeddinggemma-2-text-vision-440m-litert-lm](https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm),
   `…_Intel_PTL.litertlm` for the NPU. The app gives images 70 vision tokens, the budget all of them were tuned and
   measured at. An NPU build runs only on its own NPU: on Linux, or on a Mac before macOS 27, set `ACT3_EYES_BACKEND` to `gpu` or
-  `cpu` with `eg2-440m-dash-eyes.litertlm`. On macOS 27 an EmbeddingGemma 2 `_coreai` file runs on `npu`; there are no
+  `cpu` with `eg2-440m-dash-eyes.litertlm`. On macOS 27 the 740m's Core AI file, `embeddinggemma-2-740m_coreai.litertlm`, runs on `npu`; there are no
   bundled deciders for it, so the app fits them from the examples.
 - **The deciders.** For the two Panther Lake files on the NPU, the fine-tune and Google's, the app loads the ones
   in `assets/eyes/deciders/`, fitted on thousands of frames (a decider is bound to its model file's name and size, so

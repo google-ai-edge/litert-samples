@@ -640,6 +640,10 @@ class EmbedderService implements VisualMemoryEmbedder {
         return const Result.error(EmbedderServiceClosedException());
       }
       final problem = _mismatch(model, widened) ?? await _probe(model);
+      if (_closed) {
+        await _closeQuietly(model);
+        return const Result.error(EmbedderServiceClosedException());
+      }
       if (problem == null) {
         _model = model;
         _imageEmbedded = false;
@@ -670,15 +674,20 @@ class EmbedderService implements VisualMemoryEmbedder {
   }
 
   /// After a failed [enableImages]: keeps [old] when the failed reload left
-  /// it open, otherwise loads the text and audio embedder again (the
-  /// knowledge base's). Whether one is loaded afterwards.
+  /// it open and it still answers (`isClosed` is true only once a close has
+  /// ended, so a model still closing looks open), otherwise closes it and
+  /// loads the text and audio embedder again (the knowledge base's), never
+  /// two at a time. Whether one is loaded afterwards.
   Future<bool> _restore(EmbeddingModel old) async {
     if (_closed) return false;
     if (!old.isClosed) {
-      _model = old;
-      return true;
+      final problem = await _probe(old);
+      // [close] may have run meanwhile: it closed [old] itself.
+      if (_closed) return false;
+      if (problem == null) return true;
     }
-    if (identical(_model, old)) _model = null;
+    await _unload(old);
+    if (_closed) return false;
     try {
       final model = await _load(_config);
       if (_closed) {
@@ -686,6 +695,10 @@ class EmbedderService implements VisualMemoryEmbedder {
         return false;
       }
       final problem = _mismatch(model, _config) ?? await _probe(model);
+      if (_closed) {
+        await _closeQuietly(model);
+        return false;
+      }
       if (problem != null) {
         debugPrint('[EmbedderService] reload without images: $problem');
         await _closeQuietly(model);

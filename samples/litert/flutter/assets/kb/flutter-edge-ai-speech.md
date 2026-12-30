@@ -14,7 +14,7 @@ flutter_edge_ai_speech is on-device speech for flutter_edge_ai — STT, TTS, and
 
 STT works end-to-end for moonshine-tiny (raw-PCM seq2seq), Whisper and Parakeet (log-mel) via LiteRtSttBackend. TTS works end-to-end for Matcha, Qwen3-TTS and Inflect-Nano-v2 via LiteRtTtsBackend; kokoro and supertonic are follow-ons. Both backends are pure factories — the model is selected per install via SttModelType or TtsModelType, not by the backend.
 
-STT and TTS run through FFI on Android, iOS, macOS, Linux and Windows. Web is a stub: both throw UnsupportedError. On macOS the app needs the same setup as every LiteRT-LM feature — Swift Package Manager off for the app and the post_install block in macos/Podfile — or STT and TTS fail to load; since flutter_edge_ai_litertlm 1.17.0 the error says so. Every flutter_edge_ai_litertlm release contains the fix for Windows STT and TTS, which older engine releases failed with CreateTensorBufferFromHostMemory status=3.
+STT and TTS run through FFI on Android, iOS, macOS, Linux and Windows. Web is a stub: both throw UnsupportedError. On macOS they need no setup of their own since flutter_edge_ai_litertlm 1.22.0: the post_install block an older macos/Podfile carries can be removed. Every flutter_edge_ai_litertlm release contains the fix for Windows STT and TTS, which older engine releases failed with CreateTensorBufferFromHostMemory status=3.
 
 ## Rules for using the speech package
 

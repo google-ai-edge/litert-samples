@@ -151,7 +151,7 @@ Where a call comes back as text rather than structured tool calls — the web SD
 
 ### Three things to know about the LiteRT-LM tool path
 
-- `ToolChoice.none` cannot take the declarations back out on a `.litertlm`, because the runtime holds them.
+- On a `.litertlm`, a chat opened with `ToolChoice.none` never shows the model the tools. `ToolChoice.none` for one message keeps the model from calling a tool, but the model still knows the tools and may write the call as text.
 - FunctionGemma is an action model — it often ends its turn at the call rather than narrating the result. Render the tool's own result in the UI, and reach for Gemma 4 when you want the model to talk about what came back.
 - `.task` models through MediaPipe have no native tool path, so they keep the text wire format flutter_edge_ai renders itself.
 
@@ -175,4 +175,4 @@ Nothing after the tool result: the symptom is that the call arrives, the result 
 
 ## Function calling on the web
 
-Function calling works on the `.litertlm` web engine, which is otherwise an early-preview, text-only engine. Constrained decoding is left off there (LiteRT-LM issue 2434 aborts the next turn after a tool call when it is on), so the call's JSON shape is not grammar-enforced on the web. Pass `modelType`, because the web engines fall back to `ModelType.gemmaIt` when it is left out. On the web `createSession` and `createChat` hold one slot: a second `createChat` while the first is open hands back the open session, history and all. Close the chat before creating the next, or use `openChat` for conversations that run side by side. For agent-style skills defined in `SKILL.md` files, which run on top of this function-calling loop, see the separate `flutter_edge_ai_agent` package.
+Function calling works on the `.litertlm` web engine, which is an early preview. Constrained decoding is left off there (LiteRT-LM issue 2434 aborts the next turn after a tool call when it is on), so the call's JSON shape is not grammar-enforced on the web. Pass `modelType`, because the web engines fall back to `ModelType.gemmaIt` when it is left out. On the web `createSession` and `createChat` hold one slot: a second `createChat` while the first is open hands back the open session, history and all. Close the chat before creating the next, or use `openChat` for conversations that run side by side. For agent-style skills defined in `SKILL.md` files, which run on top of this function-calling loop, see the separate `flutter_edge_ai_agent` package.

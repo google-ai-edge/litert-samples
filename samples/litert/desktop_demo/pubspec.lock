@@ -258,18 +258,18 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_edge_ai
-      sha256: "8b69d920e36821d4c5b203979f097518ff2ddb482a42e09637093d0e6f66c612"
+      sha256: "2ea9f8a0f1458d4dc63b89caf3c14df86d5ed330f354896a1899e7d486bbf43d"
       url: "https://pub.dev"
     source: hosted
-    version: "2.9.3"
+    version: "2.9.4"
   flutter_edge_ai_litertlm:
     dependency: "direct main"
     description:
       name: flutter_edge_ai_litertlm
-      sha256: "96028b2552089a7caae2ba25d933757cb24ab932651d876834784d3f6a152338"
+      sha256: "946dade95b25f653355fadbbfeba12f82b386cef73b9715763c654b84f7f6578"
       url: "https://pub.dev"
     source: hosted
-    version: "1.25.0-dev.20261214"
+    version: "1.25.0"
   flutter_gpu:
     dependency: transitive
     description: flutter
@@ -446,10 +446,10 @@ packages:
     dependency: transitive
     description:
       name: litertlm_dart
-      sha256: da2e9bf3632f0bce6f4740bbe07dfacaa9490970bf10920fbfcdb6df8c242b82
+      sha256: "4c25a1332e3b86bb38eb640af31f84ee198be2cba707d4bbed43219d0efbf94f"
       url: "https://pub.dev"
     source: hosted
-    version: "0.21.0-dev.20261214"
+    version: "0.21.0"
   logging:
     dependency: transitive
     description:

@@ -133,10 +133,7 @@ void main() {
       'android_x64',
     ]) {
       final npu = npuAvailabilityFor(abi, const _NoProbe());
-      expect(
-        (npu as NpuUnavailable).reason,
-        'no NPU dispatch stack ships for $abi',
-      );
+      expect((npu as NpuUnavailable).reason, 'this app runs no NPU on $abi');
     }
   });
 
@@ -389,14 +386,14 @@ void main() {
       }
     });
 
-    test('a vendor the plugin has no dispatch for', () {
+    test('a vendor this app does not run', () {
       expect(
         npuBuildRefusal(
           const LiteRtLmNpuTarget(vendor: 'Acme', soc: 'X1'),
           'android_arm64',
         ),
-        'compiled for the Acme X1 NPU, and litertlm_dart runs '
-        'Qualcomm, Google Tensor, MediaTek and Intel NPU builds only',
+        'compiled for the Acme X1 NPU, and this app runs Qualcomm and Intel '
+        'NPU builds only',
       );
     });
   });

@@ -48,7 +48,7 @@ enum _Path { plain, agent }
 
 /// [FakeToolModel] whose session creation can be held ([createGate]): a
 /// chat rebuild (budget guard, interrupted skill) then stays in progress.
-class _GatedToolModel extends FakeToolModel {
+base class _GatedToolModel extends FakeToolModel {
   Completer<void>? createGate;
 
   @override

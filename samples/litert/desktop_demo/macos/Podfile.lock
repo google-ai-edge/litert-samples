@@ -3,9 +3,9 @@ PODS:
     - FlutterMacOS
   - file_selector_macos (0.0.1):
     - FlutterMacOS
-  - flutter_edge_ai (2.9.3):
+  - flutter_edge_ai (2.9.4):
     - FlutterMacOS
-  - flutter_edge_ai_litertlm (1.25.0-dev.20261214):
+  - flutter_edge_ai_litertlm (1.25.0):
     - FlutterMacOS
   - FlutterMacOS (1.0.0)
   - large_file_handler (0.5.0):
@@ -42,8 +42,8 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   connectivity_plus: 4adf20a405e25b42b9c9f87feff8f4b6fde18a4e
   file_selector_macos: 3af0fddc391c32a6a3956a7d3898ca3a86057a4f
-  flutter_edge_ai: 25e4daf92623ad71aeef6a957af97e65a467ad08
-  flutter_edge_ai_litertlm: 3cffe448a96d3e7a02a289e6052986a926b982ef
+  flutter_edge_ai: 428d0463f05e20876d531c74d6b34b572845a6e5
+  flutter_edge_ai_litertlm: c3da4d6955c8a0cffda196fa1396bd7642b5071e
   FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
   large_file_handler: b337fef756ae925be9c28112a81c7c4275d91c45
   shared_preferences_foundation: a7c3904f2dedb3701dd1903cb152ef5e7df92422
