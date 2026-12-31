@@ -47,7 +47,7 @@ class TextClassificationHelper(private val context: Context) {
         initClassifier()
     }
 
-    /** As the result of sound classification, this value emits map of probabilities */
+    /** As the result of text classification, this value emits a map of probabilities */
     val percentages: SharedFlow<Pair<FloatArray, Long>>
         get() = _percentages
     private val _percentages = MutableSharedFlow<Pair<FloatArray, Long>>(

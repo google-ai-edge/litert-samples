@@ -51,7 +51,7 @@ class ImageClassificationHelper(
         var delegate: Delegate = DEFAULT_DELEGATE,
         /** Number of output classes of the TFLite model.  */
         var resultCount: Int = DEFAULT_RESULT_COUNT,
-        /** Probability value above which a class is labeled as active (i.e., detected) the display.  */
+        /** Probability value above which a class is labeled as active (i.e., detected) on the display.  */
         var probabilityThreshold: Float = DEFAULT_THRESHOLD,
         /** Number of threads to be used for ops that support multi-threading.
          * threadCount>= -1. Setting numThreads to 0 has the effect of disabling multithreading,
@@ -72,7 +72,7 @@ class ImageClassificationHelper(
 
     }
 
-    /** As the result of sound classification, this value emits map of probabilities */
+    /** As the result of image classification, this value emits a map of probabilities */
     val classification: SharedFlow<ClassificationResult>
         get() = _classification
     private val _classification = MutableSharedFlow<ClassificationResult>(

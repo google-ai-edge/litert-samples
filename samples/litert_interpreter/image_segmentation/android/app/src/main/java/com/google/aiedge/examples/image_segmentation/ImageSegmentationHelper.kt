@@ -45,7 +45,7 @@ class ImageSegmentationHelper(private val context: Context) {
         private const val TAG = "ImageSegmentation"
     }
 
-    /** As the result of sound classification, this value emits map of probabilities */
+    /** As the result of image segmentation, this value emits a map of probabilities */
     val segmentation: SharedFlow<SegmentationResult>
         get() = _segmentation
     private val _segmentation = MutableSharedFlow<SegmentationResult>(
