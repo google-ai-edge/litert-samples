@@ -90,8 +90,8 @@ dependencies {
   implementation("com.google.ai.edge.litert:litert:2.3.0")
   implementation("com.google.ai.edge.litert:litert-gpu:2.3.0")
   // NPU of the SM8850 (Galaxy S26) for phonon-2 and phonon-2.5-english, whose encoders are compiled
-  // ahead of time with Qualcomm AI Runtime 2.50: uncomment both lines, instead of the Qualcomm
-  // runtime modules above.
+  // ahead of time with Qualcomm AI Runtime 2.50, and for nemotron-3.5-asr-streaming-0.6b: uncomment
+  // both lines, instead of the Qualcomm runtime modules above.
   // implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.3.0")
   // implementation("com.qualcomm.qti:qnn-runtime:2.50.0")
   implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
@@ -99,7 +99,10 @@ dependencies {
   implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
   implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.6.2")
   implementation(files("libs/jlibrosa-1.1.8-SNAPSHOT-jar-with-dependencies.jar"))
-  implementation(project(":litert_npu_runtime_libraries:runtime_strings"))
+  // The strings of the NPU runtime modules, when settings.gradle.kts included them.
+  if (findProject(":litert_npu_runtime_libraries:runtime_strings") != null) {
+    implementation(project(":litert_npu_runtime_libraries:runtime_strings"))
+  }
   testImplementation(libs.junit)
   testImplementation("org.json:json:20231013")
   androidTestImplementation(libs.androidx.junit)

@@ -54,6 +54,12 @@ data class ModelConfig(
   val windowSeconds: List<Float> = emptyList(),
   val encoderSignature: String = "serving_default",
   val npuSocModels: List<String> = emptyList(),
+  /** A streaming model's Hugging Face repo, e.g. "litert-community/<name>"; empty for the rest. */
+  val streamingRepo: String = "",
+  /** The repo revision (commit hash) the files are downloaded from. */
+  val streamingRevision: String = "",
+  /** The size in bytes of every file of the repo that the app downloads. */
+  val streamingFileBytes: Map<String, Long> = emptyMap(),
 )
 
 @Serializable
@@ -75,6 +81,9 @@ private data class ModelConfigJson(
   val windowSeconds: List<Float> = emptyList(),
   val encoderSignature: String = "serving_default",
   val npuSocModels: List<String> = emptyList(),
+  val streamingRepo: String = "",
+  val streamingRevision: String = "",
+  val streamingFileBytes: Map<String, Long> = emptyMap(),
 )
 
 /** Manager for model metadata. */
@@ -115,6 +124,9 @@ class ModelMetadataManager(jsonString: String) {
       windowSeconds = config.windowSeconds,
       encoderSignature = config.encoderSignature,
       npuSocModels = config.npuSocModels,
+      streamingRepo = config.streamingRepo,
+      streamingRevision = config.streamingRevision,
+      streamingFileBytes = config.streamingFileBytes,
     )
   }
 

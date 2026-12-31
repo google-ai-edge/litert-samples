@@ -44,6 +44,17 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
+                <!-- The script of the bundled example, shown when the example is picked. -->
+                <TextView
+                    android:id="@+id/example_script"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/example_script"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -69,6 +80,18 @@
                         android:text="@string/start_recording"
                         app:icon="@android:drawable/ic_btn_speak_now" />
                 </LinearLayout>
+
+                <!-- A row of its own: three buttons in one row wrap their labels on a narrow
+                     phone. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/example_audio_button"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/example_audio"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
 
                 <!-- Audio Player Controls -->
                 <LinearLayout
@@ -143,6 +166,25 @@
                     android:text="@string/model" />
             </com.google.android.material.textfield.TextInputLayout>
 
+            <!-- The language prompt of a streaming model, from its processor_config.json. -->
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/language_selector_layout"
+                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="@string/language"
+                android:layoutDirection="ltr"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <AutoCompleteTextView
+                    android:id="@+id/language_selector"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="none" />
+            </com.google.android.material.textfield.TextInputLayout>
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -199,6 +241,7 @@
 
         <!-- Transcription Result Card -->
         <com.google.android.material.card.MaterialCardView
+            android:id="@+id/transcription_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             app:cardCornerRadius="12dp"
