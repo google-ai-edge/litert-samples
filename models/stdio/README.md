@@ -5,8 +5,9 @@
 
 `omni_stdio_binary` builds a program that keeps a LiteRT Omni model loaded and
 answers requests on stdin. LiteRT CLI starts it for `litert run` and
-`litert serve`. The requests and answers are described in
-[`omni/omni_stdio.h`](omni/omni_stdio.h).
+`litert serve`. [`PROTOCOL.md`](PROTOCOL.md) describes the
+requests and answers, and [`verify_omni_stdio.py`](verify_omni_stdio.py) checks a
+program or a plugin.
 
 ## Example: Whisper
 
