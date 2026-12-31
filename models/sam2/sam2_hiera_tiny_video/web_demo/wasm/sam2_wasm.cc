@@ -74,11 +74,8 @@ class Sam2Chain {
     if (!consts.ok()) return Fail(consts.status());
     s2v::Sam2VideoConfig config;
     config.image.image_size = image_size;
-    std::vector<sam2::WeightSpec> specs = sam2::GetWeightSpecs(config.image);
-    std::vector<sam2::WeightSpec> vspecs = s2v::GetVideoWeightSpecs(config);
-    specs.insert(specs.end(), vspecs.begin(), vspecs.end());
-    WeightMap weights;
-    if (auto st = sam2::LoadWeightSpecs(weights_path, specs, weights);
+    WeightMap weights;  // SAM 2.1 or EdgeTAM (adapts `config`)
+    if (auto st = s2v::LoadAnyVideoWeights(weights_path, config, weights);
         !st.ok()) {
       return Fail(st);
     }
@@ -112,9 +109,10 @@ class Sam2Chain {
       }
       return std::make_shared<litert::CompiledModel>(std::move(*model));
     };
+    compile_ = compile;
     auto sam2_model = compile(sam2_tflite_path);
     if (!sam2_model.ok()) return Fail(sam2_model.status());
-    PipelineOptions options;
+    PipelineOptions options = options_;
     options.nmm = nmm;
     options.scratch_dir = "/tmp";
     auto p = Sam2Pipeline::Create(env_, *sam2_model, *std::move(consts),
@@ -122,6 +120,19 @@ class Sam2Chain {
     if (!p.ok()) return Fail(p.status());
     pipeline_ = std::move(*p);
     return true;
+  }
+
+  // Compiles the Depth Anything model (da2_main) and attaches it. Call
+  // before setGeometry. async.
+  bool SetDepthModel(std::string tflite_path) {
+    auto model = compile_(tflite_path);
+    if (!model.ok()) return Fail(model.status());
+    return Check(pipeline_->SetDepthModel(*model));
+  }
+  int DepthSize() const { return pipeline_ ? pipeline_->depth_size() : 0; }
+  val ReadDepth(int t) {
+    auto d = pipeline_->Depth(t);
+    return d ? Read(*d) : val::null();
   }
 
   int ImageSize() const { return pipeline_ ? pipeline_->image_size() : 0; }
@@ -140,8 +151,62 @@ class Sam2Chain {
   int FrameStride() const { return pipeline_->geometry().stride; }
   int FrameBuffer() const { return BufferId(pipeline_->frame()); }
   int OutputBuffer() const { return BufferId(pipeline_->output()); }
+  int MaskBuffer(int object, int t) const {
+    const FrameResult* r = pipeline_ ? pipeline_->Result(object, t) : nullptr;
+    return r ? BufferId(r->low_mask) : 0;
+  }
 
   bool Encode(int t) { return Check(pipeline_->Encode(t)); }
+
+  // ---- real-time analysis path (call setPipelineOptions before init) ----
+  // batches: trackb{B} sizes in the model (e.g. [2,3,4,5,6]): all objects step
+  // in ONE graph run. composite=false: no display composite per step; read
+  // everything with pack(t) + readPacked() instead.
+  // pack_maps / pack_feats: the Pack(t) layout (AddPackSignature); with
+  // pack_feats the relation features are computed on the GPU and pack_maps
+  // can drop the mask / depth maps from the readback.
+  void SetPipelineOptions(val batches, bool composite, bool pack_maps, bool pack_feats) {
+    options_.track_batches.clear();
+    const int n = batches["length"].as<int>();
+    for (int i = 0; i < n; ++i) options_.track_batches.push_back(batches[i].as<int>());
+    options_.composite = composite;
+    options_.pack_maps = pack_maps;
+    options_.pack_feats = pack_feats;
+  }
+  void SetFastOptions(bool fast_composite, int rel_grid) {
+    options_.fast_composite = fast_composite;
+    options_.rel_grid = rel_grid;
+  }
+  // Pack(t) + GPU camera shift (2 floats at the end of the pack). Before init.
+  void SetPackCamera(bool on) { options_.pack_cam = on; }
+  // Encode, also running Depth Anything on this frame when with_depth. async.
+  bool EncodeWithDepth(int t, bool with_depth) {
+    return Check(pipeline_->Encode(t, with_depth));
+  }
+  // One GPU stage packs masks, scores, ious (6 slots), the newest depth <= t
+  // and the last relation scores into one buffer. async.
+  bool Pack(int t) { return Check(pipeline_->Pack(t)); }
+  int PackedFloats() const {
+    auto p = pipeline_ ? pipeline_->packed() : nullptr;
+    if (!p) return 0;
+    auto n = p->PackedSize();
+    return n.ok() ? static_cast<int>(*n / sizeof(float)) : 0;
+  }
+  int PackedBuffer() const { return BufferId(pipeline_->packed()); }
+  int PackedDepthFrame() const { return pipeline_->packed_depth_frame(); }
+  // The packed buffer in one readback (async).
+  val ReadPacked() {
+    auto p = pipeline_->packed();
+    if (!p) return val::null();
+    auto n = p->PackedSize();
+    const int id = BufferId(p);
+    if (!n.ok() || id <= 0) return Read(*p);
+    const int bytes[1] = {static_cast<int>(*n)};
+    std::vector<float> out(*n / sizeof(float));
+    if (!lrtjs_read_many(&id, bytes, 1, out.data())) return val::null();
+    return Floats(out);
+  }
+  void Reset() { pipeline_->Reset(); }
   // clicks: [{x, y, label}] in model space (S x S).
   bool Prompt(int object, int t, val clicks) {
     std::vector<Click> cs;
@@ -234,6 +299,7 @@ class Sam2Chain {
     o.set("encode", t.encode_ms);
     o.set("step", t.step_ms);
     o.set("composite", t.composite_ms);
+    o.set("depth", t.depth_ms);
     return o;
   }
   std::string LastError() const { return error_; }
@@ -254,7 +320,9 @@ class Sam2Chain {
   }
 
   std::shared_ptr<litert::Environment> env_;
+  ModelCompiler compile_;
   std::unique_ptr<Sam2Pipeline> pipeline_;
+  PipelineOptions options_;
   std::string error_;
 };
 
@@ -267,6 +335,9 @@ EMSCRIPTEN_BINDINGS(sam2_chain) {
       .constructor<>()
       .function("buildSam2Model", &Sam2Chain::BuildSam2Model)
       .function("init", &Sam2Chain::Init, async())
+      .function("setDepthModel", &Sam2Chain::SetDepthModel, async())
+      .function("depthSize", &Sam2Chain::DepthSize)
+      .function("readDepth", &Sam2Chain::ReadDepth, async())
       .function("imageSize", &Sam2Chain::ImageSize)
       .function("setMemorySize", &Sam2Chain::SetMemorySize)
       .function("setResultRetention", &Sam2Chain::SetResultRetention)
@@ -277,7 +348,17 @@ EMSCRIPTEN_BINDINGS(sam2_chain) {
       .function("frameStride", &Sam2Chain::FrameStride)
       .function("frameBuffer", &Sam2Chain::FrameBuffer)
       .function("outputBuffer", &Sam2Chain::OutputBuffer)
+      .function("maskBuffer", &Sam2Chain::MaskBuffer)
       .function("encode", &Sam2Chain::Encode, async())
+      .function("setPipelineOptions", &Sam2Chain::SetPipelineOptions)
+      .function("setFastOptions", &Sam2Chain::SetFastOptions)
+      .function("encodeWithDepth", &Sam2Chain::EncodeWithDepth, async())
+      .function("pack", &Sam2Chain::Pack, async())
+      .function("packedFloats", &Sam2Chain::PackedFloats)
+      .function("packedBuffer", &Sam2Chain::PackedBuffer)
+      .function("packedDepthFrame", &Sam2Chain::PackedDepthFrame)
+      .function("readPacked", &Sam2Chain::ReadPacked, async())
+      .function("reset", &Sam2Chain::Reset)
       .function("prompt", &Sam2Chain::Prompt, async())
       .function("track", &Sam2Chain::Track, async())
       .function("composite", &Sam2Chain::Composite, async())

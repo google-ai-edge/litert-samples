@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Live video analysis · Tensor API</title>
+  <link rel="stylesheet" href="/src/style.css" />
+  <link rel="stylesheet" href="/src/live/live.css" />
+</head>
+<body>
+<div class="app liveApp">
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <h1>Live video analysis <span class="muted">· SAM 2 + Depth + Decision API + Gemma 4</span></h1>
+    </div>
+    <div class="badges">
+      <span class="pill" id="backendPill">Loading…</span>
+      <span class="pill ghost" id="perfPill">– fps</span>
+      <a class="pill ghost link" href="./">Segment page</a>
+      <details class="about">
+        <summary title="About this demo">About</summary>
+        <div class="aboutBody">
+          Everything runs on this device, on WebGPU. Per frame, one C++ ModelChain (LiteRT Tensor API, compiled to
+          WebAssembly and lowered directly to ML Drift WebGPU, no .tflite; <code>?backend=litert</code> for LiteRT.js) runs
+          SAM 2.1 with all objects in one batched step, Depth Anything V2 every few frames, and a
+          Tensor API <b>pack graph</b> that turns the masks and depth into 1,474 relation features (8 object slots) on the GPU (areas,
+          boxes, contact rings, depth continuity, hulls). One small readback per frame, pipelined.
+          <br /><br />The Decision API (TypeScript) turns those into relations (touching, in / on, moving together,
+          moving up…), an event log and rule signals with effects. When the clip ends, Gemma 4 (WebGPU) gets the
+          log, the signals and annotated keyframes, and writes the highlights.
+          <br /><br />Keys: <kbd>1</kbd>…<kbd>9</kbd> clip · <kbd>Space</kbd> start / stop · <kbd>D</kbd> depth view ·
+          <kbd>L</kbd> event log · <kbd>R</kbd> relations · <kbd>I</kbd> pipeline · <kbd>H</kbd> highlights.
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <main class="liveWorkspace">
+    <!-- Left column: video stage + compact tabbed controls underneath -->
+    <section class="leftCol">
+      <div class="stage">
+        <div class="canvasWrap" id="canvasWrap">
+          <canvas id="gview" width="640" height="360" hidden></canvas>
+          <canvas id="view" width="640" height="360"></canvas>
+          <div class="overlayMsg" id="overlayMsg">
+            <div class="spinner" id="spinner"></div>
+            <p id="overlayText">Loading models…</p>
+            <div class="progress slim" id="loadProgress"><div class="bar" id="loadBar"></div></div>
+          </div>
+        </div>
+        <div class="transport">
+          <button class="icon" id="playBtn" title="Start / stop (space)" disabled>▶</button>
+          <div class="scrub"><canvas id="timeline" height="14"></canvas></div>
+          <button class="quickBtn" id="depthQuickBtn" type="button" title="Toggle rainbow depth map (D)" aria-pressed="false">Depth</button>
+          <button class="quickBtn on" id="relQuickBtn" type="button" title="Toggle relationship lines on video" aria-pressed="true">Relations</button>
+          <span class="counter" id="counter">0.0 / 0.0 s</span>
+        </div>
+        <p class="stats" id="stats"></p>
+      </div>
+
+      <section class="ctrlCard">
+        <div class="ctrlHead">
+          <nav class="seg mini ctrlTabs" id="dockTabs" role="tablist" aria-label="Controls">
+            <button data-tab="clip" class="on" role="tab">1 · Clip</button>
+            <button data-tab="rules" role="tab">2 · Objects &amp; rules</button>
+            <button data-tab="run" role="tab">3 · View</button>
+          </nav>
+          <button class="btn primary runInline" id="runBtn" disabled>Start analysis</button>
+        </div>
+        <div class="ctrlBody" id="dock" data-tab="clip">
+          <div class="ctrlPane" data-panel="clip">
+            <div class="clips" id="clips"></div>
+            <p class="hint clipHint" id="clipInfo"></p>
+          </div>
+          <div class="ctrlPane" data-panel="rules">
+            <ul class="objs" id="objs"></ul>
+            <ul class="rules" id="rules"></ul>
+          </div>
+          <div class="ctrlPane" data-panel="run">
+            <div class="labeled">
+              <span>View</span>
+              <div class="seg" id="viewSeg" role="radiogroup" aria-label="View">
+                <button data-v="masks" class="on">Masks</button>
+                <button data-v="depth" title="Depth Anything V2 rainbow depth map">Depth</button>
+                <button data-v="clean" title="Video and effects only">Clean</button>
+              </div>
+            </div>
+            <div class="labeled">
+              <span>Relations</span>
+              <div class="seg" id="relSeg" role="radiogroup" aria-label="Show relationship lines on video">
+                <button data-v="on" class="on">Show</button>
+                <button data-v="off">Hide</button>
+              </div>
+            </div>
+            <p class="hint">Toggle <b>Depth</b> (red near → blue far) or <b>Relations</b> lines on the video anytime; switch tabs on the right to inspect live signals, logs, and pipeline stages.</p>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Right column: live inspector (top) + spacious Gemma 4 analysis & chat (bottom) -->
+    <aside class="rightCol">
+      <section class="sideCard inspectorCard">
+        <div class="sideHead">
+          <div class="seg mini" id="sideTabs" role="tablist" aria-label="Real-time inspector">
+            <button data-v="signals" class="on" role="tab" title="Decision API signals fired in real time">Signals</button>
+            <button data-v="log" role="tab" title="Live temporal relation event log (L)">Event log</button>
+            <button data-v="rels" role="tab" title="Per-frame geometric relations &amp; depth (R)">Relations</button>
+            <button data-v="pipe" role="tab" title="WebGPU pipeline stages &amp; Gemma 4 context (I)">Pipeline</button>
+          </div>
+          <span class="muted sideMeta" id="sigCount"></span>
+        </div>
+        <div class="sidePane" id="pane-signals">
+          <ul class="feed" id="feed"><li class="empty">Signals from the Decision API appear here, live.</li></ul>
+        </div>
+        <div class="sidePane" id="pane-log" hidden>
+          <ul class="feed evFeed" id="eventFeed"><li class="empty">Continuous relation events (start–end spans) appear here in real time.</li></ul>
+        </div>
+        <div class="sidePane" id="pane-rels" hidden>
+          <div class="relSnapObjs" id="relSnapObjs"></div>
+          <ul class="rels relDetail" id="relDetail"><li class="empty">Start analysis to inspect live geometric relations and object depth.</li></ul>
+        </div>
+        <div class="sidePane" id="pane-pipe" hidden>
+          <div class="pipeBox" id="pipeBox">
+            <p class="emptyPipe">Start analysis to inspect live WebGPU stages, packed GPU features, and the Gemma 4 context.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="sideCard gemmaCard">
+        <div class="gemmaHead">
+          <div class="gemmaTitle">
+            <h2>Gemma 4 analysis</h2>
+            <span class="muted" id="gemmaMeta"></span>
+          </div>
+          <div class="gemmaActions">
+            <select id="gemmaModel" aria-label="Gemma model" title="Gemma 4 in the browser (WebGPU)">
+              <option value="web:gemma4-e4b">E4B web</option>
+              <option value="web:gemma4-e2b">E2B web</option>
+              <option value="off">Off</option>
+            </select>
+            <button class="btn sm" id="hlBtn" disabled title="Highlights from the log + keyframes (H)">Highlights</button>
+          </div>
+        </div>
+        <div class="kfs" id="kfs"></div>
+        <div class="answer" id="answer"><span class="m">When the clip ends, Gemma 4 reads the event log, the signals and annotated keyframes and writes the highlights.</span></div>
+        <div class="gemmaFoot">
+          <div class="qs" id="qs"></div>
+          <form class="row gemma" id="askForm" autocomplete="off">
+            <div class="askBox"><input id="ask" type="text" placeholder="Ask Gemma 4 about this video…" aria-label="Question" /></div>
+            <button class="btn sm" id="askBtn" type="submit" disabled>Ask</button>
+          </form>
+        </div>
+      </section>
+    </aside>
+  </main>
+</div>
+<script type="module" src="/src/live/main.ts"></script>
+</body>
+</html>

@@ -69,6 +69,14 @@ ABSL_FLAG(bool, reuse_tflite, false,
 ABSL_FLAG(bool, build_only, false, "Serialize the SAM 2 model and exit");
 ABSL_FLAG(std::string, accelerator, "cpu", "cpu | gpu");
 ABSL_FLAG(std::string, gpu_precision, "fp16", "fp16 | fp32");
+ABSL_FLAG(std::string, gpu_buffer_storage, "default",
+          "default | buffer | texture2d");
+ABSL_FLAG(std::string, attention, "raw", "raw | sdpa (SAM 2 build)");
+ABSL_FLAG(std::string, norms, "raw", "raw | composite (SAM 2 build)");
+ABSL_FLAG(bool, fast_composite, false,
+          "Run composite SDF outline at 2x mask grid instead of display res");
+ABSL_FLAG(int, rel_grid, 0,
+          "RelFeatures grid size (0 = mask_grid, e.g. 48 for faster GPU pack)");
 ABSL_FLAG(std::string, frames_rgba, "", "Raw uint8 RGBA clip [T, H, W, 4]");
 ABSL_FLAG(int, width, 0, "Clip width");
 ABSL_FLAG(int, height, 0, "Clip height");
@@ -76,8 +84,26 @@ ABSL_FLAG(int, frames, 0, "Frames to process (0 = all in the file)");
 ABSL_FLAG(std::string, prompts, "",
           "obj@frame:x,y,label;x,y,label|obj@frame:... — normalized frame "
           "coordinates, label 1 positive / 0 negative");
-ABSL_FLAG(int, nmm, 7, "Memory slots: 2 | 7");
-ABSL_FLAG(std::string, effect, "overlay", "overlay | spotlight | cutout");
+ABSL_FLAG(std::string, readback, "all",
+          "Per-frame host readback: all (masks + scores of every object) | one "
+          "(object 0's score only: a single sync, to time the GPU work) | "
+          "pack (one packed buffer: masks, scores, depth)");
+ABSL_FLAG(int, nmm, 7, "Memory slots: 1 | 2 | 7");
+ABSL_FLAG(std::string, track_nmms, "2,7",
+          "Memory slot counts exported as track{n} / trackb{B}_{n} (must hold 7)");
+ABSL_FLAG(std::string, track_batches, "",
+          "Comma list of batch sizes B >= 2 with a trackb{B} signature (all "
+          "objects stepped in one graph), e.g. 2,3,4,5,6");
+ABSL_FLAG(bool, composite, true,
+          "Run composite (display image); false = analysis only");
+ABSL_FLAG(int, depth_every, 1,
+          "With --depth_tflite and --readback=pack: depth on every N-th frame");
+ABSL_FLAG(std::string, depth_precision, "",
+          "GPU precision of the depth model (default: --gpu_precision)");
+ABSL_FLAG(std::string, effect, "overlay",
+          "overlay | spotlight | cutout | depth | bokeh");
+ABSL_FLAG(std::string, depth_tflite, "",
+          "Depth Anything model (da2_main); needed by depth / bokeh");
 ABSL_FLAG(double, stroke, 3.0, "Outline width, display px");
 ABSL_FLAG(std::string, dump_dir, "", "Dump directory (empty = no dumps)");
 ABSL_FLAG(std::string, dump_rgb, "0",
@@ -129,16 +155,41 @@ absl::Status Dump(const std::string& path, const std::vector<float>& v) {
   return absl::OkStatus();
 }
 
-absl::StatusOr<litert::Options> MakeOptions() {
+std::vector<int> ParseInts(const std::string& spec) {
+  std::vector<int> out;
+  for (absl::string_view s : absl::StrSplit(spec, ',', absl::SkipEmpty())) {
+    int v;
+    if (absl::SimpleAtoi(s, &v)) out.push_back(v);
+  }
+  return out;
+}
+
+absl::StatusOr<litert::Options> MakeOptions(std::string precision = "") {
+  if (precision.empty()) precision = absl::GetFlag(FLAGS_gpu_precision);
   auto options = litert::Options::Create();
   if (!options) return absl::InternalError("Options::Create failed");
   const bool gpu = absl::GetFlag(FLAGS_accelerator) == "gpu";
   options->SetHardwareAccelerators(gpu ? litert::HwAccelerators::kGpu
                                        : litert::HwAccelerators::kCpu);
-  if (gpu && absl::GetFlag(FLAGS_gpu_precision) == "fp32") {
+  if (gpu) {
     auto gpu_options = options->GetGpuOptions();
     if (gpu_options) {
-      gpu_options->SetPrecision(litert::GpuOptions::Precision::kFp32);
+      if (precision == "fp32") {
+        gpu_options->SetPrecision(litert::GpuOptions::Precision::kFp32);
+      } else if (precision != "fp16") {
+        return absl::InvalidArgumentError("--gpu_precision must be fp16|fp32");
+      }
+      const std::string storage = absl::GetFlag(FLAGS_gpu_buffer_storage);
+      if (storage == "buffer") {
+        gpu_options->SetBufferStorageType(
+            litert::GpuOptions::BufferStorageType::kBuffer);
+      } else if (storage == "texture2d") {
+        gpu_options->SetBufferStorageType(
+            litert::GpuOptions::BufferStorageType::kTexture2D);
+      } else if (storage != "default") {
+        return absl::InvalidArgumentError(
+            "--gpu_buffer_storage must be default|buffer|texture2d");
+      }
     }
   }
   return std::move(*options);
@@ -157,18 +208,29 @@ absl::Status Run() {
     const auto t0 = Clock::now();
     s2v::Sam2VideoConfig config;
     config.image.image_size = S;
-    std::vector<sam2::WeightSpec> specs = sam2::GetWeightSpecs(config.image);
-    std::vector<sam2::WeightSpec> vspecs = s2v::GetVideoWeightSpecs(config);
-    specs.insert(specs.end(), vspecs.begin(), vspecs.end());
+    const std::string attention = absl::GetFlag(FLAGS_attention);
+    const std::string norms = absl::GetFlag(FLAGS_norms);
+    if (attention != "raw" && attention != "sdpa") {
+      return absl::InvalidArgumentError("--attention must be raw|sdpa");
+    }
+    if (norms != "raw" && norms != "composite") {
+      return absl::InvalidArgumentError("--norms must be raw|composite");
+    }
+    config.image.use_sdpa_composite = attention == "sdpa";
+    config.image.use_layer_norm_composite = norms == "composite";
+    // SAM 2.1 or EdgeTAM (detected from the file; adapts `config`).
     WeightMap weights;
-    if (auto st =
-            sam2::LoadWeightSpecs(absl::GetFlag(FLAGS_weights), specs, weights);
+    if (auto st = s2v::LoadAnyVideoWeights(absl::GetFlag(FLAGS_weights), config,
+                                           weights);
         !st.ok()) {
       return st;
     }
+    if (config.perceiver) std::cout << "model: EdgeTAM" << std::endl;
     ModelFactory factory;
     if (auto st = AddSam2Signatures(factory, config, weights,
-                                    consts->track_sparse);
+                                    consts->track_sparse,
+                                    ParseInts(absl::GetFlag(FLAGS_track_batches)),
+                                    ParseInts(absl::GetFlag(FLAGS_track_nmms)));
         !st.ok()) {
       return st;
     }
@@ -183,9 +245,9 @@ absl::Status Run() {
   auto env_or = litert::Environment::Create({});
   if (!env_or) return absl::InternalError("Environment::Create failed");
   auto env = std::make_shared<litert::Environment>(std::move(*env_or));
-  auto compile = [&](const std::string& path)
+  auto compile = [&](const std::string& path, std::string precision = "")
       -> absl::StatusOr<std::shared_ptr<litert::CompiledModel>> {
-    auto options = MakeOptions();
+    auto options = MakeOptions(precision);
     if (!options.ok()) return options.status();
     auto model = litert::CompiledModel::Create(*env, path, *options);
     if (!model) {
@@ -204,13 +266,24 @@ absl::Status Run() {
 
   PipelineOptions popts;
   popts.nmm = absl::GetFlag(FLAGS_nmm);
+  popts.track_batches = ParseInts(absl::GetFlag(FLAGS_track_batches));
+  popts.composite = absl::GetFlag(FLAGS_composite);
+  popts.fast_composite = absl::GetFlag(FLAGS_fast_composite);
+  popts.rel_grid = absl::GetFlag(FLAGS_rel_grid);
   popts.scratch_dir = absl::GetFlag(FLAGS_dump_dir).empty()
                           ? "/tmp"
                           : absl::GetFlag(FLAGS_dump_dir);
-  auto pipeline = Sam2Pipeline::Create(env, *sam2_model, *std::move(consts),
-                                       compile, popts);
+  auto pipeline = Sam2Pipeline::Create(
+      env, *sam2_model, *std::move(consts),
+      [&](const std::string& path) { return compile(path); }, popts);
   if (!pipeline.ok()) return pipeline.status();
   Sam2Pipeline& p = **pipeline;
+  if (const std::string dt = absl::GetFlag(FLAGS_depth_tflite); !dt.empty()) {
+    auto depth_model = compile(dt, absl::GetFlag(FLAGS_depth_precision));
+    if (!depth_model.ok()) return depth_model.status();
+    if (auto st = p.SetDepthModel(*depth_model); !st.ok()) return st;
+    std::cout << "depth model: " << p.depth_size() << " px" << std::endl;
+  }
 
   // ---- 3. Clip.
   const int W = absl::GetFlag(FLAGS_width), H = absl::GetFlag(FLAGS_height);
@@ -222,9 +295,15 @@ absl::Status Run() {
   clip.seekg(0);
   if (absl::GetFlag(FLAGS_frames) > 0) T = std::min(T, absl::GetFlag(FLAGS_frames));
   if (auto st = p.SetGeometry(W, H); !st.ok()) return st;
+  if (absl::GetFlag(FLAGS_readback) == "pack") {
+    // Streaming: results are read every frame; keep only what depth reuse needs.
+    p.SetResultRetention(std::max(2, absl::GetFlag(FLAGS_depth_every)));
+  }
   const std::string fx = absl::GetFlag(FLAGS_effect);
   p.SetEffect(fx == "spotlight" ? Effect::kSpotlight
               : fx == "cutout"  ? Effect::kCutout
+              : fx == "depth"   ? Effect::kDepth
+              : fx == "bokeh"   ? Effect::kBokeh
                                 : Effect::kOverlay,
               static_cast<float>(absl::GetFlag(FLAGS_stroke)));
 
@@ -241,8 +320,9 @@ absl::Status Run() {
   const FrameGeometry& geo = p.geometry();
   std::vector<uint8_t> rgba(frame_bytes);
   std::vector<float> frame(static_cast<size_t>(H) * geo.stride * 4, 0.f);
-  std::vector<double> enc_ms, step_ms, frame_ms;
+  std::vector<double> enc_ms, step_ms, frame_ms, wall_ms, conv_ms, upload_ms, rb_ms;
   for (int t = 0; t < T; ++t) {
+    const auto w0 = Clock::now();
     clip.read(reinterpret_cast<char*>(rgba.data()), frame_bytes);
     for (int y = 0; y < H; ++y) {
       for (int x = 0; x < W * 4; ++x) {
@@ -250,9 +330,14 @@ absl::Status Run() {
             rgba[(static_cast<size_t>(y) * W) * 4 + x] / 255.f;
       }
     }
+    conv_ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - w0).count());
     const auto f0 = Clock::now();
     if (auto st = WriteFloats(*p.frame(), frame); !st.ok()) return st;
-    if (auto st = p.Encode(t); !st.ok()) return st;
+    upload_ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - f0).count());
+    const bool pack = absl::GetFlag(FLAGS_readback) == "pack";
+    const bool depth_now =
+        pack && p.has_depth() && t % std::max(1, absl::GetFlag(FLAGS_depth_every)) == 0;
+    if (auto st = p.Encode(t, depth_now); !st.ok()) return st;
     enc_ms.push_back(p.last_times().encode_ms);
     for (const Prompt& pr : *prompts) {
       if (pr.frame != t) continue;
@@ -270,9 +355,36 @@ absl::Status Run() {
                            Clock::now() - f0).count());
 
     std::vector<std::string> line;
-    for (int k = 0; k < kMaxObjects; ++k) {
+    const auto r0 = Clock::now();
+    const bool read_one = absl::GetFlag(FLAGS_readback) == "one";
+    if (pack) {
+      if (auto st = p.Pack(t); !st.ok()) return st;
+      auto packed = ReadFloats(*p.packed());
+      if (!packed.ok()) return packed.status();
+      const int mg = S / 4, plane = mg * mg;
+      for (int k = 0; k < kMaxObjects; ++k) {
+        const float score = (*packed)[kMaxObjects * plane + k];
+        if (score <= -1000.f) continue;  // absent slot
+        const int fg = static_cast<int>(std::count_if(
+            packed->begin() + k * plane, packed->begin() + (k + 1) * plane,
+            [](float v) { return v > 0; }));
+        line.push_back(absl::StrCat("obj", k, " fg=", fg, " score=", score));
+      }
+      if (!dump.empty()) {
+        if (auto st = Dump(absl::StrCat(dump, "/packed_f", t, ".f32"), *packed);
+            !st.ok()) {
+          return st;
+        }
+      }
+    }
+    for (int k = 0; k < kMaxObjects && !pack; ++k) {
       const FrameResult* r = p.Result(k, t);
       if (!r) continue;
+      if (read_one) {
+        auto score = ReadFloats(*r->object_score);
+        if (!score.ok()) return absl::InternalError("readback failed");
+        break;
+      }
       auto mask = ReadFloats(*r->low_mask);
       auto score = ReadFloats(*r->object_score);
       auto iou = ReadFloats(*r->iou);
@@ -282,6 +394,7 @@ absl::Status Run() {
       const int fg = static_cast<int>(
           std::count_if(mask->begin(), mask->end(), [](float v) { return v > 0; }));
       line.push_back(absl::StrCat("obj", k, " fg=", fg, " score=", (*score)[0]));
+      if (dump.empty()) continue;
       if (!dump.empty()) {
         if (auto st = Dump(absl::StrCat(dump, "/mask_o", k, "_f", t, ".f32"), *mask);
             !st.ok()) {
@@ -294,7 +407,7 @@ absl::Status Run() {
         }
       }
     }
-    if (!dump.empty()) {
+    if (!dump.empty() && !pack) {
       auto px = p.pixels();
       if (!px.ok()) return px.status();
       auto pixels = ReadFloats(**px);
@@ -302,6 +415,14 @@ absl::Status Run() {
       if (auto st = Dump(absl::StrCat(dump, "/pixels_f", t, ".f32"), *pixels);
           !st.ok()) {
         return st;
+      }
+      if (auto d = p.Depth(t)) {
+        auto depth = ReadFloats(*d);
+        if (!depth.ok()) return depth.status();
+        if (auto st = Dump(absl::StrCat(dump, "/depth_f", t, ".f32"), *depth);
+            !st.ok()) {
+          return st;
+        }
       }
       if (rgb_spec == "all" ||
           std::find(rgb_frames.begin(), rgb_frames.end(), t) != rgb_frames.end()) {
@@ -313,6 +434,9 @@ absl::Status Run() {
         }
       }
     }
+    rb_ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - r0).count());
+    // end to end: host conversion, encode, prompts, track, mask readback (no dumps)
+    wall_ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - w0).count());
     std::cout << "frame " << t << ": " << absl::StrJoin(line, "  ") << std::endl;
   }
   auto median = [](std::vector<double> v) {
@@ -321,7 +445,10 @@ absl::Status Run() {
     return v[v.size() / 2];
   };
   std::cout << "median ms: encode " << median(enc_ms) << "  step "
-            << median(step_ms) << "  frame " << median(frame_ms) << std::endl;
+            << median(step_ms) << "  frame " << median(frame_ms);
+  std::cout << "  wall " << median(wall_ms) << "  convert " << median(conv_ms) << "  upload "
+            << median(upload_ms) << "  readback " << median(rb_ms);
+  std::cout << std::endl;
   if (!dump.empty()) {
     std::ofstream meta(dump + "/meta.json");
     meta << "{\"size\": " << S << ", \"width\": " << W << ", \"height\": " << H

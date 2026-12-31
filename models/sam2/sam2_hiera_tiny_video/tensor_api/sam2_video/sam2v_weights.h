@@ -26,6 +26,13 @@ std::vector<WeightSpec> GetVideoWeightSpecs(const Sam2VideoConfig& config);
 absl::Status LoadVideoWeights(const Sam2VideoConfig& config,
                               const std::string& path, WeightMap& weights);
 
+// Loads a whole video weight file: SAM 2.1 (image + video specs, shape-
+// checked) or EdgeTAM (detected by its spatial_perceiver.* keys; every tensor
+// loaded as stored), and adapts `config` to EdgeTAM (2 memory-attention
+// layers, perceiver-latent memory slots).
+absl::Status LoadAnyVideoWeights(const std::string& path,
+                                 Sam2VideoConfig& config, WeightMap& weights);
+
 // Synthetic video weights for a shape/route check (image keys come from
 // sam2_image's generator).
 void MakeSyntheticVideoWeights(const Sam2VideoConfig& config, unsigned seed,

@@ -48,13 +48,35 @@ fi
 (cd "$SAMPLES" && bazel build --noenable_platform_specific_config --copt=-w //models/sam2/sam2_hiera_tiny_video/web_demo/cc:sam2_chain_main)
 BIN="$SAMPLES/bazel-bin/models/sam2/sam2_hiera_tiny_video/web_demo/cc/sam2_chain_main"
 
+SAM2_ATTENTION="${SAM2_ATTENTION:-raw}"
+SAM2_NORMS="${SAM2_NORMS:-raw}"
 for S in "${SIZES[@]}"; do
   W="$ARTROOT/sam2_tiny_${S}_video.safetensors"
   # 3. Smaller inputs: same learned weights, resolution tables re-derived by HF.
   [ "$S" = 1024 ] || [ -f "$W" ] || "$PY" "$HERE/export_weights.py" --size "$S" --base "$BASE" --out "$W"
   # 4. Author + serialize the SAM 2 model with the Tensor API.
   "$BIN" --weights="$W" --image_size="$S" --host_consts="$CONSTS" \
+    --attention="$SAM2_ATTENTION" --norms="$SAM2_NORMS" \
     --sam2_tflite="$MODELS/sam2_chain_$S.tflite" --build_only
   ln -f "$W" "$MODELS/" 2>/dev/null || cp -f "$W" "$MODELS/"
 done
+
+# 5. Depth Anything V2 Small (Apache-2.0), authored with the Tensor API to read
+#    the SAM 2 pixels tensor of each size: app/public/models/da2_s{S}_d378.tflite
+#    (DA2_GRID=19 -> 266 px, DA2_GRID=14 -> 196 px depth, faster).
+DA2_GRID="${DA2_GRID:-27}"
+DA2_ATTENTION="${DA2_ATTENTION:-$SAM2_ATTENTION}"
+DA2_NORMS="${DA2_NORMS:-$SAM2_NORMS}"
+DA2_FP16_SAFE="${DA2_FP16_SAFE:-false}"
+DA2_W="$ARTROOT/da2_small.safetensors"
+[ -f "$DA2_W" ] || "$PY" "$HERE/export_da2.py" --grids 27 19 14 --out "$DA2_W"
+(cd "$SAMPLES" && bazel build --noenable_platform_specific_config --copt=-w //models/sam2/sam2_hiera_tiny_video/web_demo/cc:da2_main)
+for S in "${SIZES[@]}"; do
+  "$SAMPLES/bazel-bin/models/sam2/sam2_hiera_tiny_video/web_demo/cc/da2_main" --weights="$DA2_W" \
+    --input_size="$S" --grid="$DA2_GRID" \
+    --attention="$DA2_ATTENTION" --norms="$DA2_NORMS" --fp16_safe="$DA2_FP16_SAFE" \
+    --out="$MODELS/da2_s${S}_d$((14 * DA2_GRID)).tflite"
+done
+ln -f "$DA2_W" "$MODELS/" 2>/dev/null || cp -f "$DA2_W" "$MODELS/"
+
 ls -la "$MODELS"

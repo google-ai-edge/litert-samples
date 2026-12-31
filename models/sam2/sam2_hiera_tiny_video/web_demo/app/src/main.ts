@@ -22,7 +22,7 @@
 // frames into the pipeline (GPU copies) and blits its output.
 
 import {runTurn, type ToolContext, type ToolEvent} from './agent';
-import {ChainRuntime, clearModelCache, type Effect, type ProfileMode, type RunProfile} from './chain/runtime';
+import {ChainRuntime, clearModelCache, DEPTH_EFFECTS, type Effect, type ProfileMode, type RunProfile} from './chain/runtime';
 import {type DraftBox, GpuView, type Marker} from './display';
 import {DEFAULT_SERVER, detect as gemmaDetect, type GemmaBox, type GemmaResult, listModels as gemmaModels} from './gemma';
 import {detectWeb, isWebModel, type LlmInference, loadWebGemma, WEB_MODELS, webEngine, webGemmaLoaded, webGemmaSupported, webModel} from './gemma_web';
@@ -36,7 +36,7 @@ const q = new URLSearchParams(location.search);
 
 /** Object colours; object k uses pipeline slot k (the composite graph's palette). */
 const COLORS: Array<[number, number, number]> = [[76, 141, 255], [255, 158, 44], [62, 207, 142],
-  [240, 82, 156], [170, 110, 255], [250, 204, 21]];
+  [240, 82, 156], [170, 110, 255], [250, 204, 21], [56, 217, 232], [248, 113, 113]];
 // One colour per object; the loaded wasm pipeline may compile fewer slots.
 const maxObjects = () => Math.min(COLORS.length, state.engine?.maxObjects ?? COLORS.length);
 const MAX_CLICKS = 8;
@@ -139,8 +139,9 @@ const state = {
   frame: 0,
   effect: 'overlay' as Effect,
   stroke: 3,
-  nmm: (q.get('nmm') === '7' ? 7 : 2) as 7 | 2,
-  size: (Number(q.get('size')) in MODELS ? Number(q.get('size')) : 384) as ModelSize,
+  nmm: (q.get('nmm') === '7' ? 7 : q.get('nmm') === '1' ? 1 : 2) as 7 | 2 | 1,
+  size: (q.get('arch') === 'edgetam' ? 512
+      : Number(q.get('size')) in MODELS ? Number(q.get('size')) : 384) as ModelSize,
   loading: false,
   live: null as Live | null,
   liveDisplay: (q.get('livedisplay') === 'aligned' ? 'aligned' : 'smooth') as LiveDisplay,
@@ -197,7 +198,7 @@ const CAM = ((q.get('cam') ?? '').match(/^(\d+)x(\d+)$/)?.slice(1).map(Number) ?
 // wall times, with the normal (overlapped) queue. ?profile=gpu: also waits for
 // the GPU after the upload and after every signature, so each row is that
 // stage's CPU + GPU time (the total gets longer; use it to split the time).
-const PROFILE = (['cpu', 'gpu'].includes(q.get('profile') ?? '') ? q.get('profile') : null) as ProfileMode;
+const PROFILE = (['cpu', 'gpu', 'ops'].includes(q.get('profile') ?? '') ? q.get('profile') : null) as ProfileMode;
 const profFrames: Array<Record<string, number>> = [];
 function recordProfile(stages: {upload: number; encode: number; track: number; read: number; total: number},
                        runs: RunProfile[]) {
@@ -261,7 +262,7 @@ async function applyGeometry() {
   const rt = state.engine, src = source();
   if (!rt || !src) return;
   await exclusive(() => rt.setGeometry(src.width, src.height));
-  gpuView ??= new GpuView(view, marks, rt.device);
+  gpuView ??= new GpuView(view, marks, rt.device, rt.bufferLayout);
   gpuView.resize(src.width, src.height);
   rt.setEffect(state.effect, state.stroke);
   rt.setMemorySize(state.nmm);
@@ -274,34 +275,82 @@ function markersFor(t: number): Marker[] {
     ? o.point.pts.map((p) => ({...p, color: o.color})) : []);
 }
 
-/** Draws the pipeline's current composite + markers. */
+/** Default to Direct ML Drift WebGPU unless ?backend=litert or an explicit .tflite ?model= is requested. */
+// ?arch=edgetam: EdgeTAM (RepViT encoder + Spatial Perceiver memory) through the same Tensor API
+// pipeline; its 16x16 perceiver windows need an input side that is a multiple of 256 (512 here).
+const EDGETAM = q.get('arch') === 'edgetam';
+const DEFAULT_BACKEND = (q.get('backend') === 'litert' || (q.get('backend') === null && q.has('model'))
+  ? 'litert' : 'mldrift') as 'litert' | 'mldrift';
+/** Draws the pipeline's current composite + markers + relations. */
+const WGSL_COMP = q.get('wgsl_comp') !== null ? q.get('wgsl_comp') === '1' : DEFAULT_BACKEND === 'mldrift';
+const useWgslOverlay = () => WGSL_COMP && state.effect === 'overlay';
 function present(t: number) {
   const rt = state.engine;
   if (!rt || !gpuView) return;
-  gpuView.show(rt.outputBuffer);
+  rt.flush();
+  if (useWgslOverlay() && rt.uploadTexture) {
+    const masks = Array.from({length: 8}, (_, k) => rt.maskBuffer(k, t));
+    gpuView.showOverlay(rt.uploadTexture, masks, rt.imageSize / 4, state.stroke);
+  } else {
+    gpuView.show(rt.outputBuffer);
+  }
   gpuView.drawMarkers(markersFor(t));
 }
+
+const objectName = (o: TrackedObject) =>
+  o.label ? o.label : `Object ${state.objects.indexOf(o) + 1}`;
 
 async function loadEngine(size: ModelSize) {
   state.loading = true;
   refresh();
   const old = state.engine;
   state.engine = null;
+  const backend = DEFAULT_BACKEND;
   const precision = (q.get('precision') as 'fp16' | 'fp32') ?? 'fp16';
-  const label = `C++ ModelChain (wasm) · LiteRT.js WebGPU ${precision} · ${size}px`;
+  const arch = EDGETAM ? 'EdgeTAM · ' : '';
+  const label = backend === 'mldrift'
+      ? `${arch}C++ Tensor API · Direct ML Drift WebGPU ${precision} · ${size}px`
+      : `${arch}C++ ModelChain (wasm) · LiteRT.js WebGPU ${precision} · ${size}px`;
   $('backendPill').textContent = `${label} · loading`;
   try {
     await queue;
     const {url, mb} = MODELS[size];
+    const modelUrl = q.get('model') ? asset(`models/${q.get('model')}`)
+        : EDGETAM ? asset(`models/edgetam_chain_${size}.tflite`) : url;
+    const trackBatches = q.get('batches') !== null
+      ? q.get('batches')!.split(',').map(Number).filter((n) => n >= 2)
+      : (backend === 'mldrift' ? [2, 3, 4, 5, 6, 7] : undefined);
+    const trackNmms = backend === 'mldrift'
+      ? (q.has('nmm') ? [state.nmm] : [1, 2])
+      : undefined;
+    const depthGrid = Number(q.get('dgrid')) || (Number(q.get('depth')) === 196 ? 14 : Number(q.get('depth')) === 266 ? 19 : 19);
     const rt = await ChainRuntime.create({
-      modelUrl: url,
-      hostConstsUrl: asset('models/sam2_host_consts.safetensors'),
-      weightsUrl: q.get('build') === 'browser' ? asset(`models/sam2_tiny_${size}_video.safetensors`) : undefined,
+      backend,
+      modelUrl,
+      hostConstsUrl: asset(EDGETAM ? 'models/edgetam_host_consts.safetensors'
+                                   : 'models/sam2_host_consts.safetensors'),
+      weightsUrl: (backend === 'mldrift' || q.get('build') === 'browser')
+          ? asset(EDGETAM ? `models/edgetam_${size}_video.safetensors`
+                          : `models/sam2_tiny_${size}_video.safetensors`) : undefined,
+      // Depth Anything V2 Small, authored with the Tensor API (da2_main); ?depth=0 skips it,
+      // ?depth=266 picks the DA2_GRID=19 build.
+      depthModelUrl: q.get('depth') === '0' ? undefined
+          : asset(`models/da2_s${size}_d${Number(q.get('depth')) || 378}.tflite`),
+      depthWeightsUrl: (backend === 'mldrift' && q.get('depth') !== '0')
+          ? asset('models/da2_small.safetensors') : undefined,
+      depthGrid,
       imageSize: size,
       litertWasm: asset('litert-wasm/'),
       chainWasm: asset('wasm/'),
       nmm: state.nmm,
+      trackNmms,
       precision,
+      depthPrecision: (q.get('dprec') as 'fp16' | 'fp32') ?? (backend === 'mldrift' ? 'fp16' : 'fp32'),
+      trackBatches,
+      composite: !WGSL_COMP,
+      fastComposite: q.get('fast_comp') === '1',
+      gpuHint: q.get('gpu') ?? undefined,
+      tiledGemmMode: q.get('tgemm') !== null ? Number(q.get('tgemm')) : undefined,
       cache: q.get('cache') !== '0',  // ?cache=0: always download
       onProgress: (stage, f) => showOverlay(
           f === undefined ? `${stage}…` : `${stage} (${size}px) · ${(f * mb).toFixed(0)} / ${mb} MB`,
@@ -310,7 +359,17 @@ async function loadEngine(size: ModelSize) {
     old?.dispose();
     rt.setProfile(PROFILE);
     state.engine = rt;
-    $('backendPill').textContent = label;
+    const hasDepth = rt.depthSize > 0;
+    for (const b of $('fxSeg').querySelectorAll<HTMLButtonElement>('button[data-depth]')) {
+      b.disabled = !hasDepth;
+      if (!hasDepth) b.title = 'Depth model not loaded (tools/build_models.sh builds da2_*.tflite)';
+    }
+    if (!hasDepth && DEPTH_EFFECTS.includes(state.effect)) {
+      state.effect = 'overlay';
+      for (const b of $('fxSeg').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === 'overlay');
+    }
+    $('backendPill').textContent = [label, hasDepth ? `Depth Anything V2 ${rt.depthSize}px` : '']
+        .filter(Boolean).join(' · ');
     state.loading = false;
     if (source()) {
       await applyGeometry();
@@ -432,7 +491,7 @@ function resetSelected() {
   if (state.live) void exclusive(async () => {
     // Show the change right away (smooth mode redraws on the next camera frame).
     if (state.live && state.liveDisplay === 'aligned') {
-      await state.engine?.composite(state.live.maskT);
+      if (!useWgslOverlay()) await state.engine?.composite(state.live.maskT);
       present(state.live.maskT);
     }
   });
@@ -484,7 +543,7 @@ function render() {
     if (!rt || !state.clip || state.live) return;
     const t = state.frame;
     uploadClipFrame(t);
-    await rt.composite(t);
+    if (!useWgslOverlay()) await rt.composite(t);
     present(t);
   }).catch((e) => console.error(e));
 }
@@ -592,9 +651,12 @@ function refresh() {
   }
   for (const b of $('sizeSeg').querySelectorAll('button')) {
     // The live loop runs on the current pipeline; switching would dispose it mid-frame.
-    b.disabled = state.tracking || state.loading || state.busy || live;
+    // EdgeTAM's 16x16 perceiver windows need a multiple of 256 px: only 512 is exported.
+    const edgetamLocked = EDGETAM && Number(b.dataset.v) !== 512;
+    b.disabled = state.tracking || state.loading || state.busy || live || edgetamLocked;
     b.dataset.title ??= b.title;
-    b.title = live ? 'Stop the camera to switch models' : b.dataset.title;
+    b.title = live ? 'Stop the camera to switch models'
+        : edgetamLocked ? 'EdgeTAM runs at 512 px (input must be a multiple of 256)' : b.dataset.title;
     b.classList.toggle('on', Number(b.dataset.v) === state.size);
   }
   $<HTMLButtonElement>('demoBtn').disabled = state.tracking;
@@ -848,7 +910,8 @@ function useAgent(): boolean {
   return q.get('agent') !== '0' && isWebModel($<HTMLSelectElement>('gemmaModel').value);
 }
 
-const EFFECT_NAMES: Record<string, Effect> = {overlay: 'overlay', spotlight: 'spotlight', cutout: 'cutout'};
+const EFFECT_NAMES: Record<string, Effect> = {overlay: 'overlay', spotlight: 'spotlight', cutout: 'cutout',
+                                              depth: 'depth', bokeh: 'bokeh'};
 
 /** What the tools can do to the app. */
 const appActions: AppActions = {
@@ -1083,6 +1146,44 @@ async function track() {
   const times: number[] = [];
   try {
     await exclusive(async () => {
+      const pipelineReadback = rt.isDirectMlDrift && PROFILE !== 'gpu' && PROFILE !== 'ops';
+      let pending: {
+        t: number;
+        active: TrackedObject[];
+        masks: Promise<Array<Float32Array | null>>;
+        t0: number;
+      } | null = null;
+      let lastFinish = 0;
+      const recordFrameUi = (ft: number, active: TrackedObject[], took: number) => {
+        times.push(took);
+        scrubber.value = String(ft);
+        $('counter').textContent = `${ft + 1} / ${n}`;
+        drawTimeline();
+        setStats(took, active.length);
+        const done = ft - start + 1, total = n - start;
+        const avg = times.slice(-5).reduce((a, b) => a + b, 0) / Math.min(times.length, 5);
+        $('progressBar').style.width = `${(100 * done / total).toFixed(1)}%`;
+        $('perfPill').textContent = `${took.toFixed(0)} ms / frame`;
+        $('trackInfo').textContent = `Tracking ${objs.length} object${objs.length > 1 ? 's' : ''}: frame ` +
+            `${done} / ${total} · ${(1000 / avg).toFixed(1)} fps · ~${Math.ceil((total - done) * avg / 1000)} s left`;
+      };
+      const finishPending = async () => {
+        if (!pending) return;
+        const p = pending;
+        pending = null;
+        const masks = await p.masks;
+        const res = state.results.get(p.t) ?? new Map<number, Float32Array>();
+        state.results.set(p.t, res);
+        p.active.forEach((o, i) => {
+          const m = masks[i];
+          if (m) res.set(o.id, m); else res.delete(o.id);
+        });
+        const now = performance.now();
+        const took = lastFinish ? (now - lastFinish) : (now - p.t0);
+        lastFinish = now;
+        recordFrameUi(p.t, p.active, took);
+      };
+
       for (let t = start; t < n && !state.stop; t++) {
         const t0 = performance.now();
         uploadClipFrame(t);
@@ -1098,21 +1199,19 @@ async function track() {
         state.frame = t;
         present(t);
         const active = objs.filter((o) => o.point!.frame <= t);
-        await collect(t, active);
-        const took = performance.now() - t0;
-        times.push(took);
-        scrubber.value = String(t);
-        $('counter').textContent = `${t + 1} / ${n}`;
-        drawTimeline();
-        setStats(took, active.length);
-        const done = t - start + 1, total = n - start;
-        const avg = times.slice(-5).reduce((a, b) => a + b, 0) / Math.min(times.length, 5);
-        $('progressBar').style.width = `${(100 * done / total).toFixed(1)}%`;
-        $('perfPill').textContent = `${took.toFixed(0)} ms / frame`;
-        $('trackInfo').textContent = `Tracking ${objs.length} object${objs.length > 1 ? 's' : ''}: frame ` +
-            `${done} / ${total} · ${(1000 / avg).toFixed(1)} fps · ~${Math.ceil((total - done) * avg / 1000)} s left`;
+        if (pipelineReadback) {
+          // Kick off non-blocking GPU->staging copy + mapAsync for frame t,
+          // then collect frame t-1 while frame t executes on the GPU (zero bubble).
+          const nextMasks = rt.readMasksLater(active.map((o) => o.slot), t);
+          await finishPending();
+          pending = {t, active, masks: nextMasks, t0};
+        } else {
+          await collect(t, active);
+          recordFrameUi(t, active, performance.now() - t0);
+        }
         await yieldToMain();
       }
+      await finishPending();
     });
     const avg = times.reduce((a, b) => a + b, 0) / Math.max(times.length, 1);
     $('trackInfo').textContent = (state.stop ? 'Stopped. ' : 'Done! ') +
@@ -1247,7 +1346,7 @@ function displaySmooth(L: Live) {
     L.displayPending = false;
     if (state.live !== L || state.liveDisplay !== 'smooth') return;
     rt.uploadFrame(L.video);
-    await rt.composite(L.maskT);
+    if (!useWgslOverlay()) await rt.composite(L.maskT);
     present(L.maskT);
     const now = performance.now();
     L.draws.push({at: now, toScreen: now - born, maskLag: L.maskT ? now - L.maskBorn : NaN});
@@ -1297,7 +1396,7 @@ async function liveLoop(L: Live) {
           L.maskT = t;
           L.maskBorn = born;
         } else if (state.liveDisplay === 'aligned') {
-          await rt.composite(t);
+          if (!useWgslOverlay()) await rt.composite(t);
           present(t);
         }
       });

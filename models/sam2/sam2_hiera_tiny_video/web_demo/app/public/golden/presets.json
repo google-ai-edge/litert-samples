@@ -1,0 +1,564 @@
+{
+  "robot_book": {
+    "title": "Robot: put the white book on top of the tissue box",
+    "domain": "robot",
+    "source": "DROID dataset (droid_100, episode 28, exterior camera, HD), CC BY 4.0, Khazatsky et al. 2024",
+    "objects": [
+      {
+        "name": "gripper",
+        "frame": 0,
+        "box": [
+          0.56,
+          0.12,
+          0.61,
+          0.38
+        ]
+      },
+      {
+        "name": "book",
+        "prompts": [
+          {
+            "frame": 0,
+            "box": [
+              0.395,
+              0.66,
+              0.43,
+              0.77
+            ]
+          },
+          {
+            "frame": 195,
+            "box": [
+              0.28,
+              0.26,
+              0.49,
+              0.62
+            ]
+          }
+        ]
+      },
+      {
+        "name": "tissue box",
+        "frame": 0,
+        "box": [
+          0.42,
+          0.59,
+          0.52,
+          0.81
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "id": "grasp",
+        "label": "Gripper grasps the book",
+        "when": {
+          "s": "gripper",
+          "pred": [
+            "touching"
+          ],
+          "o": "book"
+        },
+        "on": "start",
+        "hold_s": 0.5,
+        "signal": "GRASP",
+        "effect": {
+          "type": "zoom",
+          "seconds": 2.0
+        },
+        "once": true
+      },
+      {
+        "id": "carry",
+        "label": "Book lifted / carried",
+        "when": {
+          "s": "book",
+          "pred": [
+            "moving together with",
+            "moving up"
+          ],
+          "o": "*"
+        },
+        "on": "start",
+        "signal": "CARRY",
+        "effect": {
+          "type": "caption",
+          "seconds": 1.5
+        },
+        "after": "grasp",
+        "once": true
+      },
+      {
+        "id": "placed",
+        "label": "Book placed on the tissue box",
+        "when": {
+          "all": [
+            {
+              "s": "book",
+              "pred": [
+                "in / on",
+                "touching"
+              ],
+              "o": "tissue box"
+            },
+            {
+              "s": "book",
+              "pred": "still"
+            }
+          ]
+        },
+        "on": "start",
+        "hold_s": 0.5,
+        "signal": "PLACED",
+        "effect": {
+          "type": "spotlight",
+          "seconds": 2.0
+        },
+        "after": "carry",
+        "once": true
+      },
+      {
+        "id": "released",
+        "label": "Gripper released the book: task complete",
+        "when": {
+          "s": "gripper",
+          "pred": [
+            "touching"
+          ],
+          "o": "book"
+        },
+        "on": "end",
+        "gap_s": 1.0,
+        "signal": "TASK_COMPLETE",
+        "effect": {
+          "type": "flash",
+          "seconds": 1.5
+        },
+        "after": "placed",
+        "once": true
+      }
+    ],
+    "schedule": {
+      "depth_every": 2
+    },
+    "questions": [
+      "What did the robot do, step by step?",
+      "Was the task completed successfully? How do you know?",
+      "How long did the grasp-to-place take?"
+    ]
+  },
+  "bird_feeding": {
+    "title": "Animals: hand-feeding a tufted titmouse (slow motion)",
+    "domain": "pets",
+    "max_seconds": 25,
+    "source": "Wikimedia Commons, 'Slow Motion Hand-Feeding a Tufted Titmouse' by Equationsmith, CC0",
+    "objects": [
+      {
+        "name": "hand",
+        "frame": 0,
+        "box": [
+          0.5,
+          0.43,
+          0.69,
+          1.0
+        ]
+      },
+      {
+        "name": "seeds",
+        "frame": 0,
+        "box": [
+          0.56,
+          0.6,
+          0.625,
+          0.64
+        ]
+      },
+      {
+        "name": "bird",
+        "frame": 120,
+        "box": [
+          0.535,
+          0.355,
+          0.59,
+          0.51
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "id": "landed",
+        "label": "Bird landed on the hand",
+        "when": {
+          "s": "bird",
+          "pred": [
+            "touching",
+            "in / on",
+            "standing on",
+            "sitting on"
+          ],
+          "o": "hand"
+        },
+        "on": "start",
+        "signal": "BIRD_LANDED",
+        "effect": {
+          "type": "spotlight",
+          "seconds": 2.0
+        },
+        "count": true
+      },
+      {
+        "id": "feeding",
+        "label": "Bird is taking seeds",
+        "when": {
+          "s": "bird",
+          "pred": [
+            "touching",
+            "in / on",
+            "eating",
+            "near"
+          ],
+          "o": "seeds"
+        },
+        "on": "start",
+        "signal": "BIRD_FEEDING",
+        "effect": {
+          "type": "zoom",
+          "seconds": 3.0
+        },
+        "count": true
+      },
+      {
+        "id": "left",
+        "label": "Bird flew away",
+        "when": {
+          "any": [
+            {
+              "s": "bird",
+              "pred": "moving fast"
+            },
+            {
+              "s": "bird",
+              "pred": "moving away from",
+              "o": "hand"
+            }
+          ]
+        },
+        "on": "start",
+        "hold_s": 0.15,
+        "signal": "BIRD_LEFT",
+        "effect": {
+          "type": "flash",
+          "seconds": 1.0
+        },
+        "after": "landed"
+      }
+    ],
+    "schedule": {
+      "depth_every": 3
+    },
+    "questions": [
+      "What are the highlights of this video?",
+      "How long did the bird stay on the hand?",
+      "Did the bird eat anything? When?"
+    ]
+  },
+  "skate": {
+    "title": "Sports: skateboard hippy flip jump (30 fps)",
+    "domain": "sports",
+    "max_seconds": 4.0,
+    "source": "Wikimedia Commons, 'Hippy Flip on arms' by BoarderleinTV, CC BY 3.0",
+    "objects": [
+      {
+        "name": "skater",
+        "frame": 0,
+        "box": [
+          0.49,
+          0.08,
+          0.72,
+          0.76
+        ]
+      },
+      {
+        "name": "skateboard",
+        "frame": 0,
+        "box": [
+          0.55,
+          0.68,
+          0.72,
+          0.85
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "id": "jump",
+        "label": "Jump / air",
+        "when": {
+          "s": "skater",
+          "pred": "moving up"
+        },
+        "on": "start",
+        "hold_s": 0.05,
+        "gap_s": 1.5,
+        "signal": "JUMP",
+        "effect": {
+          "type": "flash",
+          "seconds": 1.0
+        },
+        "count": true
+      },
+      {
+        "id": "fast",
+        "label": "High speed",
+        "when": {
+          "s": "skater",
+          "pred": "moving fast"
+        },
+        "on": "start",
+        "hold_s": 0.3,
+        "gap_s": 1.0,
+        "signal": "SPEED",
+        "effect": {
+          "type": "caption",
+          "seconds": 1.0
+        }
+      },
+      {
+        "id": "landed",
+        "label": "Back on the board",
+        "when": {
+          "s": "skater",
+          "pred": [
+            "touching",
+            "standing on",
+            "riding"
+          ],
+          "o": "skateboard"
+        },
+        "on": "start",
+        "hold_s": 0.3,
+        "signal": "LANDED",
+        "effect": {
+          "type": "zoom",
+          "seconds": 1.5
+        },
+        "after_each": "jump"
+      }
+    ],
+    "schedule": {
+      "depth_every": 3
+    },
+    "questions": [
+      "What trick does the skater perform?",
+      "When does the skater jump and land back on the board?",
+      "Did the skater land cleanly?"
+    ]
+  },
+  "robot_sink": {
+    "title": "Robot: put the chips bag in the sink",
+    "domain": "robot",
+    "source": "DROID dataset (droid_100, episode 3, exterior camera), CC BY 4.0, Khazatsky et al. 2024",
+    "objects": [
+      {
+        "name": "gripper",
+        "frame": 0,
+        "box": [
+          0.225,
+          0.23,
+          0.34,
+          0.46
+        ]
+      },
+      {
+        "name": "bag",
+        "frame": 0,
+        "box": [
+          0.305,
+          0.745,
+          0.418,
+          0.845
+        ]
+      },
+      {
+        "name": "sink",
+        "frame": 0,
+        "box": [
+          0.355,
+          0.7,
+          0.955,
+          1.0
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "id": "grasp",
+        "label": "Gripper grasps the bag (bag moves with it)",
+        "when": {
+          "all": [
+            {
+              "s": "gripper",
+              "pred": [
+                "touching",
+                "in / on"
+              ],
+              "o": "bag"
+            },
+            {
+              "s": "gripper",
+              "pred": [
+                "moving together with"
+              ],
+              "o": "bag"
+            }
+          ]
+        },
+        "on": "start",
+        "signal": "GRASP",
+        "effect": {
+          "type": "zoom",
+          "seconds": 2.0
+        },
+        "once": true
+      },
+      {
+        "id": "carry",
+        "label": "Bag lifted / carried",
+        "when": {
+          "s": "bag",
+          "pred": [
+            "moving together with",
+            "moving up"
+          ],
+          "o": "*"
+        },
+        "on": "start",
+        "signal": "CARRY",
+        "effect": {
+          "type": "caption",
+          "seconds": 1.5
+        },
+        "after": "grasp",
+        "once": true,
+        "hold_s": 0.7
+      },
+      {
+        "id": "in_sink",
+        "label": "Bag is in the sink",
+        "when": {
+          "s": "bag",
+          "pred": [
+            "in / on"
+          ],
+          "o": "sink"
+        },
+        "on": "start",
+        "hold_s": 0.5,
+        "signal": "IN_SINK",
+        "effect": {
+          "type": "spotlight",
+          "seconds": 2.0
+        },
+        "after": "carry",
+        "once": true
+      },
+      {
+        "id": "released",
+        "label": "Gripper let go: task complete",
+        "when": {
+          "s": "gripper",
+          "pred": [
+            "touching"
+          ],
+          "o": "bag"
+        },
+        "on": "end",
+        "gap_s": 1.0,
+        "signal": "TASK_COMPLETE",
+        "effect": {
+          "type": "flash",
+          "seconds": 1.5
+        },
+        "after": "in_sink",
+        "once": true
+      }
+    ],
+    "schedule": {
+      "depth_every": 2
+    },
+    "questions": [
+      "What did the robot do, step by step?",
+      "Did the bag end up in the sink? How do you know?",
+      "How long did the grasp-to-release take?"
+    ]
+  },
+  "pig_feeding": {
+    "title": "Animals: hand-feeding a baby pig next to its bowl",
+    "domain": "pets",
+    "source": "Wikimedia Commons, 'Hand Feeding a Baby Pig' by Two Drs Homestead, CC BY 3.0",
+    "objects": [
+      {
+        "name": "pig",
+        "frame": 0,
+        "box": [
+          0.0,
+          0.0,
+          0.68,
+          0.62
+        ]
+      },
+      {
+        "name": "hand",
+        "frame": 0,
+        "box": [
+          0.0,
+          0.7,
+          0.45,
+          0.95
+        ]
+      },
+      {
+        "name": "bowl",
+        "frame": 0,
+        "box": [
+          0.04,
+          0.54,
+          1.0,
+          0.99
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "id": "eat",
+        "label": "Pig takes food from the hand (feeding bout)",
+        "when": {
+          "s": "pig",
+          "pred": [
+            "touching",
+            "eating",
+            "near"
+          ],
+          "o": "hand"
+        },
+        "on": "start",
+        "hold_s": 0.3,
+        "gap_s": 1.5,
+        "signal": "HAND_FEEDING",
+        "effect": {
+          "type": "zoom",
+          "seconds": 2.0
+        },
+        "count": true
+      }
+    ],
+    "schedule": {
+      "depth_every": 3
+    },
+    "questions": [
+      "What is happening in this video?",
+      "How many times did the pig take food from the hand?",
+      "Did the pig eat from the bowl or only from the hand?"
+    ]
+  }
+}

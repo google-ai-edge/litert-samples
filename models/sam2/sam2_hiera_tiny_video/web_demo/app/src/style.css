@@ -56,6 +56,8 @@ h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; whit
   border: 1px solid rgba(123,140,255,.45);
 }
 .pill.ghost { background: transparent; border-color: var(--line); color: var(--muted); font-variant-numeric: tabular-nums; }
+a.pill.link { text-decoration: none; }
+a.pill.link:hover { color: var(--text); border-color: #3a4357; }
 #perfPill { min-width: 20ch; text-align: center; }
 .pill.warn { border-color: var(--warn); color: var(--warn); background: rgba(245,165,36,.1); }
 .about { position: relative; }

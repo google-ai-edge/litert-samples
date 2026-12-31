@@ -29,12 +29,21 @@
 
 #include "absl/container/flat_hash_map.h"  // from @com_google_absl
 #include "tensor/backends/tflite/arithmetic_tflite.h"
+#ifdef SAM2_ENABLE_ML_DRIFT
+#include "models/sam2/sam2_hiera_tiny_video/web_demo/cc/ml_drift_extra_ops.h"
+#include "tensor/backends/ml_drift/arithmetic_ml_drift.h"
+#endif
 #include "models/sam2/sam2_hiera_tiny_video/tensor_api/sam2_image/sam2_config.h"
 #include "tensor/tensor.h"
 
 namespace litert::tensor::examples::sam2 {
 
+#ifdef SAM2_ENABLE_ML_DRIFT
+using TfTensor = ::litert::tensor::Tensor<::litert::tensor::TfLiteMixinTag,
+                                          ::litert::tensor::MlDriftMixinTag>;
+#else
 using TfTensor = ::litert::tensor::Tensor<::litert::tensor::TfLiteMixinTag>;
+#endif
 using WeightMap = absl::flat_hash_map<std::string, TfTensor>;
 
 struct EncoderInputs {
@@ -96,6 +105,13 @@ DecoderInputs MakeDecoderInputs(const Sam2Config& config);
 
 EncoderOutputs BuildEncoder(const Sam2Config& config,
                             const EncoderInputs& inputs,
+                            const WeightMap& weights);
+// SAM 2's FPN neck (+ conv_s0 / conv_s1 folded) over four backbone stage
+// outputs ordered shallow -> deep (strides 4, 8, 16, 32): shared by the Hiera
+// encoder above and any other backbone with the same stride pyramid (EdgeTAM's
+// RepViT, ../edgetam_video).
+EncoderOutputs BuildFpnNeck(const Sam2Config& config,
+                            const std::vector<TfTensor>& stage_outputs,
                             const WeightMap& weights);
 DecoderOutputs BuildDecoder(const Sam2Config& config,
                             const DecoderInputs& inputs,

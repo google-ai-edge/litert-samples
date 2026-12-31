@@ -26,7 +26,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
-#include "tensor/examples/gemma3/safetensors.h"
+#include "tensor/examples/utils/safetensors.h"
 
 namespace sam2_chain {
 namespace {

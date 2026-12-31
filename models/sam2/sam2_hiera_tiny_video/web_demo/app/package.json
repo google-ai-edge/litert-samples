@@ -12,6 +12,11 @@
     "e2e": "node test/e2e/chain_e2e.mjs",
     "e2e:ui": "node test/e2e/ui_check.mjs",
     "e2e:webgpu": "node test/e2e/webgpu_check.mjs",
+    "e2e:bench7": "node test/e2e/bench_7obj.mjs",
+    "e2e:converted": "node test/e2e/bench_converted.mjs",
+    "e2e:edgetam": "node test/e2e/bench_edgetam_all.mjs",
+    "e2e:sam2": "node test/e2e/bench_sam2_all.mjs",
+    "e2e:capture": "node test/e2e/capture_shots.mjs",
     "e2e:gemma": "node test/e2e/gemma_check.mjs"
   },
   "dependencies": {

@@ -12,6 +12,9 @@ app/public/litert-wasm/
 # tools/build_models.sh (or distribute via Git LFS / a release asset).
 app/public/models/*.tflite
 app/public/models/sam2_tiny_*_video.safetensors
+app/public/models/edgetam_*_video.safetensors
+# Converted-baseline graphs (experiments/converted_baseline exports them)
+app/public/models/converted/
 # (app/public/models/sam2_host_consts.safetensors, 75 KB, is checked in.)
 
 # Test outputs
@@ -34,3 +37,14 @@ weights/
 # Local weights, test clips and run outputs ($ARTIFACTS), Gemma server venv
 artifacts/
 .venv-litertlm/
+
+app/public/test/
+__pycache__/
+
+# Benchmark and screenshot outputs
+app/captures/
+app/captures_*/
+
+# Built by wasm/build_mldrift.sh
+app/public/wasm/sam2_mldrift.*
+wasm/build_mldrift/
