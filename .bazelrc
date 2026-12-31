@@ -463,6 +463,77 @@ build:omni --repo_env=USE_HERMETIC_CC_TOOLCHAIN=0
 build:omni --per_file_copt=.*\\.(cc|cpp|cxx|mm)$@-std=c++20
 build:omni --host_per_file_copt=.*\\.(cc|cpp|cxx|mm)$@-std=c++20
 
+# LiteRT Omni on a Mac with Apple silicon, with the settings of LiteRT-LM. Needs
+# --noenable_platform_specific_config, as `build:macos` sets an Apple toolchain
+# that @rules_rust cannot use. Metal is linked in; WebGPU would need
+# libwebgpu_dawn.dylib next to the program.
+build:omni_macos --config=omni
+build:omni_macos --define=LITERT_GPU_ACCELERATOR=metal
+build:omni_macos --cpu=darwin_arm64
+build:omni_macos --platforms=@build_bazel_apple_support//platforms:darwin_arm64
+build:omni_macos --macos_minimum_os=11.0
+build:omni_macos --repo_env=HERMETIC_PYTHON_VERSION=3.12
+build:omni_macos --copt=-DGRPC_BAZEL_BUILD
+build:omni_macos --copt=-w
+build:omni_macos --features=archive_param_file
+build:omni_macos --linkopt=-Wl,-undefined,dynamic_lookup
+build:omni_macos --host_linkopt=-Wl,-undefined,dynamic_lookup
+build:omni_macos --cxxopt=-std=c++20
+build:omni_macos --host_cxxopt=-std=c++20
+build:omni_macos --define=PREFIX=/usr
+build:omni_macos --define=LIBDIR=$(PREFIX)/lib
+build:omni_macos --define=INCLUDEDIR=$(PREFIX)/include
+build:omni_macos --define=PROTOBUF_INCLUDE_PATH=$(PREFIX)/include
+build:omni_macos --define=xnn_enable_arm_sme_acle=false
+
+# LiteRT Omni on Windows with MSVC, with the settings of LiteRT-LM. Needs
+# --noenable_platform_specific_config, as `build:windows` turns XNNPACK off and
+# has fixed places for Python and Git. The C runtime is linked in, as not every
+# machine has it. WebGPU needs webgpu_dawn.dll, and dxcompiler.dll and dxil.dll of
+# Microsoft, next to the program.
+build:omni_windows --@rules_ml_toolchain//common:enable_hermetic_cc=False
+build:omni_windows --repo_env=USE_HERMETIC_CC_TOOLCHAIN=0
+build:omni_windows --repo_env=HERMETIC_PYTHON_VERSION=3.12
+build:omni_windows --cpu=x64_windows
+build:omni_windows --config=monolithic
+build:omni_windows --enable_runfiles
+build:omni_windows --spawn_strategy=local
+build:omni_windows --features=static_link_msvcrt
+build:omni_windows --features=compiler_param_file
+build:omni_windows --features=archive_param_file
+build:omni_windows --define=protobuf_allow_msvc=true
+build:omni_windows --define=xnn_enable_avx512bf16=false
+# Not for a part of Abseil that then uses assembly that MSVC does not know.
+build:omni_windows --per_file_copt=.*,-com_google_absl/+absl/crc@/arch:AVX2
+build:omni_windows --copt=/utf-8
+build:omni_windows --copt=/W0
+build:omni_windows --host_copt=/W0
+build:omni_windows --copt=/Zc:__cplusplus
+build:omni_windows --host_copt=/Zc:__cplusplus
+build:omni_windows --copt=/Zc:preprocessor
+build:omni_windows --host_copt=/Zc:preprocessor
+build:omni_windows --copt=/d2ReducedOptimizeHugeFunctions
+build:omni_windows --host_copt=/d2ReducedOptimizeHugeFunctions
+build:omni_windows --copt=/D_USE_MATH_DEFINES
+build:omni_windows --host_copt=/D_USE_MATH_DEFINES
+build:omni_windows --copt=-D_ENABLE_EXTENDED_ALIGNED_STORAGE
+build:omni_windows --host_copt=-D_ENABLE_EXTENDED_ALIGNED_STORAGE
+build:omni_windows --copt=-DWIN32_LEAN_AND_MEAN
+build:omni_windows --host_copt=-DWIN32_LEAN_AND_MEAN
+build:omni_windows --copt=-DNOGDI
+build:omni_windows --host_copt=-DNOGDI
+build:omni_windows --copt=-DGRPC_BAZEL_BUILD
+build:omni_windows --copt=/DLITERT_DISABLE_OPENCL_SUPPORT=1
+build:omni_windows --host_copt=/Iexternal/com_google_protobuf/src
+build:omni_windows --cxxopt=/std:c++20
+build:omni_windows --host_cxxopt=/std:c++20
+build:omni_windows --conlyopt=/std:c11
+build:omni_windows --host_conlyopt=/std:c11
+build:omni_windows --conlyopt=/experimental:c11atomics
+build:omni_windows --host_conlyopt=/experimental:c11atomics
+build:omni_windows --linkopt=/OPT:REF
+build:omni_windows --linkopt=/OPT:ICF
+
 # Config-specific options should come above this line.
 
 # Load rc file written by ./configure.
