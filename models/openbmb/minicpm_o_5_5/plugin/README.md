@@ -1,11 +1,14 @@
 # MiniCPM-o 5.5 as a Python Package
 
-The package `litert-minicpm-o-5-5` runs MiniCPM-o 5.5 without a build. It has
+The package `litert-minicpm-o-5-5` runs MiniCPM-o 5.5 without a build. A single
+wheel provides both:
 
--   the `minicpm-o` command, which starts the [demos](../examples/README.md),
-    and
--   a plugin for [LiteRT CLI](https://github.com/google-ai-edge/litert-cli),
-    which serves the model with an OpenAI-compatible API.
+-   the standalone `minicpm-o` command, which runs the
+    [demos](../examples/README.md) directly using the bundled runtime binary (no
+    `litert-cli` or `litert serve` required), and
+-   an optional plugin for
+    [LiteRT CLI](https://github.com/google-ai-edge/litert-cli), which serves the
+    model with an OpenAI-compatible API when `litert-cli` is installed.
 
 It is not on PyPI yet. A pre-built **macOS Apple Silicon (`arm64`)** preview
 wheel is published in the
