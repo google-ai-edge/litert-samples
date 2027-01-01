@@ -61,6 +61,7 @@ jobs:
               - 'models/omnigen/**'
               - 'models/openbmb/**'
               - 'models/tongyi/**'
+              - 'models/underdog/**'
               - 'models/voxtral/**'
               - 'third_party/**'
               - 'WORKSPACE'
@@ -276,6 +277,7 @@ jobs:
             //models/deepseek/janus_pro/runner:all \
             //models/nemotron/nemotron_parse_2/runner:all \
             //models/nemotron/nemotron_3_5_asr_streaming/runner:all \
+            //models/underdog/underdog_bark_3/runner:all \
             //models/cosmos/cosmos3_edge/runner:all \
             //models/openbmb/minicpm_o_5_5/runner:all \
             //models/openbmb/voxcpm/runner:all \
