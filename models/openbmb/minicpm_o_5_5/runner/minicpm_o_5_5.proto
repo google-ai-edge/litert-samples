@@ -1,0 +1,80 @@
+// Copyright 2026 The ODML Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// LINT: LEGACY_NAMES
+
+syntax = "proto3";
+
+package litert.lm.proto;
+
+option java_multiple_files = true;
+
+// Model-intrinsic metadata for OpenBMB MiniCPM-o 5.5 (35B-A3B Qwen3.5-MoE
+// hybrid linear/full-attention omni-modal Any-to-Any model). Packed into
+// `Any2AnyModelType.custom_model` (field 100).
+message MiniCpmO5_5 {
+  // LLM backbone (Qwen3.5-MoE) hidden dimension (default: 2048).
+  optional int32 llm_hidden_size = 1;
+  // LLM backbone vocabulary size (default: 248168).
+  optional int32 llm_vocab_size = 2;
+  // Number of routed experts per MoE layer (default: 256).
+  optional int32 num_experts = 3;
+  // Active routed experts per token (default: 8).
+  optional int32 num_experts_per_tok = 4;
+
+  // Vision encoder (MiniCPMV4_7VisionModel with vit_merger + resampler).
+  optional int32 vision_scale_resolution = 5;
+  optional int32 vision_patch_size = 6;
+  optional int32 vision_max_slice_nums = 7;
+  optional int32 num_image_queries = 8;
+  optional int32 vision_insert_layer_id = 9;
+  optional int32 vision_downsample_factor = 10;
+
+  // Audio encoder (Whisper-medium + 5x temporal pooling).
+  optional int32 audio_pool_step = 11;
+
+  // TTS decoder (20-layer Llama, token-conditioned by default in 5.5).
+  optional int32 tts_hidden_size = 12;
+  optional int32 tts_vocab_size = 13;
+  optional int32 tts_num_layers = 14;
+  optional int32 tts_max_cache_len = 15;
+  optional int32 tts_text_chunk_size = 16;
+  optional bool tts_use_llm_hidden_state = 17;
+  optional int32 tts_text_eos_token_id = 18;
+  optional int32 tts_audio_bos_token_id = 19;
+
+  // Generation defaults.
+  optional bool generate_audio = 20;
+  optional int32 max_new_tokens = 21;
+  optional int32 max_tts_tokens = 22;
+  optional string voice = 23;
+  optional string language = 24;
+
+  // Optional per-component GPU precision overrides ("fp16", "fp16_32", "fp32").
+  optional string llm_gpu_precision = 25;
+  optional string vision_gpu_precision = 26;
+  optional string audio_gpu_precision = 27;
+  optional string tts_gpu_precision = 28;
+  optional string vocoder_gpu_precision = 29;
+
+  // UHD multi-slice vision options (used when `vision_encoder` exposes the
+  // 2-input `[1, 3, 14, W]` + `position_ids` or 3-input `[1, 3, 14, W]` +
+  // `positions_xy` + `vit_positions` signature).
+  optional int32 vision_size_divisor = 30;
+  optional bool vision_use_superblock_4x4 = 31;
+
+  // Default runtime KV-cache capacity override for bundles exported with
+  // magic-number dynamic context lengths (e.g., native 256K -> 8192 default).
+  optional int32 max_num_tokens = 32;
+}
