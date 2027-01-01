@@ -5,9 +5,12 @@ sees, hears and speaks. This directory runs it on your own machine with
 [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM).
 
 -   **Try it:** the [demos](examples/README.md) let you chat, ask about your
-    screen, and control Chrome by voice.
+    screen, and control Chrome by voice
+    ([1080p Chrome demo video](https://github.com/google-ai-edge/litert-samples/releases/download/minicpm-o-5.5-v0.1.0/minicpm_o_5_5_chrome_demo_1080p.mp4)).
 -   **Serve it:** the [plugin](plugin/README.md) adds the model to
-    `litert serve`, which has an OpenAI-compatible API.
+    `litert serve`, which has an OpenAI-compatible API (pre-built macOS arm64
+    wheel available in the
+    [`minicpm-o-5.5-v0.1.0` preview release](https://github.com/google-ai-edge/litert-samples/releases/tag/minicpm-o-5.5-v0.1.0)).
 -   **Change it:** the rest of this page is about the runtime in `runner/`.
 
 The [model file](https://huggingface.co/litert-community/MiniCPM-o-5_5) was

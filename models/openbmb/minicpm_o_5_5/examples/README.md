@@ -11,6 +11,11 @@ Demo                                    | What it does
 
 ## Quick start
 
+> **On Apple Silicon macOS (36 GB+ RAM)?** You can skip Bazel and install the
+> pre-built preview wheel from the
+> [`minicpm-o-5.5-v0.1.0` release](https://github.com/google-ai-edge/litert-samples/releases/tag/minicpm-o-5.5-v0.1.0)
+> — see [`plugin/README.md`](../plugin/README.md) for the one-line install.
+
 ### 1. Build the program that runs the model
 
 ```bash
