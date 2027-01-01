@@ -2,7 +2,7 @@
 
 Model recipes, instructions, scripts, and utilities for converting VibeThinker-3B to LiteRT-LM.
 
-These scripts rebuild `model.litertlm` of [litert-community/VibeThinker-3B](https://huggingface.co/litert-community/VibeThinker-3B) from the [WeiboAI/VibeThinker-3B](https://huggingface.co/WeiboAI/VibeThinker-3B) checkpoint, with litert-torch's stock exporter and one `ModelExtension` plugin. The file was checked on a Mac with an M4 Max and on a Galaxy S26. To build it, run `python build_vibethinker_3b.py --out out_int4` in the environment below. On litert-torch 0.10.0, the latest release, the build stops before the export and says why.
+These scripts rebuild `model.litertlm` of `litert-community/VibeThinker-3B` (not public at the moment) from the [WeiboAI/VibeThinker-3B](https://huggingface.co/WeiboAI/VibeThinker-3B) checkpoint, with litert-torch's stock exporter and one `ModelExtension` plugin. The file was checked on a Mac with an M4 Max and on a Galaxy S26. To build it, run `python build_vibethinker_3b.py --out out_int4` in the environment below. On litert-torch 0.10.0, the latest release, the build stops before the export and says why.
 
 VibeThinker-3B is a math and reasoning finetune in a stock `Qwen2ForCausalLM`: 36 layers, hidden 2,048, 16 query and 2 key-value heads, a 151,936-token vocabulary tied to the output layer, 3.09 B parameters, MIT. It works a problem through inside `<think>` … `</think>` and then answers.
 

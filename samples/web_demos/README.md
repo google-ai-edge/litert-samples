@@ -7,7 +7,6 @@ types leaves the page.
 
 | Demo | Model | What it does |
 | --- | --- | --- |
-| [`moge/`](dist/moge/) | [MoGe-2-LiteRT](https://huggingface.co/litert-community/MoGe-2-LiteRT) | Photo → orbitable 3D point cloud (monocular geometry, three.js) |
 | [`matcha-tts/`](dist/matcha-tts/) | [Matcha-TTS](https://huggingface.co/litert-community/Matcha-TTS) | Text → speech (flow-matching acoustic model + HiFi-GAN vocoder, 22 kHz) |
 | [`ppocr/`](dist/ppocr/) | [PP-OCRv5-LiteRT](https://huggingface.co/litert-community/PP-OCRv5-LiteRT) | Photo or screenshot → selectable lines of text (text detection + recognition) |
 | [`clipseg/`](dist/clipseg/) | [CLIPSeg-rd64-LiteRT](https://huggingface.co/litert-community/CLIPSeg-rd64-LiteRT) | Photo + typed words → a mask of what the words describe (open-vocabulary segmentation, CLIP tokenizer in JavaScript) |
@@ -15,6 +14,9 @@ types leaves the page.
 | [`rfdetr/`](dist/rfdetr/) | [RF-DETR-Nano-LiteRT](https://huggingface.co/litert-community/RF-DETR-Nano-LiteRT) | Photo or live camera → boxes and labels for the 80 COCO object classes (two-graph transformer detector) |
 
 [`dist/index.html`](dist/) is the index page linking every demo.
+
+The MoGe-2 demo (photo → 3D, `src/moge/`) is not built at the moment: its
+converted model files are not public.
 
 The CLIPSeg example photo (`src/clipseg/example.jpg`) is
 [“Lily the Golden Retriever in the grass”](https://commons.wikimedia.org/wiki/File:Lily_the_Golden_Retriever_in_the_grass.jpg)
@@ -32,9 +34,9 @@ file page).
 
 ## Chrome extension
 
-[`chrome_extension/`](chrome_extension/) runs three of the same models
-(MoGe-2, Matcha-TTS and PP-OCRv5) inside a Chrome extension, on the pages
-you browse. It reads selected text aloud, shows photos in 3D on hover, and
+[`chrome_extension/`](chrome_extension/) runs two of the same models
+(Matcha-TTS and PP-OCRv5) inside a Chrome extension, on the pages
+you browse. It reads selected text aloud and
 finds text inside images. It is a separate npm project with its own build and
 tests, not part of the Vite build or the GitHub Pages site — except
 `src-ocr/ocr-pipeline.js` (no imports): the `ppocr/` page imports the OCR
@@ -47,18 +49,18 @@ rebuild `dist/` and run `npm run check -- ppocr`.
 ```
 src/                 source — this is what you edit
   index.html         demos index
-  moge/              index.html + main.js
+  moge/              index.html + main.js (not built at the moment)
   matcha-tts/        index.html + main.js, g2p.js, synth.js, viz.js
   ppocr/             index.html + main.js, sample.png (pipeline: chrome_extension/src-ocr/ocr-pipeline.js)
   clipseg/           index.html + main.js, host.js (pre/post-processing), tokenizer.js (CLIP BPE), example.jpg
   sam2/              index.html + main.js, sam2.js, example.jpg
   rfdetr/            index.html + main.js, host.js (pre/post-processing), coco.js, example.jpg
 dist/                build output — this is what GitHub Pages serves (committed)
-  index.html, moge/, matcha-tts/, ppocr/, clipseg/, sam2/, rfdetr/, assets/   built by `npm run build`
+  index.html, matcha-tts/, ppocr/, clipseg/, sam2/, rfdetr/, assets/   built by `npm run build`
   litert-wasm/       LiteRT.js WASM runtime, copied from node_modules/@litertjs/core
   coi-serviceworker.min.js                  copied from node_modules/coi-serviceworker
 tools/check.mjs      deploy-shaped end-to-end check (headless browser)
-vite.config.js       one Vite project, seven pages
+vite.config.js       one Vite project, six pages
 ```
 
 ## Build
@@ -66,7 +68,7 @@ vite.config.js       one Vite project, seven pages
 ```sh
 cd samples/web_demos
 npm ci
-npm run dev      # http://localhost:5173/  (moge/, matcha-tts/, ppocr/, clipseg/, sam2/, rfdetr/)
+npm run dev      # http://localhost:5173/  (matcha-tts/, ppocr/, clipseg/, sam2/, rfdetr/)
 npm run build    # rebuilds dist/ from src/ — commit dist/ together with src/
 ```
 
@@ -80,14 +82,14 @@ the WASM runtime and the service worker are copied from their npm packages
 
 ```sh
 npx playwright install chromium   # once
-npm run check                     # every demo; add `moge` / `matcha` / `ppocr` / `clipseg` / `sam2` / `rfdetr` for one
+npm run check                     # every demo; add `matcha` / `ppocr` / `clipseg` / `sam2` / `rfdetr` for one
 npm run check -- matcha --block-hf   # what a user sees when huggingface.co is unreachable
 ```
 
 The check serves `dist/` under `/litert-samples/samples/web_demos/dist/`
 with no COOP/COEP headers (as GitHub Pages does), then requires the service
 worker to turn on cross-origin isolation, the threaded WASM runtime to load,
-the models to download, and one inference / one synthesis / one OCR read
+the models to download, and one synthesis / one OCR read
 (of the PP-OCRv5 page's sample, `src/ppocr/sample.png`, which must come back
 as its six lines, with the recognizer on threaded WASM) / two
 segmentations / one click on the bundled SAM 2.1 example / one detection (on
@@ -112,8 +114,7 @@ WebGPU).
 - **No weights in this repo.** Each page streams its model from
   [litert-community](https://huggingface.co/litert-community) on Hugging Face
   and caches it with the Cache API (one-time download):
-  MoGe-2 **71 MB** (fp16, used on WebGPU) or 136 MB (fp32, used on WASM —
-  XNNPACK declines the fp16 graph); Matcha-TTS ~92 MB (all fp16);
+  Matcha-TTS ~92 MB (all fp16);
   PP-OCRv5 43 MB (fp16 detector; fp32 recognizer, which runs on WASM
   because the WebGPU delegate mis-decodes it —
   [LiteRT #9661](https://github.com/google-ai-edge/LiteRT/issues/9661) —
@@ -172,7 +173,6 @@ WebGPU).
 
 ### Debug URL parameters
 
-- MoGe: `?img=<url>` runs on that image at boot; `?backend=wasm`.
 - PP-OCRv5: `?img=<url>` (or `?img=sample`) reads that image at boot;
   `?backend=wasm` puts the detector on WASM too. With or without them, every
   read logs one `OCR_STATS` JSON line to the console (what the check reads).
