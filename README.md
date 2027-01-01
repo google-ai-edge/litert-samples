@@ -35,6 +35,13 @@ Whether you want to **try a model in your browser in 30 seconds**, drop a pre-co
 >
 > 👉 **[Read the full walkthrough & setup guide →](https://huggingface.co/blog/litert-community/qwen4-in-litertlm)** &nbsp;|&nbsp; 📦 **[Download Model Card (`litert-community/Qwen4-35B-A3B`) →](https://huggingface.co/litert-community/Qwen4-35B-A3B)**
 
+> [!TIP]
+> **🎙️ New Preview — [MiniCPM-o 5.5 Any-to-Any on LiteRT-LM](models/openbmb/minicpm_o_5_5/)**
+>
+> Talk to your browser locally: **text, vision, audio, and built-in speech output** in one 20.7 GB `.litertlm`, with a pre-built **macOS Apple Silicon** standalone `minicpm-o` wheel (and optional `litert serve` plugin).
+>
+> ▶️ **[Watch 1080p Chrome demo →](https://huggingface.co/litert-community/MiniCPM-o-5_5/resolve/main/assets/chrome_demo_1080p.mp4)** &nbsp;|&nbsp; 📦 **[Install (`minicpm-o-5.5-v0.1.0`) →](https://github.com/google-ai-edge/litert-samples/releases/tag/minicpm-o-5.5-v0.1.0)** &nbsp;|&nbsp; 🤗 **[Model Card →](https://huggingface.co/litert-community/MiniCPM-o-5_5)**
+
 > [!NOTE]
 > **🤖 Building an on-device AI app with a coding agent?** Start with [`AGENTS.md`](AGENTS.md): it picks the stack (one Flutter app for phones, desktops and boards; Kotlin for an Android-only app, Swift for an iOS- or macOS-only app; Python for scripts, robots and servers) and the skill to start from. Install the skills into your project with the [GitHub CLI](https://cli.github.com/manual/gh_skill_install) (2.106 or newer), for example the Flutter ones:
 >
@@ -49,6 +56,7 @@ Whether you want to **try a model in your browser in 30 seconds**, drop a pre-co
 
 ## 🔥 What's New
 
+* 🎙️ **MiniCPM-o 5.5 Any-to-Any Preview ([`models/openbmb/minicpm_o_5_5/`](models/openbmb/minicpm_o_5_5/))**: Run OpenBMB's 35B MoE model (text, vision, audio, and built-in 24 kHz speech output in one 20.7 GB `.litertlm`) locally with terminal chat, screen Q&A, a voice-controlled Chrome agent ([1080p demo](https://huggingface.co/litert-community/MiniCPM-o-5_5/resolve/main/assets/chrome_demo_1080p.mp4)), and an optional `litert serve` plugin — pre-built **macOS arm64** preview wheel in [`minicpm-o-5.5-v0.1.0`](https://github.com/google-ai-edge/litert-samples/releases/tag/minicpm-o-5.5-v0.1.0).
 * 🏆 **Featured Community Showcase — [Google Gemma Hardware Hackathon (AGI House)](community/gemma-hardware-hackathon/)**: Explore **29 verified on-device projects** built with **LiteRT** and **LiteRT-LM** across Android/iOS phones, Raspberry Pi, NVIDIA Jetson, and robots — featuring the **Best Use of LiteRT** award winners (**Sherpa Survival**, **DJemma**, and **[Wonder Agent](https://curilo.app/)**).
 * 🦋 **Cross-Platform Flutter & Intel NPU Showcases**: Added a full multimodal Flutter app ([`samples/litert/flutter/`](samples/litert/flutter/)) running voice chat, live camera detection, RAG, and agent skills across Android, iOS, macOS, Linux, Raspberry Pi 5, Jetson Orin, and Qualcomm VENTUNO Q — plus a 4-act **desktop** showcase ([`samples/litert/desktop_demo/`](samples/litert/desktop_demo/)) running Gemma 4 12B and 26B across CPU, GPU, and NPU.
 * 📱 **LiteRT Model Zoo (34 Tasks in One App)**: Expanded [`samples/litert_model_zoo/`](samples/litert_model_zoo/) to **21 Vision, 8 Audio, and 5 Text Decision models** via the LiteRT `CompiledModel` API, streaming verified weights on-demand from [`litert-community`](https://huggingface.co/litert-community).
@@ -255,6 +263,7 @@ Each directory under [`models/`](models/) is a complete, reproducible recipe con
 | Recipe Directory | Task & Architecture | Artifact | Source Checkpoint | Published Weights on Hugging Face |
 | :--- | :--- | :---: | :--- | :--- |
 | **[`models/minicpm/minicpm5_2b/`](models/minicpm/minicpm5_2b/)** | Chat LLM with optional `<think>` reasoning (CPU & GPU) | `.litertlm` | [`openbmb/MiniCPM5-2B`](https://huggingface.co/openbmb/MiniCPM5-2B) | [`litert-community/MiniCPM5-2B`](https://huggingface.co/litert-community/MiniCPM5-2B) |
+| **[`models/openbmb/minicpm_o_5_5/`](models/openbmb/minicpm_o_5_5/)** | Any-to-any 35B MoE (text, vision, audio & built-in TTS) runtime, demos & plugin | `.litertlm` | [`openbmb/MiniCPM-o-5_5`](https://huggingface.co/openbmb/MiniCPM-o-5_5) | [`litert-community/MiniCPM-o-5_5`](https://huggingface.co/litert-community/MiniCPM-o-5_5) |
 | **[`models/hunyuan/hy_mt2_1_8b/`](models/hunyuan/hy_mt2_1_8b/)** | 33-language Translation LLM (CPU & GPU) | `.litertlm` | [`tencent/Hy-MT2-1.8B`](https://huggingface.co/tencent/Hy-MT2-1.8B) | [`litert-community/Hy-MT2-1.8B`](https://huggingface.co/litert-community/Hy-MT2-1.8B) |
 | **[`models/nemotron/nemotron_3_nano_4b/`](models/nemotron/nemotron_3_nano_4b/)** | Mamba2-Attention Hybrid Reasoning LLM | `.litertlm` | [`nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16`](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16) | [`litert-community/Nemotron-3-Nano-4B`](https://huggingface.co/litert-community/Nemotron-3-Nano-4B) |
 | **[`models/bonsai/bonsai_image_4b/`](models/bonsai/bonsai_image_4b/)** | Ternary 4B Text-to-Image Diffusion (3 graphs + host loop) | `.tflite` | [`prism-ml/bonsai-image-ternary-4B-unpacked`](https://huggingface.co/prism-ml/bonsai-image-ternary-4B-unpacked) | [`litert-community/Bonsai-Image-ternary-4B`](https://huggingface.co/litert-community/Bonsai-Image-ternary-4B) |

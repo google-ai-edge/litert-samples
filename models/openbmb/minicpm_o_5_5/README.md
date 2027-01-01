@@ -6,7 +6,7 @@ sees, hears and speaks. This directory runs it on your own machine with
 
 -   **Try it:** the [demos](examples/README.md) let you chat, ask about your
     screen, and control Chrome by voice
-    ([1080p Chrome demo video](https://github.com/google-ai-edge/litert-samples/releases/download/minicpm-o-5.5-v0.1.0/minicpm_o_5_5_chrome_demo_1080p.mp4)).
+    ([1080p Chrome demo video](https://huggingface.co/litert-community/MiniCPM-o-5_5/resolve/main/assets/chrome_demo_1080p.mp4)).
     On Apple Silicon macOS (36 GB+ RAM), the
     [`minicpm-o-5.5-v0.1.0` preview wheel](https://github.com/google-ai-edge/litert-samples/releases/tag/minicpm-o-5.5-v0.1.0)
     includes the standalone `minicpm-o` command (no build and no `litert serve`
